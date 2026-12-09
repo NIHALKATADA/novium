@@ -68,6 +68,15 @@ pub fn run() {
             commands::prefs::app_get_version,
             commands::themes::themes_list,
             commands::themes::themes_reload,
+            commands::configs::load_configs,
+            commands::configs::get_config_by_name,
+            commands::configs::blacklist_list,
+            commands::configs::check_executable_exists,
+            commands::configs::config_select_active,
+            commands::configs::config_clear_active,
+            commands::configs::config_get_active_selection,
+            commands::achievements::load_achievement_data,
+            commands::achievements::load_saved_achievements,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

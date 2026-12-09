@@ -13,7 +13,6 @@ pub struct AppState {
     pub ui_state: Mutex<Value>,
     pub prefs_write_lock: Mutex<()>,
     pub ui_state_write_lock: Mutex<()>,
-    #[allow(dead_code)]
     pub active_config: Mutex<Option<String>>,
     #[allow(dead_code)]
     pub dashboard_open: AtomicBool,

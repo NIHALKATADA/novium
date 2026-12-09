@@ -4,6 +4,8 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
+pub mod achievements;
+pub mod configs;
 pub mod prefs;
 pub mod themes;
 
