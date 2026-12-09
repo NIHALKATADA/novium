@@ -5,6 +5,7 @@ use tauri::{Manager, RunEvent, WindowEvent};
 
 pub mod app_state;
 pub mod paths;
+pub mod protocol;
 pub mod tray;
 pub mod window_mgr;
 
@@ -13,6 +14,12 @@ pub fn run() {
     let live_appdata = std::env::args().any(|arg| arg == "--live-appdata");
 
     let app = tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("achmedia", |_ctx, request, responder| {
+            tauri::async_runtime::spawn_blocking(move || {
+                let response = protocol::handle_achmedia_request(&request);
+                responder.respond(response);
+            });
+        })
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             let _ = window_mgr::ensure_main_window(app);
         }))

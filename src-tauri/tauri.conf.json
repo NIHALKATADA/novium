@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: http://achmedia.localhost achmedia: https: http://ipc.localhost ipc:; img-src 'self' data: blob: http://achmedia.localhost achmedia: https:; media-src 'self' data: blob: http://achmedia.localhost achmedia:"
     }
   },
   "bundle": {
