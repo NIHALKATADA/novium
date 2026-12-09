@@ -77,6 +77,22 @@ pub fn run() {
             commands::configs::config_get_active_selection,
             commands::achievements::load_achievement_data,
             commands::achievements::load_saved_achievements,
+            commands::dashboard::dashboard_summary_bootstrap,
+            commands::dashboard::dashboard_summary_validate,
+            commands::dashboard::dashboard_artwork,
+            commands::dashboard::check_local_game_image_meta,
+            commands::dashboard::check_local_game_header_meta,
+            commands::dashboard::dashboard_set_open,
+            commands::dashboard::dashboard_is_open,
+            commands::media::resolve_icon_url,
+            commands::media::get_sound_files,
+            commands::media::get_sound_path,
+            commands::media::load_presets,
+            commands::media::load_san_presets,
+            commands::media::collections_list,
+            commands::media::folders_list,
+            commands::media::playtime_get_totals,
+            commands::media::playtime_last_played,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

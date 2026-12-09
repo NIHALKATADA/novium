@@ -6,6 +6,8 @@ use serde_json::{Map, Value};
 
 pub mod achievements;
 pub mod configs;
+pub mod dashboard;
+pub mod media;
 pub mod prefs;
 pub mod themes;
 
