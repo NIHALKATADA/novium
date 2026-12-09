@@ -32,9 +32,10 @@ window.DashboardDetailView = {
     }
     function imageURL(base, relative) {
       if (!relative) return "";
-      if (/^(file:|https:\/\/)/i.test(relative)) return relative;
-      const absolute = /^[A-Za-z]:[\\/]|^[/\\]{2}/.test(relative) ? relative : base + "/" + relative;
-      return "file:///" + absolute.replace(/\\/g, "/").replace(/^\/+/, "").split("/").map((part, i) => i === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)).join("/");
+      if (/^(https?:|data:|blob:|achmedia:)/i.test(relative)) return relative;
+      const absolute = /^[A-Za-z]:[\\/]|^[/\\]{2}|^file:/i.test(relative) ? relative : base + "/" + relative;
+      if (typeof window.api?.toMediaUrl === "function") return window.api.toMediaUrl(absolute);
+      return "";
     }
     function captureLibraryPosition() {
       if (!library) return null;
