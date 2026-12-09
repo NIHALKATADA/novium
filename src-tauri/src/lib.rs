@@ -40,10 +40,7 @@ pub fn run() {
                         .unwrap_or(false);
                     if !allow_exit {
                         api.prevent_close();
-                        let app_for_destroy = app_handle.clone();
-                        let _ = app_handle.run_on_main_thread(move || {
-                            window_mgr::destroy_main_window(&app_for_destroy);
-                        });
+                        window_mgr::schedule_destroy_main_window(&app_handle);
                     }
                 }
             }

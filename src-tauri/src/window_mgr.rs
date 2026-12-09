@@ -59,6 +59,13 @@ pub fn destroy_main_window(app: &AppHandle) {
     }
 }
 
+pub fn schedule_destroy_main_window(app: &AppHandle) {
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        destroy_main_window(&app_handle);
+    });
+}
+
 #[tauri::command]
 pub fn minimize_window(window: WebviewWindow) -> Result<(), String> {
     window.minimize().map_err(|e| e.to_string())
@@ -78,7 +85,7 @@ pub fn maximize_window(window: WebviewWindow) -> Result<bool, String> {
 
 #[tauri::command]
 pub fn close_window(app: AppHandle) {
-    destroy_main_window(&app);
+    schedule_destroy_main_window(&app);
 }
 
 #[tauri::command]
@@ -89,7 +96,7 @@ pub fn tray_action(action: String, app: AppHandle) -> Result<(), String> {
             Ok(())
         }
         Some(TrayAction::Hide) => {
-            destroy_main_window(&app);
+            schedule_destroy_main_window(&app);
             Ok(())
         }
         Some(TrayAction::Exit) => {
