@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 use tauri::{Manager, RunEvent, WindowEvent};
 
 pub mod app_state;
+pub mod commands;
 pub mod paths;
 pub mod protocol;
 pub mod tray;
@@ -33,7 +34,9 @@ pub fn run() {
                 .unwrap_or_else(|| PathBuf::from("."));
 
             let resolved_paths = paths::resolve_app_paths(resource_dir, roaming_dir, live_appdata);
-            app.manage(app_state::AppState::new(resolved_paths));
+            let state = app_state::AppState::new(resolved_paths);
+            state.hydrate_from_disk();
+            app.manage(state);
             tray::init_tray(app.handle())?;
             Ok(())
         })
@@ -57,6 +60,14 @@ pub fn run() {
             window_mgr::maximize_window,
             window_mgr::close_window,
             window_mgr::tray_action,
+            commands::prefs::boot_init,
+            commands::prefs::load_preferences,
+            commands::prefs::preferences_update,
+            commands::prefs::save_dashboard_ui_state,
+            commands::prefs::get_ui_translation,
+            commands::prefs::app_get_version,
+            commands::themes::themes_list,
+            commands::themes::themes_reload,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

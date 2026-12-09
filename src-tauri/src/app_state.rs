@@ -3,15 +3,13 @@ use std::sync::Mutex;
 
 use serde_json::{Map, Value};
 
+use crate::commands::prefs::{load_or_init_prefs, load_or_init_ui_state};
 use crate::paths::AppPaths;
 
 pub struct AppState {
-    #[allow(dead_code)]
     pub paths: AppPaths,
     pub allow_exit: AtomicBool,
-    #[allow(dead_code)]
     pub prefs: Mutex<Value>,
-    #[allow(dead_code)]
     pub ui_state: Mutex<Value>,
     #[allow(dead_code)]
     pub active_config: Mutex<Option<String>>,
@@ -28,6 +26,17 @@ impl AppState {
             ui_state: Mutex::new(Value::Object(Map::new())),
             active_config: Mutex::new(None),
             dashboard_open: AtomicBool::new(false),
+        }
+    }
+
+    pub fn hydrate_from_disk(&self) {
+        let loaded_prefs = load_or_init_prefs(&self.paths);
+        let loaded_ui_state = load_or_init_ui_state(&self.paths, &loaded_prefs);
+        if let Ok(mut guard) = self.prefs.lock() {
+            *guard = loaded_prefs;
+        }
+        if let Ok(mut guard) = self.ui_state.lock() {
+            *guard = loaded_ui_state;
         }
     }
 }

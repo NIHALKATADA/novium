@@ -1,0 +1,466 @@
+use std::path::Path;
+
+use serde_json::{json, Map, Value};
+use tauri::State;
+
+use crate::app_state::AppState;
+use crate::commands::{atomic_write_json, merge_json_objects_recursive, read_json_safe};
+use crate::paths::AppPaths;
+
+pub fn default_preferences() -> Value {
+    let mut map = Map::new();
+    let entries: &[(&str, Value)] = &[
+        ("appTheme", json!("dracula")),
+        ("dashboardCardLayout", json!("portrait")),
+        ("language", json!("english")),
+        ("uiLanguage", json!("english")),
+        ("achievementLanguageManual", json!(false)),
+        ("disableHardwareAcceleration", json!(true)),
+        ("disablePlaytime", json!(false)),
+        ("showDashboardOnStart", json!(false)),
+        ("startMaximized", json!(false)),
+        ("closeToTray", json!(false)),
+        ("startInTray", json!(false)),
+        ("minimizeToTrayOnPlay", json!(false)),
+        ("settingsCompactMode", json!(true)),
+        ("showHiddenDescription", json!(false)),
+        ("showBlacklistedGames", json!(false)),
+        ("hideZeroCompletionGames", json!(false)),
+        ("disablePlatinum", json!(false)),
+        ("disableProgress", json!(false)),
+        ("disableUpdate", json!(false)),
+        ("disableAchievementScreenshot", json!(false)),
+        ("disableAchievementRecords", json!(true)),
+        ("disableProcessNameWatcher", json!(false)),
+        ("lumaPlayWatcherEnabled", json!(false)),
+        ("forceGlobalOverlayShortcuts", json!(false)),
+        ("showCreateManualConfig", json!(false)),
+        ("showNotificationRarityPercentage", json!(true)),
+        ("trophyModeEnabled", json!(false)),
+        ("trophyModeGoldThreshold", json!(20)),
+        ("trophyModeSilverThreshold", json!(50)),
+        ("ignoreLeadingArticlesSort", json!(true)),
+        ("dashboard3dEffects", json!(false)),
+        ("dashboard3dTiltX", json!(5)),
+        ("dashboard3dTiltY", json!(5)),
+        ("dashboard3dZoom", json!(102)),
+        ("dashboard3dLift", json!(2)),
+        ("dashboard3dPerspective", json!(900)),
+        ("dashboard3dFollowMs", json!(100)),
+        ("dashboard3dReturnMs", json!(200)),
+        ("dashboardPreviewEnabled", json!(false)),
+        ("dashboardPreviewAlwaysVisible", json!(false)),
+        ("dashboardPreviewOnSelect", json!(false)),
+        ("dashboardPreviewOnHover", json!(false)),
+        ("dashboardContextBackground", json!(false)),
+        ("dashboardControllerHints", json!(false)),
+        ("dashboardCustomDensity", json!(false)),
+        ("dashboardPortraitCardWidth", json!(160)),
+        ("dashboardLandscapeCardWidth", json!(300)),
+        ("dashboardMinCardsPerRow", json!(1)),
+        ("dashboardMaxCardsPerRow", json!(0)),
+        ("dashboardCardSpacing", json!(16)),
+        ("dashboardRowSpacing", json!(16)),
+        ("dashboardCardTitleLines", json!(1)),
+        ("dashboardRecentPlayedLimit", json!(5)),
+        ("dashboardRecentUnlocksLimit", json!(5)),
+        ("dashboardAlmostCompletedLimit", json!(5)),
+        ("dashboardCollapsedSections", json!([])),
+        ("dashboardPreviewSize", json!({})),
+        (
+            "dashboardUiState",
+            json!({
+                "viewSections": "collections,configs,lastPlayed,almostComplete,recentUnlocks",
+                "collectionFilter": "all",
+                "platformFilter": "all"
+            }),
+        ),
+        ("schemaLanguages", json!(["english"])),
+        ("overlayShortcut", json!("")),
+        ("overlayInteractShortcut", json!("\\")),
+        ("overlayOpacity", json!(100)),
+        ("overlayBackgroundTransparency", json!(0)),
+        ("sound", json!("mute")),
+        ("soundVolume", json!(100)),
+        ("preset", json!("Clean")),
+        ("position", json!("center-bottom")),
+        ("notificationScale", json!(1)),
+        ("notificationDuration", json!(0)),
+        ("playtimeNotificationScale", json!(1)),
+        ("windowZoomFactor", json!(1)),
+        ("onScreenKeyboardEnabled", json!(false)),
+        ("steamApiKey", json!("")),
+        ("steamOfficialSteamId", json!("")),
+        ("epicOfficialAccountId", json!("")),
+    ];
+    for (k, v) in entries {
+        map.insert((*k).to_string(), v.clone());
+    }
+    Value::Object(map)
+}
+
+fn mask_secret(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.chars().count() <= 4 {
+        return "****".to_string();
+    }
+    let tail: String = trimmed
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("****{tail}")
+}
+
+pub fn sanitize_preferences_for_renderer(raw: &Value) -> Value {
+    let mut obj = raw.as_object().cloned().unwrap_or_default();
+    let masked = match obj.remove("steamApiKey") {
+        Some(Value::String(s)) => mask_secret(&s),
+        Some(_) => String::new(),
+        None => obj
+            .get("steamApiKeyMasked")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+    };
+    obj.insert("steamApiKeyMasked".to_string(), Value::String(masked));
+    Value::Object(obj)
+}
+
+pub fn load_or_init_prefs(paths: &AppPaths) -> Value {
+    let mut base = default_preferences();
+    let source_path = if paths.preferences_write_path.exists() {
+        &paths.preferences_write_path
+    } else {
+        &paths.preferences_read_path
+    };
+
+    if let Some(Value::Object(disk_map)) = read_json_safe(source_path) {
+        if let Some(base_map) = base.as_object_mut() {
+            merge_json_objects_recursive(base_map, &disk_map);
+        }
+    }
+
+    base
+}
+
+pub fn load_or_init_ui_state(paths: &AppPaths, prefs: &Value) -> Value {
+    let mut base = prefs
+        .get("dashboardUiState")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+
+    if let Some(Value::Object(disk_map)) = read_json_safe(&paths.ui_state_write_path) {
+        for (k, v) in disk_map {
+            base.insert(k, v);
+        }
+    }
+
+    Value::Object(base)
+}
+
+pub fn apply_preferences_update(
+    prefs: &mut Value,
+    patch: Value,
+    write_path: &Path,
+) -> Result<Value, String> {
+    let patch_map = patch
+        .as_object()
+        .ok_or_else(|| "preferences patch must be a JSON object".to_string())?;
+
+    if !prefs.is_object() {
+        *prefs = default_preferences();
+    }
+
+    if let Some(prefs_map) = prefs.as_object_mut() {
+        for (k, v) in patch_map {
+            // Never let a masked placeholder overwrite or pollute the stored key field.
+            if k == "steamApiKeyMasked" {
+                continue;
+            }
+            prefs_map.insert(k.clone(), v.clone());
+        }
+    }
+
+    atomic_write_json(write_path, prefs).map_err(|e| e.to_string())?;
+    Ok(sanitize_preferences_for_renderer(prefs))
+}
+
+pub fn apply_ui_state_update(
+    ui_state: &mut Value,
+    patch: Value,
+    write_path: &Path,
+) -> Result<Value, String> {
+    let patch_map = patch
+        .as_object()
+        .ok_or_else(|| "dashboard UI state patch must be a JSON object".to_string())?;
+
+    if !ui_state.is_object() {
+        *ui_state = Value::Object(Map::new());
+    }
+
+    if let Some(state_map) = ui_state.as_object_mut() {
+        for (k, v) in patch_map {
+            state_map.insert(k.clone(), v.clone());
+        }
+    }
+
+    atomic_write_json(write_path, ui_state).map_err(|e| e.to_string())?;
+    Ok(ui_state.clone())
+}
+
+fn normalize_locale_lang(raw: Option<&str>) -> String {
+    let candidate = raw.unwrap_or("").trim().to_ascii_lowercase();
+    if candidate.is_empty() {
+        return "english".to_string();
+    }
+    if candidate == "es-419" || candidate == "latam" {
+        return "latam".to_string();
+    }
+    if candidate
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        candidate
+    } else {
+        "english".to_string()
+    }
+}
+
+pub fn load_ui_translation(themes_default_dir: &Path, lang: Option<&str>) -> Value {
+    let normalized = normalize_locale_lang(lang);
+    let Some(locales_dir) = themes_default_dir.parent().map(|p| p.join("locales")) else {
+        return Value::Object(Map::new());
+    };
+
+    let mut merged = match read_json_safe(&locales_dir.join("english.json")) {
+        Some(Value::Object(map)) => map,
+        _ => Map::new(),
+    };
+
+    if normalized != "english" {
+        let lang_path = locales_dir.join(format!("{normalized}.json"));
+        if let Some(Value::Object(localized)) = read_json_safe(&lang_path) {
+            for (k, v) in localized {
+                merged.insert(k, v);
+            }
+        }
+    }
+
+    Value::Object(merged)
+}
+
+#[tauri::command]
+pub fn boot_init(state: State<'_, AppState>) -> Result<Value, String> {
+    let (sanitized_prefs, disable_playtime) = {
+        let prefs = state
+            .prefs
+            .lock()
+            .map_err(|_| "failed to lock preferences state".to_string())?;
+        let disable_playtime = prefs
+            .get("disablePlaytime")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        (sanitize_preferences_for_renderer(&prefs), disable_playtime)
+    };
+
+    let ui_state = {
+        let guard = state
+            .ui_state
+            .lock()
+            .map_err(|_| "failed to lock UI state".to_string())?;
+        guard.clone()
+    };
+
+    let platform = if cfg!(windows) {
+        "win32"
+    } else {
+        std::env::consts::OS
+    };
+
+    Ok(json!({
+        "preferences": sanitized_prefs,
+        "dashboardUiState": ui_state,
+        "disablePlaytime": disable_playtime,
+        "version": env!("CARGO_PKG_VERSION"),
+        "platform": platform,
+    }))
+}
+
+#[tauri::command]
+pub fn load_preferences(state: State<'_, AppState>) -> Result<Value, String> {
+    let prefs = state
+        .prefs
+        .lock()
+        .map_err(|_| "failed to lock preferences state".to_string())?;
+    Ok(sanitize_preferences_for_renderer(&prefs))
+}
+
+#[tauri::command]
+pub fn preferences_update(patch: Value, state: State<'_, AppState>) -> Result<Value, String> {
+    let mut prefs = state
+        .prefs
+        .lock()
+        .map_err(|_| "failed to lock preferences state".to_string())?;
+    apply_preferences_update(&mut prefs, patch, &state.paths.preferences_write_path)
+}
+
+#[tauri::command]
+pub fn save_dashboard_ui_state(patch: Value, state: State<'_, AppState>) -> Result<Value, String> {
+    let mut ui_state = state
+        .ui_state
+        .lock()
+        .map_err(|_| "failed to lock UI state".to_string())?;
+    apply_ui_state_update(&mut ui_state, patch, &state.paths.ui_state_write_path)
+}
+
+#[tauri::command]
+pub fn get_ui_translation(lang: Option<String>, state: State<'_, AppState>) -> Value {
+    let effective_lang = lang
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            state.prefs.lock().ok().and_then(|prefs| {
+                prefs
+                    .get("uiLanguage")
+                    .or_else(|| prefs.get("language"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+        });
+    load_ui_translation(&state.paths.themes_default_dir, effective_lang.as_deref())
+}
+
+#[tauri::command]
+pub fn app_get_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::atomic_write_json;
+    use crate::paths::resolve_app_paths;
+    use std::fs;
+    use std::path::PathBuf;
+
+    #[test]
+    fn test_corrupt_preferences_falls_back_to_defaults() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let roaming = tmp.path().join("roaming");
+        let paths = resolve_app_paths(PathBuf::from(r"C:\app\resources"), roaming, false);
+
+        fs::create_dir_all(&paths.write_user_data_dir).unwrap();
+        fs::write(&paths.preferences_write_path, "{broken json").unwrap();
+
+        let prefs = load_or_init_prefs(&paths);
+        assert_eq!(prefs["appTheme"], "dracula");
+        assert_eq!(prefs["dashboardCardLayout"], "portrait");
+        assert_eq!(prefs["disableHardwareAcceleration"], true);
+    }
+
+    #[test]
+    fn test_atomic_write_updates_file_cleanly() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let target = tmp.path().join("nested").join("preferences.json");
+
+        let payload = serde_json::json!({
+            "appTheme": "oled",
+            "disablePlaytime": true
+        });
+        atomic_write_json(&target, &payload).expect("atomic write should succeed");
+
+        let read_back: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&target).unwrap()).unwrap();
+        assert_eq!(read_back, payload);
+
+        let parent = target.parent().unwrap();
+        let entries: Vec<_> = fs::read_dir(parent)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(entries, vec!["preferences.json".to_string()]);
+    }
+
+    #[test]
+    fn test_preferences_update_merges_and_masks_secret() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let roaming = tmp.path().join("roaming");
+        let paths = resolve_app_paths(PathBuf::from(r"C:\app\resources"), roaming, false);
+
+        let mut prefs = default_preferences();
+        prefs["steamApiKey"] = serde_json::json!("SECRET1234");
+
+        let sanitized = apply_preferences_update(
+            &mut prefs,
+            serde_json::json!({ "appTheme": "oled" }),
+            &paths.preferences_write_path,
+        )
+        .expect("update should succeed");
+
+        let disk: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&paths.preferences_write_path).unwrap())
+                .unwrap();
+        assert_eq!(disk["steamApiKey"], "SECRET1234");
+        assert_eq!(disk["appTheme"], "oled");
+
+        assert!(sanitized.get("steamApiKey").is_none());
+        assert_eq!(sanitized["steamApiKeyMasked"], "****1234");
+        assert_eq!(sanitized["appTheme"], "oled");
+    }
+
+    #[test]
+    fn test_save_dashboard_ui_state_merges_and_persists() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let roaming = tmp.path().join("roaming");
+        let paths = resolve_app_paths(PathBuf::from(r"C:\app\resources"), roaming, false);
+        let prefs = default_preferences();
+        let mut ui_state = load_or_init_ui_state(&paths, &prefs);
+
+        let merged = apply_ui_state_update(
+            &mut ui_state,
+            serde_json::json!({ "platformFilter": "steam" }),
+            &paths.ui_state_write_path,
+        )
+        .expect("ui state update should succeed");
+
+        assert_eq!(merged["platformFilter"], "steam");
+        assert_eq!(merged["collectionFilter"], "all");
+        let reloaded = load_or_init_ui_state(&paths, &prefs);
+        assert_eq!(reloaded["platformFilter"], "steam");
+    }
+
+    #[test]
+    fn test_get_ui_translation_merges_english_and_rejects_traversal() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let themes_dir = tmp.path().join("ui/assets/themes");
+        let locales_dir = tmp.path().join("ui/assets/locales");
+        fs::create_dir_all(&themes_dir).unwrap();
+        fs::create_dir_all(&locales_dir).unwrap();
+
+        fs::write(
+            locales_dir.join("english.json"),
+            r#"{"hello":"Hello","onlyEnglish":"Fallback"}"#,
+        )
+        .unwrap();
+        fs::write(
+            locales_dir.join("latam.json"),
+            r#"{"hello":"Hola"}"#,
+        )
+        .unwrap();
+
+        let latam = load_ui_translation(&themes_dir, Some("es-419"));
+        assert_eq!(latam["hello"], "Hola");
+        assert_eq!(latam["onlyEnglish"], "Fallback");
+
+        let safe_fallback = load_ui_translation(&themes_dir, Some("../evil"));
+        assert_eq!(safe_fallback["hello"], "Hello");
+    }
+}
