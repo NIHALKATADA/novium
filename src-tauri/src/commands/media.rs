@@ -249,6 +249,12 @@ pub fn scan_presets(paths: &AppPaths) -> Value {
     let mut user_seen = HashSet::new();
     let mut user_presets = Vec::new();
     collect_preset_subdirs(
+        &paths.write_user_data_dir.join("presets").join("Users Presets"),
+        &[],
+        &mut user_seen,
+        &mut user_presets,
+    );
+    collect_preset_subdirs(
         &paths.presets_default_dir.join("Users Presets"),
         &[],
         &mut user_seen,
@@ -303,7 +309,11 @@ pub fn scan_san_presets(paths: &AppPaths) -> Value {
 
     let mut seen_ci = HashSet::new();
     let mut presets = Vec::new();
-    if let Ok(entries) = fs::read_dir(&folder) {
+    let write_primary = paths.write_user_data_dir.join("san-presets");
+    for scan_dir in [&write_primary, &folder] {
+        let Ok(entries) = fs::read_dir(scan_dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             let candidate_name = if path.is_dir() {
@@ -321,7 +331,7 @@ pub fn scan_san_presets(paths: &AppPaths) -> Value {
                 path.file_stem()
                     .and_then(|n| n.to_str())
                     .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                    .filter(|s| !s.is_empty() && !s.starts_with('.'))
                     .map(str::to_string)
             } else {
                 None

@@ -8,7 +8,9 @@ pub mod achievements;
 pub mod configs;
 pub mod dashboard;
 pub mod media;
+pub mod notifications;
 pub mod prefs;
+pub mod presets;
 pub mod themes;
 
 pub fn atomic_write_json(target: &Path, value: &Value) -> std::io::Result<()> {

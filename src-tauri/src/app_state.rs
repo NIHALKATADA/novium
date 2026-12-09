@@ -15,6 +15,7 @@ pub struct AppState {
     pub ui_state_write_lock: Mutex<()>,
     pub active_config: Mutex<Option<String>>,
     pub dashboard_open: AtomicBool,
+    pub notification_popup: Mutex<Option<Value>>,
 }
 
 impl AppState {
@@ -28,6 +29,7 @@ impl AppState {
             ui_state_write_lock: Mutex::new(()),
             active_config: Mutex::new(None),
             dashboard_open: AtomicBool::new(false),
+            notification_popup: Mutex::new(None),
         }
     }
 

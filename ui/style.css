@@ -3286,6 +3286,23 @@ body.profile-importing #bootLoading {
   display: none;
 }
 
+.exact-preset-preview-frame-host {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  max-width: 100%;
+  pointer-events: none;
+}
+
+.exact-preset-preview-iframe {
+  border: 0;
+  background: transparent;
+  display: block;
+  transform-origin: center center;
+  pointer-events: none;
+}
+
 .notification-preview-status {
   height: 20px;
   line-height: 20px;

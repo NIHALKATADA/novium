@@ -391,6 +391,123 @@
   let presetPreviewPaused = false;
   const ipcListeners = new Map();
 
+  let activeAudio = null;
+  async function playNotificationAudio(soundName) {
+    try {
+      let chosen = String(soundName || "").trim();
+      if (!chosen || chosen.toLowerCase() === "mute" || chosen.toLowerCase() === "none") return;
+      if (chosen.toLowerCase() === "random") {
+        const list = await api.getSounds();
+        const pool = Array.isArray(list) ? list.filter((s) => s && String(s).toLowerCase() !== "mute") : [];
+        if (!pool.length) return;
+        chosen = String(pool[Math.floor(Math.random() * pool.length)]);
+      }
+      const fullPath = await api.getSoundFullPath(chosen);
+      const url = fullPath ? toMediaUrl(fullPath) : `./sounds/${encodeURIComponent(chosen)}`;
+      if (!url) return;
+      try {
+        activeAudio?.pause?.();
+      } catch {}
+      const audio = new Audio(url);
+      const rawVol = Number(cachedPreferences?.soundVolume);
+      const vol = Number.isFinite(rawVol) ? Math.min(1, Math.max(0, rawVol / 100)) : 1;
+      audio.volume = vol;
+      activeAudio = audio;
+      await audio.play().catch(() => {});
+    } catch {}
+  }
+
+  let livePreviewHost = null;
+  let livePreviewIframe = null;
+  let livePreviewReplayTimer = null;
+  let livePreviewLastBundle = null;
+  let livePreviewLastRequest = null;
+  let livePreviewIdentity = "";
+  let livePreviewStartedAt = 0;
+
+  function destroyLivePreviewDom() {
+    if (livePreviewReplayTimer) {
+      clearTimeout(livePreviewReplayTimer);
+      livePreviewReplayTimer = null;
+    }
+    try {
+      livePreviewHost?.remove?.();
+    } catch {}
+    livePreviewHost = null;
+    livePreviewIframe = null;
+    livePreviewLastBundle = null;
+  }
+
+  function applyLivePreviewScale() {
+    if (!livePreviewHost || !livePreviewIframe || !livePreviewLastBundle) return;
+    const viewport = document.querySelector("#notificationCustomisationSection .exact-preset-preview-viewport");
+    if (!viewport) return;
+    const rawW = Math.max(120, Number(livePreviewLastBundle.width) || 440);
+    const rawH = Math.max(40, Number(livePreviewLastBundle.height) || 140);
+    const availW = Math.max(240, (viewport.clientWidth || 560) - 32);
+    const availH = Math.max(120, (viewport.clientHeight || 220) - 20);
+    const scale = Math.min(1, availW / rawW, availH / rawH);
+    const scaledW = Math.max(1, Math.round(rawW * scale));
+    const scaledH = Math.max(1, Math.round(rawH * scale));
+    livePreviewHost.style.width = `${scaledW}px`;
+    livePreviewHost.style.height = `${scaledH}px`;
+    livePreviewIframe.style.width = `${rawW}px`;
+    livePreviewIframe.style.height = `${rawH}px`;
+    livePreviewIframe.style.transform = `scale(${scale})`;
+  }
+
+  function mountLivePreviewIframe(bundle, identity) {
+    destroyLivePreviewDom();
+    const viewport = document.querySelector("#notificationCustomisationSection .exact-preset-preview-viewport");
+    if (!viewport || !bundle?.html) return false;
+    const host = document.createElement("div");
+    host.className = "exact-preset-preview-frame-host";
+    const iframe = document.createElement("iframe");
+    iframe.className = "exact-preset-preview-iframe";
+    iframe.setAttribute("allowtransparency", "true");
+    host.appendChild(iframe);
+    viewport.appendChild(host);
+    livePreviewHost = host;
+    livePreviewIframe = iframe;
+    livePreviewLastBundle = bundle;
+    livePreviewIdentity = String(identity || "");
+    livePreviewStartedAt = Date.now();
+    presetPreviewPaused = false;
+    applyLivePreviewScale();
+
+    iframe.addEventListener(
+      "load",
+      () => {
+        if (livePreviewIframe !== iframe) return;
+        try {
+          iframe.contentWindow?.postMessage(
+            {
+              type: "achievements-preview:payload",
+              channel: "show-notification",
+              payload: bundle.payload,
+            },
+            "*",
+          );
+        } catch {}
+      },
+      { once: true },
+    );
+    iframe.srcdoc = bundle.html;
+    return true;
+  }
+
+  root.addEventListener("message", (event) => {
+    if (!livePreviewIframe || event.source !== livePreviewIframe.contentWindow) return;
+    if (event?.data?.type === "achievements-preview:ended" && !presetPreviewPaused && livePreviewLastRequest) {
+      if (livePreviewReplayTimer) clearTimeout(livePreviewReplayTimer);
+      livePreviewReplayTimer = setTimeout(() => {
+        if (!presetPreviewPaused && livePreviewIframe && livePreviewLastBundle) {
+          mountLivePreviewIframe(livePreviewLastBundle, livePreviewIdentity);
+        }
+      }, 350);
+    }
+  });
+
   const apiTarget = {
     toMediaUrl,
 
@@ -717,40 +834,157 @@
     setAchievementPins: unportedAsync("achievement-pins:set", { success: false, code: "not-migrated" }),
     refreshSelectedConfigRarity: unportedAsync("rarity:refresh-selected-config", { success: false, code: "not-migrated" }),
     findSelectedConfigPlatinum: unportedAsync("platinum:find-selected-config", { success: false, code: "not-migrated" }),
-    loadSanDesignerTemplates: unportedAsync("presets:list-san-designer-templates", []),
-    saveCustomPreset: unportedAsync("presets:save-custom", { success: false, code: "not-migrated" }),
-    getNotificationPresetLayout: unportedAsync("presets:notification-layout", null),
-    loadNativePresetDraft: unportedAsync("presets:load-native-draft", null),
-    loadNativePresetLogos: unportedAsync("presets:list-native-logos", []),
-    loadSanPresetDraft: unportedAsync("presets:load-san-draft", null),
-    saveSanCustomPreset: unportedAsync("presets:save-san-custom", { success: false, code: "not-migrated" }),
-    chooseSanPresetAsset: unportedAsync("presets:choose-san-asset", null),
-    renderPresetPreview: unportedAsync("presets:render-preview", null),
-    startLivePresetPreview: unportedAsync("presets:live-preview-start", { success: false, code: "not-migrated" }),
-    updateLivePresetPreview: unportedAsync("presets:live-preview-update", { success: false, code: "not-migrated" }),
-    resumeLivePresetPreview: unportedAsync("presets:live-preview-resume", { success: false, code: "not-migrated" }),
+    loadSanDesignerTemplates: () =>
+      safeInvoke("list_san_designer_templates", {}, []),
+    saveCustomPreset: (draft) =>
+      safeInvoke("save_custom_preset", { draft: draft ?? {} }, { ok: false, error: "Save failed." }),
+    getNotificationPresetLayout: async (request) => {
+      const bundle = await safeInvoke("prepare_preset_bundle", { request: request ?? {} }, null);
+      if (!bundle?.ok) return null;
+      return { width: bundle.width, height: bundle.height, durationMs: bundle.durationMs };
+    },
+    loadNativePresetDraft: async (request = {}) => {
+      const res = await safeInvoke(
+        "load_native_preset_draft",
+        {
+          name: String(request?.name || ""),
+          category: request?.category != null ? String(request.category) : null,
+        },
+        { ok: false, error: "Preset could not be loaded." },
+      );
+      if (!res?.ok) return res;
+      const html = String(res.html || "");
+      const css = String(res.authoredCss || "");
+      const dimHelper = root.AchievementsNativeDimensions;
+      return {
+        ...res,
+        dimensionProfile: dimHelper?.identify ? dimHelper.identify(html, css) : null,
+        imageCapabilities: dimHelper?.imageCapabilities ? dimHelper.imageCapabilities(html, css) : null,
+      };
+    },
+    loadNativePresetLogos: () =>
+      safeInvoke("list_native_preset_logos", {}, []),
+    loadSanPresetDraft: async (id) => {
+      const res = await safeInvoke(
+        "load_san_preset_draft",
+        { id: String(id || "") },
+        { ok: false, error: "SAN preset could not be loaded." },
+      );
+      if (!res?.ok) return res;
+      const presetKey = String(res.presetKey || res.customisation?.preset || "default").toLowerCase();
+      const sanCaps = root.AchievementsSanCapabilities;
+      return {
+        ...res,
+        capabilities: sanCaps?.getPresetDefinition ? sanCaps.getPresetDefinition(presetKey) : null,
+      };
+    },
+    saveSanCustomPreset: (draft) =>
+      safeInvoke("save_san_custom_preset", { draft: draft ?? {} }, { ok: false, error: "Save failed." }),
+    chooseSanPresetAsset: () => Promise.resolve(null),
+    renderPresetPreview: async (request = {}) => {
+      const bundle = await safeInvoke("prepare_preset_bundle", { request: { ...request, preview: true } }, null);
+      if (!bundle?.ok) return { ok: false, error: bundle?.error || "Preview failed." };
+      return { ok: true, width: bundle.width, height: bundle.height, durationMs: bundle.durationMs };
+    },
+    startLivePresetPreview: async (request = {}) => {
+      livePreviewLastRequest = request;
+      const bundle = await safeInvoke(
+        "prepare_preset_bundle",
+        { request: { ...request, preview: true } },
+        { ok: false, error: "Preview could not be rendered." },
+      );
+      if (!bundle?.ok) {
+        return { ok: false, error: bundle?.error || "Preview could not be rendered." };
+      }
+      const mounted = mountLivePreviewIframe(bundle, request?.previewIdentity || "");
+      if (!mounted) {
+        return { ok: false, error: "Preview viewport is unavailable." };
+      }
+      return {
+        ok: true,
+        playing: true,
+        width: bundle.width,
+        height: bundle.height,
+        durationMs: bundle.durationMs,
+        headerPath: bundle.headerPath || "",
+        gameIconPath: bundle.gameIconPath || "",
+        visible: true,
+        elapsedMs: 0,
+      };
+    },
+    updateLivePresetPreview: async (request = {}) => api.startLivePresetPreview(request),
+    resumeLivePresetPreview: async () => {
+      presetPreviewPaused = false;
+      try {
+        livePreviewIframe?.contentWindow?.postMessage({ type: "achievements-preview:resume" }, "*");
+      } catch {}
+      return { ok: true, playing: true, visible: true };
+    },
     refreshPresetPreviewRarity: (data) => {
       lastNotificationPayload = data;
-      logUnportedOnce("refreshPresetPreviewRarity");
     },
     setPresetPreviewPaused: (paused) => {
       presetPreviewPaused = paused === true;
-      void presetPreviewPaused;
-      logUnportedOnce("setPresetPreviewPaused");
     },
-    updateLivePresetPreviewBounds: unportedSync("presets:live-preview-bounds"),
-    replayLivePresetPreview: unportedAsync("presets:live-preview-replay", { success: false, code: "not-migrated" }),
-    snapshotLivePresetPreview: unportedAsync("presets:live-preview-snapshot", null),
-    closeLivePresetPreview: unportedAsync("presets:live-preview-close", { success: false, code: "not-migrated" }),
-    showNotification: unportedSync("show-notification"),
-    showTestNotification: unportedSync("show-test-notification"),
-    showTestRareNotification: unportedSync("show-test-rare-notification"),
-    showTestEmulatorNotification: unportedSync("show-test-emulator-notification"),
-    showTestPlatinumNotification: unportedSync("show-test-platinum-notification"),
-    showTestProgressNotification: unportedSync("show-test-progress-notification"),
-    showTestPlaytimeNotification: unportedSync("show-test-playtime-notification"),
-    queueAchievementNotification: unportedSync("queue-achievement-notification"),
-    queueProgressNotification: unportedSync("queue-progress-notification"),
+    updateLivePresetPreviewBounds: () => {
+      applyLivePreviewScale();
+    },
+    replayLivePresetPreview: async () => {
+      if (!livePreviewLastRequest) return { ok: false, error: "No active preview." };
+      return api.startLivePresetPreview(livePreviewLastRequest);
+    },
+    snapshotLivePresetPreview: async () => {
+      presetPreviewPaused = true;
+      if (livePreviewReplayTimer) {
+        clearTimeout(livePreviewReplayTimer);
+        livePreviewReplayTimer = null;
+      }
+      try {
+        livePreviewIframe?.contentWindow?.postMessage({ type: "achievements-preview:pause" }, "*");
+      } catch {}
+      return { ok: true, paused: true, elapsedMs: Date.now() - livePreviewStartedAt };
+    },
+    closeLivePresetPreview: async (request = {}) => {
+      if (request?.previewIdentity && livePreviewIdentity && request.previewIdentity !== livePreviewIdentity) {
+        return false;
+      }
+      destroyLivePreviewDom();
+      livePreviewIdentity = "";
+      return true;
+    },
+    showNotification: (achievement = {}) => {
+      void playNotificationAudio(achievement?.sound);
+      void safeInvoke("show_notification_popup", { kind: "normal", request: achievement ?? {} }, { ok: false });
+    },
+    showTestNotification: (options = {}) => {
+      void playNotificationAudio(options?.sound);
+      void safeInvoke("show_notification_popup", { kind: "normal", request: options ?? {} }, { ok: false });
+    },
+    showTestRareNotification: (options = {}) => {
+      void playNotificationAudio(options?.sound);
+      void safeInvoke("show_notification_popup", { kind: "rare", request: options ?? {} }, { ok: false });
+    },
+    showTestEmulatorNotification: (options = {}) => {
+      void playNotificationAudio(options?.sound);
+      void safeInvoke("show_notification_popup", { kind: "emulator", request: options ?? {} }, { ok: false });
+    },
+    showTestPlatinumNotification: (options = {}) => {
+      void playNotificationAudio(options?.sound);
+      void safeInvoke("show_notification_popup", { kind: "platinum", request: options ?? {} }, { ok: false });
+    },
+    showTestProgressNotification: (options = {}) => {
+      void safeInvoke("show_notification_popup", { kind: "progress", request: options ?? {} }, { ok: false });
+    },
+    showTestPlaytimeNotification: (options = {}) => {
+      void safeInvoke("show_notification_popup", { kind: "playtime", request: options ?? {} }, { ok: false });
+    },
+    queueAchievementNotification: (payload = {}) => {
+      void playNotificationAudio(payload?.sound);
+      void safeInvoke("show_notification_popup", { kind: "normal", request: payload ?? {} }, { ok: false });
+    },
+    queueProgressNotification: (payload = {}) => {
+      void safeInvoke("show_notification_popup", { kind: "progress", request: payload ?? {} }, { ok: false });
+    },
     getLastNotification: () => lastNotificationPayload,
     notifyMain: unportedSync("notify-from-child"),
     disableProgress: unportedSync("set-disable-progress"),
@@ -762,7 +996,7 @@
     getAchievementTableViewState: unportedAsync("ach-table:get-view-state", null),
     openAchievementEnabler: unportedAsync("achievement-enabler:open", { success: false, code: "not-migrated" }),
     achievementEnablerCommand: unportedAsync("achievement-enabler:command", null),
-    listNotificationDisplays: unportedAsync("notification-displays:list", []),
+    listNotificationDisplays: () => safeInvoke("list_notification_displays", {}, []),
     listSteamOfficialAccounts: unportedAsync("steam-official:list-accounts", []),
     getEpicOfficialStatus: unportedAsync("epic-official:status", { connected: false }),
     connectEpicOfficial: unportedAsync("epic-official:connect", { success: false, code: "not-migrated" }),
@@ -1015,6 +1249,32 @@
         return api.getBootStatus();
       case "boot:onboarding:get-state":
         return api.getBootOnboardingState();
+      case "presets:list-san-designer-templates":
+        return api.loadSanDesignerTemplates();
+      case "presets:list-native-logos":
+        return api.loadNativePresetLogos();
+      case "presets:load-native-draft":
+        return api.loadNativePresetDraft(args[0]);
+      case "presets:load-san-draft":
+        return api.loadSanPresetDraft(args[0]);
+      case "presets:save-custom":
+        return api.saveCustomPreset(args[0]);
+      case "presets:save-san-custom":
+        return api.saveSanCustomPreset(args[0]);
+      case "presets:render-preview":
+        return api.renderPresetPreview(args[0]);
+      case "presets:live-preview-start":
+        return api.startLivePresetPreview(args[0]);
+      case "presets:live-preview-update":
+        return api.updateLivePresetPreview(args[0]);
+      case "presets:live-preview-replay":
+        return api.replayLivePresetPreview();
+      case "presets:live-preview-snapshot":
+        return api.snapshotLivePresetPreview();
+      case "presets:live-preview-resume":
+        return api.resumeLivePresetPreview();
+      case "presets:live-preview-close":
+        return api.closeLivePresetPreview(args[0]);
       default:
         logUnportedOnce(`ipc:invoke:${channel}`);
         return Promise.resolve(

@@ -93,6 +93,17 @@ pub fn run() {
             commands::media::folders_list,
             commands::media::playtime_get_totals,
             commands::media::playtime_last_played,
+            commands::presets::load_native_preset_draft,
+            commands::presets::list_native_preset_logos,
+            commands::presets::list_san_designer_templates,
+            commands::presets::load_san_preset_draft,
+            commands::presets::save_custom_preset,
+            commands::presets::save_san_custom_preset,
+            commands::presets::prepare_preset_bundle,
+            commands::notifications::list_notification_displays,
+            commands::notifications::show_notification_popup,
+            commands::notifications::get_notification_popup_payload,
+            commands::notifications::close_notification_popup,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
