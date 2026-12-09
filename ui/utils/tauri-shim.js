@@ -257,6 +257,110 @@
     return bootPromise;
   }
 
+  function normalizeBlacklistPayload(raw) {
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      return {
+        appids: Array.isArray(raw.appids) ? raw.appids : [],
+        configKeys: Array.isArray(raw.configKeys) ? raw.configKeys : [],
+        entries: Array.isArray(raw.entries) ? raw.entries : [],
+      };
+    }
+    const list = Array.isArray(raw) ? raw : [];
+    const appids = [];
+    const configKeys = [];
+    const entries = [];
+    const seenAppids = new Set();
+    const seenConfigKeys = new Set();
+
+    for (const item of list) {
+      if (item == null) continue;
+      if (typeof item === "string" || typeof item === "number") {
+        const token = String(item).trim();
+        if (!token) continue;
+        const colonIdx = token.indexOf(":");
+        if (colonIdx > 0) {
+          const plat = token.slice(0, colonIdx).trim().toLowerCase();
+          const appid = token.slice(colonIdx + 1).trim();
+          if (!appid) continue;
+          const cfgKey = `${appid}::${plat}`;
+          if (!seenConfigKeys.has(cfgKey)) {
+            seenConfigKeys.add(cfgKey);
+            configKeys.push(cfgKey);
+          }
+          entries.push({ appid, platform: plat, scope: "platform", legacy: false, key: cfgKey });
+        } else {
+          if (!seenAppids.has(token)) {
+            seenAppids.add(token);
+            appids.push(token);
+          }
+          entries.push({ appid: token, platform: null, scope: "global", legacy: true, key: token });
+        }
+        continue;
+      }
+      if (typeof item !== "object") continue;
+      const appid = String(item.appid ?? item.appId ?? item.steamAppId ?? "").trim();
+      const rawPlatform = String(item.platform ?? "").trim().toLowerCase();
+      const name = String(item.name ?? item.displayName ?? "").trim();
+      if (!appid) {
+        if (name) {
+          entries.push({
+            appid: "",
+            platform: rawPlatform || null,
+            scope: rawPlatform ? "platform" : "global",
+            legacy: !rawPlatform,
+            key: String(item.id || `name:${name.toLowerCase()}`),
+            name,
+          });
+        }
+        continue;
+      }
+      if (rawPlatform) {
+        const cfgKey = `${appid}::${rawPlatform}`;
+        if (!seenConfigKeys.has(cfgKey)) {
+          seenConfigKeys.add(cfgKey);
+          configKeys.push(cfgKey);
+        }
+        entries.push({
+          appid,
+          platform: rawPlatform,
+          scope: "platform",
+          legacy: false,
+          key: cfgKey,
+          ...(name ? { name } : {}),
+        });
+      } else {
+        if (!seenAppids.has(appid)) {
+          seenAppids.add(appid);
+          appids.push(appid);
+        }
+        entries.push({
+          appid,
+          platform: null,
+          scope: "global",
+          legacy: true,
+          key: appid,
+          ...(name ? { name } : {}),
+        });
+      }
+    }
+
+    return { appids, configKeys, entries };
+  }
+
+  function normalizeFoldersPayload(raw) {
+    if (Array.isArray(raw)) {
+      return { ok: true, folders: raw };
+    }
+    if (raw && typeof raw === "object") {
+      return {
+        ok: raw.ok !== false,
+        ...raw,
+        folders: Array.isArray(raw.folders) ? raw.folders : [],
+      };
+    }
+    return { ok: true, folders: [] };
+  }
+
   // Kick off bootstrap immediately on script load.
   void ensureBootInit();
 
@@ -354,7 +458,10 @@
         return { __failed: true, __error: String(err?.message || err), name };
       }
     },
-    getBlacklist: () => safeInvoke("blacklist_list", {}, []),
+    getBlacklist: async () => {
+      const res = await safeInvoke("blacklist_list", {}, []);
+      return normalizeBlacklistPayload(res);
+    },
     checkExecutableExists: (exePath) =>
       safeInvoke("check_executable_exists", { exePath: String(exePath || "") }, false),
     selectActiveConfig: (configData) =>
@@ -766,7 +873,10 @@
       if (typeof prop === "symbol") {
         return Reflect.get(target, prop, receiver);
       }
-      if (Object.prototype.hasOwnProperty.call(target, prop)) {
+      if (prop === "then") {
+        return undefined;
+      }
+      if (prop in target) {
         return Reflect.get(target, prop, receiver);
       }
       if (/^on[A-Z]/.test(prop)) {
@@ -939,7 +1049,10 @@
   };
 
   const folders = {
-    list: () => safeInvoke("folders_list", {}, []),
+    list: async () => {
+      const res = await safeInvoke("folders_list", {}, []);
+      return normalizeFoldersPayload(res);
+    },
     add: unportedAsync("folders:add", { success: false, code: "not-migrated" }),
     remove: unportedAsync("folders:remove", { success: false, code: "not-migrated" }),
     rescan: unportedAsync("folders:rescan", { success: false, code: "not-migrated" }),
