@@ -1,4 +1,4 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use percent_encoding::percent_decode_str;
 use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
@@ -12,19 +12,39 @@ const ALLOWED_MEDIA_EXTENSIONS: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DecodeError {
     InvalidUri,
-    Traversal,
+    Forbidden,
 }
 
 fn has_parent_traversal_segment(path_str: &str) -> bool {
     path_str.split(['/', '\\']).any(|seg| seg == "..")
 }
 
+fn has_unc_or_device_prefix_str(path_str: &str) -> bool {
+    path_str.starts_with("//")
+        || path_str.starts_with("\\\\")
+        || path_str.starts_with("/\\")
+        || path_str.starts_with("\\/")
+}
+
+fn has_disallowed_path_components(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    if raw.starts_with("//") || raw.starts_with("\\\\") {
+        return true;
+    }
+
+    path.components().any(|component| match component {
+        Component::ParentDir => true,
+        Component::Prefix(prefix) => !matches!(prefix.kind(), Prefix::Disk(_)),
+        _ => false,
+    })
+}
+
 fn extract_raw_path_slice(uri_str: &str) -> Option<&str> {
     let after_scheme = uri_str.split_once("://")?.1;
-    let path_start = after_scheme.find('/')?;
-    let from_slash = &after_scheme[path_start..];
-    let end = from_slash.find(['?', '#']).unwrap_or(from_slash.len());
-    Some(&from_slash[..end])
+    let path_start = after_scheme.find(['/', '\\'])?;
+    let from_sep = &after_scheme[path_start..];
+    let end = from_sep.find(['?', '#']).unwrap_or(from_sep.len());
+    Some(&from_sep[..end])
 }
 
 fn strip_leading_slash_for_windows_drive(decoded: &str) -> &str {
@@ -49,9 +69,27 @@ fn decode_media_path_checked(uri_str: &str) -> Result<PathBuf, DecodeError> {
         if raw_decoded.contains('\0') {
             return Err(DecodeError::InvalidUri);
         }
-        if has_parent_traversal_segment(&raw_decoded) {
-            return Err(DecodeError::Traversal);
+        let without_ctrl: String = raw_decoded
+            .chars()
+            .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
+            .collect();
+        if has_parent_traversal_segment(&raw_decoded)
+            || has_parent_traversal_segment(&without_ctrl)
+        {
+            return Err(DecodeError::Forbidden);
         }
+        if has_unc_or_device_prefix_str(&raw_decoded)
+            || has_unc_or_device_prefix_str(&without_ctrl)
+        {
+            return Err(DecodeError::Forbidden);
+        }
+    }
+
+    if uri_str
+        .bytes()
+        .any(|b| matches!(b, b'\t' | b'\r' | b'\n' | b'\0'))
+    {
+        return Err(DecodeError::InvalidUri);
     }
 
     let url = Url::parse(uri_str).map_err(|_| DecodeError::InvalidUri)?;
@@ -75,12 +113,18 @@ fn decode_media_path_checked(uri_str: &str) -> Result<PathBuf, DecodeError> {
         return Err(DecodeError::InvalidUri);
     }
     if has_parent_traversal_segment(&decoded) {
-        return Err(DecodeError::Traversal);
+        return Err(DecodeError::Forbidden);
+    }
+    if has_unc_or_device_prefix_str(&decoded) {
+        return Err(DecodeError::Forbidden);
     }
 
     let trimmed = strip_leading_slash_for_windows_drive(&decoded);
     if trimmed.is_empty() || trimmed == "/" {
         return Err(DecodeError::InvalidUri);
+    }
+    if has_unc_or_device_prefix_str(trimmed) {
+        return Err(DecodeError::Forbidden);
     }
 
     #[cfg(windows)]
@@ -88,11 +132,8 @@ fn decode_media_path_checked(uri_str: &str) -> Result<PathBuf, DecodeError> {
     #[cfg(not(windows))]
     let path = PathBuf::from(trimmed);
 
-    if path
-        .components()
-        .any(|component| matches!(component, Component::ParentDir))
-    {
-        return Err(DecodeError::Traversal);
+    if has_disallowed_path_components(&path) {
+        return Err(DecodeError::Forbidden);
     }
 
     Ok(path)
@@ -137,11 +178,7 @@ fn error_response(status: StatusCode, message: &'static str) -> Response<Vec<u8>
 }
 
 pub fn build_media_response(path: &Path) -> Response<Vec<u8>> {
-    if path
-        .components()
-        .any(|component| matches!(component, Component::ParentDir))
-        || !is_allowed_media_extension(path)
-    {
+    if has_disallowed_path_components(path) || !is_allowed_media_extension(path) {
         return error_response(StatusCode::FORBIDDEN, "Forbidden");
     }
 
@@ -195,7 +232,7 @@ pub fn handle_achmedia_uri(uri_str: &str) -> Response<Vec<u8>> {
         Err(DecodeError::InvalidUri) => {
             return error_response(StatusCode::BAD_REQUEST, "Bad Request");
         }
-        Err(DecodeError::Traversal) => {
+        Err(DecodeError::Forbidden) => {
             return error_response(StatusCode::FORBIDDEN, "Forbidden");
         }
     };
@@ -275,6 +312,18 @@ mod tests {
             decode_media_path("http://achmedia.localhost/C%3A%5Cfoo%5C..%5Cbar.png"),
             None
         );
+        assert_eq!(
+            decode_media_path(r"http://achmedia.localhost\foo\..\bar.png"),
+            None
+        );
+        assert_eq!(
+            decode_media_path(r"http://achmedia.localhost\foo\%2e%2e\bar.png"),
+            None
+        );
+        assert_eq!(
+            decode_media_path("http://achmedia.localhost/C:/foo/.\t./bar.png"),
+            None
+        );
         assert_eq!(decode_media_path("https://example.com/hero.png"), None);
         assert_eq!(decode_media_path("http://achmedia.localhost/"), None);
     }
@@ -298,6 +347,18 @@ mod tests {
         let trav_raw = handle_achmedia_uri("http://achmedia.localhost/C:/foo/../bar.png");
         assert_eq!(trav_raw.status().as_u16(), 403);
 
+        let trav_backslash_after_host =
+            handle_achmedia_uri(r"http://achmedia.localhost\foo\..\bar.png");
+        assert_eq!(trav_backslash_after_host.status().as_u16(), 403);
+
+        let trav_encoded_backslash_after_host =
+            handle_achmedia_uri(r"http://achmedia.localhost\foo\%2e%2e\bar.png");
+        assert_eq!(trav_encoded_backslash_after_host.status().as_u16(), 403);
+
+        let trav_tab_obfuscated =
+            handle_achmedia_uri("http://achmedia.localhost/C:/foo/.\t./bar.png");
+        assert_eq!(trav_tab_obfuscated.status().as_u16(), 403);
+
         let invalid_resp = handle_achmedia_uri("not a valid uri");
         assert_eq!(invalid_resp.status().as_u16(), 400);
 
@@ -310,6 +371,45 @@ mod tests {
         .to_string();
         let missing_resp = handle_achmedia_uri(&format!("http://achmedia.localhost/{encoded}"));
         assert_eq!(missing_resp.status().as_u16(), 404);
+    }
+
+    #[test]
+    fn test_rejects_unc_and_windows_device_paths_before_canonicalize() {
+        for uri in [
+            "http://achmedia.localhost//server/share/hero.png",
+            "http://achmedia.localhost//192.168.1.50/share/hero.png",
+            "achmedia://localhost//server/share/img.png",
+            r"http://achmedia.localhost\\server\share\hero.png",
+            r"http://achmedia.localhost/\\server\share\hero.png",
+            "http://achmedia.localhost//?/C:/hero.png",
+            "http://achmedia.localhost//./CON.png",
+        ] {
+            assert_eq!(
+                decode_media_path(uri),
+                None,
+                "expected decode_media_path to reject {uri}"
+            );
+            assert_eq!(
+                handle_achmedia_uri(uri).status().as_u16(),
+                403,
+                "expected HTTP 403 for {uri}"
+            );
+        }
+
+        for raw_path in [
+            "//server/share/hero.png",
+            r"\\server\share\hero.png",
+            r"\\?\C:\hero.png",
+            r"\\.\CON.png",
+            "//?/C:/hero.png",
+        ] {
+            let resp = build_media_response(Path::new(raw_path));
+            assert_eq!(
+                resp.status().as_u16(),
+                403,
+                "expected build_media_response 403 for {raw_path}"
+            );
+        }
     }
 
     #[test]
