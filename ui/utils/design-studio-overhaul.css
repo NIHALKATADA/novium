@@ -1,0 +1,1595 @@
+/* ==========================================================================
+   Design Studio Overhaul v2 — Theme-Adaptive Obsidian Layer for Achievements
+   Loaded after style.css & dashboard-experience.css so overrides resolve cleanly
+   across OLED, Dark, Dracula, Light, Metro, and Aero without cascade fights.
+   ========================================================================== */
+
+@property --pill {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 14px;
+}
+
+@property --r {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 14px;
+}
+
+:root {
+  color-scheme: dark light;
+  --ds-font-ui: "Segoe UI Variable Text", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --ds-font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --ds-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ds-dur-freq: 110ms;
+  --ds-dur-ui: 180ms;
+  --ds-dur-overlay: 220ms;
+
+  --ds-accent: var(--app-accent, #bd93f9);
+  --ds-accent-2: var(--app-accent-2, #8be9fd);
+  --ds-accent-soft: color-mix(in oklab, var(--ds-accent) 16%, transparent);
+  --ds-accent-border: color-mix(in oklab, var(--ds-accent) 48%, transparent);
+  --ds-accent-ring: color-mix(in oklab, var(--ds-accent) 28%, transparent);
+  --ds-on-success: var(--app-bg);
+
+  --ds-border-hairline: var(--app-border-subtle, color-mix(in oklab, var(--app-text) 10%, transparent));
+  --ds-border-hover: var(--ds-accent-border);
+  --ds-surface-elevated: color-mix(in oklab, var(--app-card-bg) 94%, var(--app-text) 3%);
+  --ds-surface-recessed: color-mix(in oklab, var(--app-panel-bg-strong) 96%, var(--app-bg));
+  --ds-surface-input: color-mix(in oklab, var(--app-input-bg, var(--app-panel-bg-strong)) 94%, transparent);
+  --ds-surface-input-focus: var(--app-input-bg-focus, var(--app-panel-bg));
+  --ds-surface-popover: color-mix(in oklab, var(--app-panel-bg) 97%, transparent);
+  --ds-surface-pill: color-mix(in oklab, var(--app-panel-bg-strong) 92%, transparent);
+
+  --ds-z-header: 40;
+  --ds-z-popover: 80;
+  --ds-z-backdrop: 150;
+  --ds-z-spotlight: 160;
+  --ds-z-toast: 950;
+}
+
+:root[data-theme="light"],
+:root[data-theme="metro"],
+:root[data-theme="aero"] {
+  --ds-on-success: #ffffff;
+}
+
+/* ---------- 1. Base Typography, Scrollbars & Clean Keyboard Focus ---------- */
+body {
+  font-family: var(--ds-font-ui);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+#dashboardStats .dashboard-stat-copy strong,
+#mainScroll .ms-hero-title,
+.dashboard-details-heading h3,
+.modal-content h2,
+.settings-content h2 {
+  font-family: var(--ds-font-display);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+#dashboardStats strong,
+.ms-progress-count,
+.ms-progress-pill,
+.ms-stat-value,
+.dash-progresspill,
+.dashboard-details-facts dd,
+.ds-search-item-sub,
+#mainScroll .ms-ach-card td.rarity,
+#mainScroll .ms-ach-card .achievement-status-date,
+#mainScroll .ms-ach-card .status-rarity {
+  font-variant-numeric: tabular-nums;
+}
+
+#dashboardOverlay :is(button, input, select, summary):focus:not(:focus-visible) {
+  outline: none;
+}
+
+:where(button, a, input, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--ds-accent);
+  outline-offset: 2px;
+}
+
+:root {
+  scrollbar-color: color-mix(in oklab, var(--app-text) 22%, transparent) transparent;
+  scrollbar-width: thin;
+}
+
+#dashboardBody {
+  scrollbar-gutter: stable;
+}
+
+@supports not (scrollbar-color: auto) {
+  #mainScroll,
+  #dashboardBody,
+  .dashboard-details-scroll {
+    scrollbar-width: auto;
+  }
+
+  #mainScroll::-webkit-scrollbar,
+  #dashboardBody::-webkit-scrollbar,
+  .dashboard-details-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  #mainScroll::-webkit-scrollbar-thumb,
+  #dashboardBody::-webkit-scrollbar-thumb,
+  .dashboard-details-scroll::-webkit-scrollbar-thumb {
+    background: var(--ds-accent-border);
+    border-radius: 999px;
+  }
+}
+
+/* ---------- 2. Ambient Black Smoke Depth (Pure CSS, Zero Filter Cost) ---------- */
+#dashboardPanel::before,
+#mainScroll::before {
+  content: "";
+  position: fixed;
+  inset: var(--topbar-height, 38px) 0 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    radial-gradient(ellipse 62% 44% at 22% 16%, color-mix(in oklab, var(--ds-accent) 14%, transparent), transparent 70%),
+    radial-gradient(ellipse 58% 42% at 78% 72%, color-mix(in oklab, var(--ds-accent-2) 9%, transparent), transparent 72%);
+  opacity: 0.14;
+}
+
+:root[data-theme="light"] #dashboardPanel::before,
+:root[data-theme="light"] #mainScroll::before,
+:root[data-theme="metro"] #dashboardPanel::before,
+:root[data-theme="metro"] #mainScroll::before {
+  opacity: 0.06;
+}
+
+/* ---------- 3. Full-Bleed Window, Sticky Header & Stacking Isolation ---------- */
+#dashboardOverlay {
+  padding: 0 !important;
+  background: var(--app-bg) !important;
+}
+
+#dashboardPanel {
+  left: 0 !important;
+  top: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+#dashboardPanel > :not(.dashboard-context-backdrop):not(#dsSearchBackdrop),
+#mainScroll > .container {
+  position: relative;
+  z-index: 2;
+}
+
+#dashboardPanel > .dashboard-context-backdrop {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  z-index: 0 !important;
+  pointer-events: none !important;
+}
+
+.titlebar {
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  padding-right: 0 !important;
+  margin-right: 0 !important;
+  zoom: 100% !important;
+}
+
+.titlebar-controls {
+  margin-right: 0 !important;
+  padding-right: 0 !important;
+  height: 100% !important;
+}
+
+.titlebar-button {
+  height: 100% !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  transition: background-color var(--ds-dur-ui) var(--ds-ease-out), color var(--ds-dur-ui) var(--ds-ease-out) !important;
+}
+
+#closeDashboard {
+  display: none !important;
+}
+
+.dashboard-context-backdrop,
+.main-config-backdrop {
+  filter: none !important;
+  transform: none !important;
+  background-position: center top !important;
+  background-size: cover !important;
+  transition: opacity 220ms var(--ds-ease-out) !important;
+}
+
+:root[data-dashboard-context-background="true"] .dashboard-context-backdrop.is-visible,
+:root[data-dashboard-context-background="true"] #mainScroll.ms-has-selection .main-config-backdrop.is-visible {
+  opacity: 0.44 !important;
+}
+
+:root[data-theme="light"] .dashboard-context-backdrop.is-visible,
+:root[data-theme="metro"] .dashboard-context-backdrop.is-visible,
+:root[data-theme="aero"] .dashboard-context-backdrop.is-visible {
+  opacity: 0.24 !important;
+}
+
+.dashboard-context-backdrop::after {
+  background:
+    radial-gradient(ellipse 95% 85% at 62% 28%, transparent 15%, color-mix(in oklab, var(--app-bg) 88%, transparent) 92%),
+    linear-gradient(180deg, color-mix(in oklab, var(--app-bg) 18%, transparent) 0%, var(--app-bg) 96%);
+  opacity: 0.62 !important;
+}
+
+:root:is([data-theme="light"], [data-theme="metro"], [data-theme="aero"]) .dashboard-context-backdrop::after {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--app-bg) 78%, transparent) 0%, var(--app-bg) 92%);
+  opacity: 0.94 !important;
+}
+
+.main-config-backdrop::after {
+  background:
+    radial-gradient(ellipse 80% 65% at 30% 10%, transparent 15%, var(--app-bg) 84%),
+    linear-gradient(180deg, transparent 0%, var(--app-bg) 95%);
+  opacity: 0.92;
+}
+
+#dashboardHeader {
+  position: relative;
+  z-index: var(--ds-z-header) !important;
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 12px 24px !important;
+  background: color-mix(in oklab, var(--app-panel-bg-strong) 92%, transparent) !important;
+  border-bottom: 1px solid var(--ds-border-hairline);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+#dashboardHeader:has(#dashboardSearch.is-spotlight) {
+  z-index: var(--ds-z-spotlight) !important;
+}
+
+#dashboardViewOptions,
+#dashboardSortIcons {
+  z-index: var(--ds-z-popover) !important;
+  transform-origin: top right;
+}
+
+#dashboardStats {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  justify-self: start;
+}
+
+#dashboardStats .dashboard-stat {
+  flex-direction: row;
+  padding: 0 16px 0 0;
+  gap: 8px;
+}
+
+#dashboardStats .dashboard-stat + .dashboard-stat {
+  padding-left: 16px;
+  border-left: 1px solid var(--ds-border-hairline);
+}
+
+.dashboard-stat-icon {
+  color: var(--ds-accent);
+  font-size: 14px;
+}
+
+.dashboard-stat-copy {
+  flex-direction: row !important;
+  align-items: baseline !important;
+  gap: 8px !important;
+  text-align: left !important;
+}
+
+#dashboardStats .dashboard-stat-copy strong {
+  font-size: 15px;
+  letter-spacing: normal;
+  color: var(--app-text);
+}
+
+.dashboard-stat-copy > span {
+  font-size: 12px;
+  color: var(--app-muted);
+  font-weight: 500;
+}
+
+.dashboard-toolbar {
+  display: flex !important;
+  align-items: center;
+  gap: 12px;
+  padding: 0 !important;
+  border-top: 0 !important;
+  margin-left: auto;
+}
+
+.dashboard-view-mode-bar,
+#dashboardControls {
+  min-height: 36px;
+}
+
+.dashboard-view-mode-bar label {
+  display: none;
+}
+
+.dashboard-card-layout-toggle,
+.dashboard-sort-menu summary,
+#dashboardHeader .dashboard-platform-filter {
+  height: 36px !important;
+  font-size: 13px !important;
+  border: 1px solid var(--ds-border-hairline) !important;
+  border-radius: var(--app-radius-md, 8px) !important;
+  background: var(--app-surface) !important;
+  color: var(--app-text) !important;
+}
+
+.dashboard-card-layout-toggle {
+  width: 36px !important;
+}
+
+/* ---------- 4. Dashboard Body, Shelves & Spotlight Search ---------- */
+#dashboardBody {
+  padding: 16px 24px 24px !important;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+#dashboardCollectionsHome:has(.dashboard-collections-empty) {
+  display: none !important;
+}
+
+.dashboard-home-sections {
+  display: grid;
+  gap: 12px;
+  margin: 0 !important;
+}
+
+.dashboard-home-section > summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-text);
+  padding: 4px 0 8px;
+}
+
+.dashboard-home-section > summary::before {
+  color: var(--ds-accent);
+}
+
+.dashboard-shelf-row {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  gap: 12px !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scroll-snap-type: x proximity;
+  padding: 8px 4px 12px !important;
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+.dashboard-shelf-row::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+.dashboard-shelf-row .dash-card {
+  flex: 0 0 204px;
+  scroll-snap-align: start;
+}
+
+#dashboardPanel[data-card-layout="landscape"] .dashboard-shelf-row .dash-card {
+  flex: 0 0 276px !important;
+}
+
+#dashboardPanel:not([data-card-layout="landscape"]) .dash-thumb {
+  aspect-ratio: 3 / 4 !important;
+}
+
+#dashboardPanel[data-card-layout="landscape"] .dash-thumb {
+  aspect-ratio: 16 / 9 !important;
+  width: 100% !important;
+  height: auto !important;
+  object-fit: cover !important;
+}
+
+#dashboardPanel[data-card-layout="landscape"] .ds-search-popover {
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+}
+
+#dashboardPanel[data-card-layout="landscape"] .ds-search-cover-wrap {
+  aspect-ratio: 16 / 9;
+}
+
+#dashboardBody:has(#dashboardSearchInput:not(:placeholder-shown)) .dashboard-home-sections {
+  display: none !important;
+}
+
+#dashboardHeader #dashboardSearch {
+  position: relative;
+  flex: 1 1 260px !important;
+  display: flex !important;
+  visibility: visible !important;
+  align-items: center;
+  max-width: 520px;
+  min-width: 200px;
+  margin: 0 auto !important;
+  min-height: 36px;
+  height: 36px;
+}
+
+#dashboardHeader #dashboardSearch > :is(.fa-icon, .fa-fallback) {
+  position: absolute;
+  left: 12px;
+  color: var(--ds-accent);
+  pointer-events: none;
+  z-index: 1;
+  transition: transform var(--ds-dur-ui) var(--ds-ease-out), color var(--ds-dur-ui) var(--ds-ease-out);
+}
+
+#dashboardHeader #dashboardSearch:focus-within > :is(.fa-icon, .fa-fallback) {
+  transform: scale(1.08);
+}
+
+#dashboardHeader #dashboardSearchInput {
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  padding: 0 40px;
+  border: 1px solid var(--ds-border-hairline);
+  border-radius: var(--app-radius-lg, 10px);
+  background: var(--ds-surface-input);
+  color: var(--app-text);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: none;
+  outline: 2px solid transparent;
+  outline-offset: -1px;
+  transition:
+    border-color var(--ds-dur-ui) var(--ds-ease-out),
+    background-color var(--ds-dur-ui) var(--ds-ease-out),
+    outline-color var(--ds-dur-ui) var(--ds-ease-out);
+}
+
+#dashboardHeader #dashboardSearchInput:focus-visible,
+#dashboardHeader #dashboardSearchInput:focus {
+  border-color: var(--ds-accent);
+  background: var(--ds-surface-input-focus);
+  outline: 2px solid var(--ds-accent-ring);
+  outline-offset: 0;
+  box-shadow: none;
+}
+
+#dashboardClearFilters {
+  position: absolute !important;
+  top: 50% !important;
+  right: 8px !important;
+  width: 24px !important;
+  height: 24px !important;
+  display: grid !important;
+  place-items: center !important;
+  font-size: 16px !important;
+  line-height: 1 !important;
+  color: var(--app-muted) !important;
+  background: color-mix(in oklab, var(--app-text) 8%, transparent) !important;
+  border-radius: var(--app-radius-pill, 999px) !important;
+  box-shadow: none !important;
+  opacity: 0.88 !important;
+  transform: translateY(-50%) scale(1) !important;
+  transition:
+    background-color var(--ds-dur-freq) var(--ds-ease-out),
+    color var(--ds-dur-freq) var(--ds-ease-out),
+    transform var(--ds-dur-freq) var(--ds-ease-out),
+    opacity var(--ds-dur-freq) ease !important;
+}
+
+#dashboardClearFilters.hidden {
+  display: none !important;
+}
+
+#dashboardClearFilters:hover:not(:disabled) {
+  color: var(--app-text) !important;
+  background: var(--ds-accent-soft) !important;
+  opacity: 1 !important;
+  transform: translateY(-50%) scale(1.06) !important;
+  box-shadow: none !important;
+}
+
+#dashboardResultsBar {
+  margin: 0 !important;
+  padding: 4px 0 !important;
+}
+
+/* ---------- 5. Translucent Cover Cards (GPU-Cheap, Zero Card Blur Bombs) ---------- */
+#dashboardPanel .dash-card {
+  --card-r: var(--app-radius-lg, 10px);
+  position: relative;
+  border-radius: var(--card-r) !important;
+  border: 1px solid var(--ds-border-hairline) !important;
+  background: color-mix(in oklab, var(--app-card-bg) 82%, transparent) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: var(--app-shadow-control, 0 4px 12px rgba(0, 0, 0, 0.24));
+  contain: layout style !important;
+  opacity: 0.84 !important;
+  transition:
+    opacity var(--ds-dur-ui) var(--ds-ease-out),
+    transform var(--ds-dur-ui) var(--ds-ease-out),
+    border-color var(--ds-dur-ui) var(--ds-ease-out);
+}
+
+#dashboardPanel .dash-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.42), 0 0 0 1px var(--ds-accent-border);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ds-dur-ui) var(--ds-ease-out);
+}
+
+:root[data-theme^="metro"] #dashboardPanel .dash-card::after {
+  box-shadow: none;
+}
+
+#dashboardPanel .dash-card:hover,
+#dashboardPanel .dash-card.active,
+#dashboardPanel .dash-card:focus-visible {
+  opacity: 1 !important;
+}
+
+#dashboardPanel .dash-card:hover::after,
+#dashboardPanel .dash-card.active::after,
+#dashboardPanel .dash-card:focus-visible::after {
+  opacity: 1;
+}
+
+#dashboardPanel .dash-thumb {
+  background: transparent !important;
+  opacity: 0.78 !important;
+  transition: opacity var(--ds-dur-ui) var(--ds-ease-out), transform 220ms var(--ds-ease-out);
+}
+
+#dashboardPanel .dash-card:hover .dash-thumb,
+#dashboardPanel .dash-card.active .dash-thumb,
+#dashboardPanel .dash-card:focus-visible .dash-thumb {
+  opacity: 0.98 !important;
+}
+
+#dashboardPanel .dash-card .dash-play,
+#dashboardPanel .dash-card .dash-block,
+#dashboardPanel .dash-card .dash-preview {
+  display: none !important;
+}
+
+@media (hover: hover) {
+  #dashboardPanel .dash-card:not(.dash-card-3d-hover):hover {
+    transform: translateY(-2px);
+    outline: none !important;
+    border-color: var(--ds-accent-border) !important;
+  }
+
+  #dashboardPanel .dash-card:not(.dash-card-3d-hover):hover .dash-thumb {
+    transform: scale(1.03);
+  }
+}
+
+#dashboardPanel .dash-card:focus:not(:focus-visible) {
+  outline: none !important;
+}
+
+#dashboardPanel .dash-card.selected,
+#dashboardPanel .dash-card.active,
+#dashboardPanel .dash-card:focus-visible {
+  outline: 2px solid var(--ds-accent) !important;
+  outline-offset: -1px;
+  border-color: var(--ds-accent) !important;
+}
+
+#dashboardPanel .dash-card:not(.dash-card-3d-hover):active {
+  transform: scale(0.985);
+}
+
+/* Optical Pill Geometry (Ariakit pi formula) */
+.dash-progresspill {
+  --py: 4px;
+  --px: 8px;
+  --pill: calc(var(--py) + 0.5lh);
+  --r: var(--pill);
+  --edge: calc(var(--r) * 0.2146);
+  border-radius: var(--app-radius-pill, var(--r));
+  padding: var(--py) calc(var(--px) + var(--edge));
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.1;
+  background: var(--ds-surface-pill);
+  border: 1px solid var(--ds-border-hairline);
+  color: var(--app-text);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:root[data-theme^="metro"] .dash-progresspill,
+:root[data-theme^="metro"] #mainScroll .ms-progress-pill {
+  --r: 0px;
+  --edge: 0px;
+}
+
+@supports (margin-inline-end: calc(1px * 1px / 1px)) {
+  .dash-progresspill,
+  #mainScroll .ms-progress-pill {
+    --edge: calc(var(--r) * (1 - pi / 4) * var(--r) / var(--pill));
+  }
+}
+
+#dashboardPanel .dash-name {
+  padding: 8px 12px 12px;
+  background: color-mix(in oklab, var(--app-card-bg) 92%, transparent) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-top: 1px solid var(--ds-border-hairline);
+  transition: background-color var(--ds-dur-freq) ease;
+}
+
+#dashboardPanel .dash-card:hover .dash-name {
+  background: color-mix(in oklab, var(--app-hover-bg) 82%, var(--app-card-bg)) !important;
+}
+
+.dash-title-text {
+  font-weight: 500;
+  font-size: 12px;
+}
+
+.dash-progressbar,
+.dash-bar {
+  height: 4px !important;
+}
+
+.dash-progressbar > span,
+.dash-barfill {
+  background: var(--ds-accent) !important;
+}
+
+/* ---------- 6. Hero Banner Right Details Drawer & Game Page ---------- */
+#dashboardPanel.has-game-preview:not(.dashboard-narrow-details) {
+  grid-template-columns: minmax(0, 1fr) var(--dashboard-preview-width, clamp(340px, 30%, 420px)) !important;
+}
+
+#dashboardPanel.has-game-preview:not(.dashboard-narrow-details):not(.has-game-page) .dashboard-game-details {
+  margin: 0 !important;
+  height: 100%;
+  align-self: stretch !important;
+  border-radius: 0 !important;
+  border-top: 0 !important;
+  border-right: 0 !important;
+  border-bottom: 0 !important;
+  border-left: 1px solid var(--ds-border-hairline) !important;
+  background: color-mix(in oklab, var(--app-panel-bg) 97%, transparent) !important;
+  box-shadow: var(--app-shadow-panel, -8px 0 28px rgba(0, 0, 0, 0.28)) !important;
+}
+
+.dashboard-game-details:not([hidden]) {
+  animation: dsSlideInRight var(--ds-dur-ui) var(--ds-ease-out) both;
+}
+
+#dashboardPanel.has-game-page .dashboard-game-details,
+#dashboardPanel.dashboard-narrow-details .dashboard-game-details {
+  top: 12px !important;
+  right: 12px !important;
+  bottom: 12px !important;
+  left: 12px !important;
+  width: auto !important;
+  height: auto !important;
+  max-width: none !important;
+  border-radius: var(--app-radius-panel, 12px) !important;
+  border: 1px solid var(--ds-border-hairline) !important;
+  animation: dsFadeSlideUp var(--ds-dur-ui) var(--ds-ease-out) both;
+}
+
+/* ---------- 7. Spotlight Search Overlay & Centered Concentric Grid ---------- */
+#dsSearchBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ds-z-backdrop);
+  background: var(--app-backdrop, rgba(0, 0, 0, 0.62));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  animation: dsFadeBackdrop var(--ds-dur-ui) var(--ds-ease-out) both;
+}
+
+#dsSearchBackdrop[hidden],
+.ds-search-popover[hidden] {
+  display: none !important;
+}
+
+#dashboardHeader #dashboardSearch.is-spotlight {
+  position: relative;
+  z-index: var(--ds-z-spotlight) !important;
+  transform: scale(1.015);
+  transition: transform var(--ds-dur-ui) var(--ds-ease-out);
+}
+
+#dashboardPanel:has(#dashboardSearch.is-spotlight) #dashboardBody {
+  opacity: 0.22;
+  pointer-events: none;
+  transition: opacity var(--ds-dur-ui) var(--ds-ease-out);
+}
+
+#dashboardPanel:has(#dashboardSearch.is-spotlight) .dash-card,
+#dashboardPanel:has(#dashboardSearch.is-spotlight) .dashboard-home-section {
+  animation: none !important;
+}
+
+.ds-search-popover {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(740px, calc(100vw - 48px));
+  max-height: min(68vh, 560px);
+  overflow-y: auto;
+  padding: 12px;
+  border-radius: var(--app-radius-panel, 16px);
+  background: var(--ds-surface-popover);
+  border: 1px solid var(--ds-border-hairline);
+  box-shadow: var(--app-shadow-modal, 0 22px 54px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--ds-accent-soft));
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 12px;
+  z-index: var(--ds-z-spotlight);
+  animation: dsPopoverDown var(--ds-dur-ui) var(--ds-ease-out) both;
+}
+
+.ds-search-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 0;
+  border-radius: var(--app-radius-md, 8px);
+  border: 1px solid var(--ds-border-hairline);
+  background: var(--app-card-bg);
+  color: var(--app-text);
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: none;
+  transition:
+    transform var(--ds-dur-freq) var(--ds-ease-out),
+    border-color var(--ds-dur-freq) var(--ds-ease-out),
+    background-color var(--ds-dur-freq) var(--ds-ease-out);
+}
+
+.ds-search-item::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.36);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ds-dur-freq) var(--ds-ease-out);
+}
+
+:root[data-theme^="metro"] .ds-search-item::after {
+  box-shadow: none;
+}
+
+.ds-search-item:hover:not(:disabled),
+.ds-search-item[aria-selected="true"],
+.ds-search-item:focus-visible {
+  transform: translateY(-2px);
+  border-color: var(--ds-accent);
+  outline: 2px solid var(--ds-accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.ds-search-item:hover:not(:disabled)::after,
+.ds-search-item[aria-selected="true"]::after,
+.ds-search-item:focus-visible::after {
+  opacity: 1;
+}
+
+.ds-search-cover-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  background: var(--app-image-bg, var(--ds-surface-recessed));
+  overflow: hidden;
+}
+
+.ds-search-cover-wrap img,
+#dashboardHeader .ds-search-cover-wrap img {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  object-fit: cover !important;
+  display: block !important;
+}
+
+.ds-search-item-pct {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 4px 8px;
+  border-radius: var(--app-radius-pill, 999px);
+  background: var(--ds-surface-pill);
+  border: 1px solid var(--ds-border-hairline);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--app-text);
+}
+
+.ds-search-item-meta {
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--app-card-footer-bg);
+}
+
+.ds-search-item-title,
+#dashboardHeader .ds-search-item-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ds-search-item-sub {
+  font-size: 11px;
+  color: var(--app-muted);
+}
+
+.ds-search-empty {
+  grid-column: 1 / -1;
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--app-muted);
+  font-size: 13px;
+}
+
+/* ---------- 8. Micro-Interactions, Sidebar Hero & Facts ---------- */
+.dashboard-card-layout-toggle,
+.dashboard-view-mode-menu summary,
+.dashboard-sort-menu summary,
+#dashboardHeader .dashboard-platform-filter,
+.dashboard-details-tabs button,
+.dashboard-details-links button,
+.dashboard-details-window-actions button,
+.dashboard-gallery-item,
+.modal-content button,
+.settings-content button {
+  transition:
+    transform var(--ds-dur-freq) var(--ds-ease-out),
+    background-color var(--ds-dur-freq) var(--ds-ease-out),
+    border-color var(--ds-dur-freq) var(--ds-ease-out),
+    color var(--ds-dur-freq) ease !important;
+}
+
+.dashboard-card-layout-toggle:hover:not(:disabled),
+.dashboard-view-mode-menu summary:hover,
+.dashboard-sort-menu summary:hover,
+.dashboard-details-links button:hover:not(:disabled),
+.dashboard-gallery-item:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.dashboard-card-layout-toggle:active:not(:disabled),
+.dashboard-view-mode-menu summary:active,
+.dashboard-sort-menu summary:active,
+.dashboard-details-actions button:active:not(:disabled),
+.dashboard-details-links button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+#dashboardViewOptions button,
+#dashboardSortIcons button {
+  transition:
+    transform var(--ds-dur-freq) var(--ds-ease-out),
+    background-color var(--ds-dur-freq) ease,
+    border-color var(--ds-dur-freq) ease !important;
+}
+
+#dashboardViewOptions button:hover:not(:disabled),
+#dashboardSortIcons button:hover:not(:disabled) {
+  transform: translateX(4px);
+}
+
+.modal-content,
+.settings-content {
+  animation: dsFadeSlideUp var(--ds-dur-ui) var(--ds-ease-out) both;
+}
+
+.dashboard-details-hero {
+  height: 208px !important;
+  background: linear-gradient(135deg, var(--app-surface), var(--app-panel-bg-strong)) !important;
+}
+
+.dashboard-details-hero::after {
+  background: linear-gradient(0deg, var(--app-panel-bg) 2%, transparent 72%), linear-gradient(180deg, rgba(0, 0, 0, 0.35), transparent 40%) !important;
+}
+
+.dashboard-details-hero.without-hero {
+  height: 168px !important;
+  background: radial-gradient(circle at 50% 35%, var(--ds-accent-soft), var(--app-panel-bg-strong) 75%) !important;
+}
+
+.dashboard-details-hero.without-hero .dashboard-details-cover {
+  left: 50% !important;
+  bottom: 16px !important;
+  transform: translateX(-50%);
+  width: 92px !important;
+  height: 126px !important;
+  border-radius: var(--app-radius-lg, 10px) !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48) !important;
+  border: 1px solid var(--ds-border-hairline) !important;
+}
+
+.dashboard-details-hero:not(.without-hero) .dashboard-details-cover {
+  display: none !important;
+}
+
+.dashboard-details-header {
+  right: 20px !important;
+  top: 12px !important;
+}
+
+.dashboard-details-window-actions button {
+  background: var(--ds-surface-pill) !important;
+  border: 1px solid var(--ds-border-hairline) !important;
+  color: var(--app-text) !important;
+  border-radius: var(--app-radius-md, 8px) !important;
+}
+
+.dashboard-details-window-actions button:hover:not(:disabled) {
+  background: var(--ds-accent-soft) !important;
+  border-color: var(--ds-accent) !important;
+}
+
+.dashboard-details-content {
+  padding: 16px 20px 24px !important;
+}
+
+.dashboard-details-heading h3 {
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.dashboard-details-platform {
+  text-transform: none;
+  letter-spacing: 0.01em;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--app-muted);
+}
+
+.dashboard-details-facts {
+  display: flex !important;
+  gap: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 8px 0 !important;
+  margin: 0 0 12px !important;
+}
+
+.dashboard-details-facts > div {
+  flex: 1;
+  background: transparent !important;
+  padding: 0 12px 0 0 !important;
+}
+
+.dashboard-details-facts > div + div {
+  padding-left: 12px !important;
+  border-left: 1px solid var(--ds-border-hairline);
+}
+
+.dashboard-details-facts dt {
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+
+.dashboard-details-facts dd {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dashboard-details-progress {
+  height: 4px;
+  background: color-mix(in oklab, var(--app-text) 10%, transparent);
+  margin-bottom: 16px;
+}
+
+.dashboard-details-progress > span {
+  background: var(--app-success, #22c55e);
+}
+
+.dashboard-details-actions button {
+  --py: 8px;
+  --px: 16px;
+  --pill: calc(var(--py) + 0.5lh);
+  --r: var(--pill);
+  border-radius: var(--app-radius-pill, var(--r));
+  padding: var(--py) var(--px);
+  line-height: 1.1;
+  font-weight: 600;
+  transition:
+    transform var(--ds-dur-freq) var(--ds-ease-out),
+    background-color var(--ds-dur-freq) ease-out,
+    border-color var(--ds-dur-freq) ease-out;
+}
+
+.dashboard-details-actions button :is(i, .icon) {
+  --edge: calc(var(--py) - var(--px));
+}
+
+.dashboard-details-actions button .label {
+  --edge: calc(var(--r) * 0.2146);
+}
+
+@supports (margin-inline-end: calc(1px * 1px / 1px)) {
+  .dashboard-details-actions button .label {
+    --edge: calc(var(--r) * (1 - pi / 4) * var(--r) / var(--pill));
+  }
+}
+
+.dashboard-details-actions button > :first-child {
+  margin-inline-start: var(--edge, 0px);
+}
+
+.dashboard-details-actions button > :last-child {
+  margin-inline-end: var(--edge, 0px);
+}
+
+:root[data-theme^="metro"] .dashboard-details-actions button {
+  --r: 0px;
+  --edge: 0px;
+}
+
+.dashboard-details-actions .dashboard-details-play {
+  background: var(--app-success) !important;
+  color: var(--ds-on-success) !important;
+  border: 1px solid var(--ds-border-hairline) !important;
+}
+
+.dashboard-details-actions .dashboard-details-achievements {
+  background: var(--ds-accent-soft) !important;
+  border: 1px solid var(--ds-accent-border) !important;
+  color: var(--app-text) !important;
+}
+
+.dashboard-details-actions .dashboard-details-achievements:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--ds-accent) 26%, transparent) !important;
+  border-color: var(--ds-accent) !important;
+}
+
+/* ---------- 9. Game Page (#mainScroll) & Progress Rail ---------- */
+#mainScroll .container {
+  padding-top: 20px;
+  padding-bottom: 32px;
+}
+
+#mainScroll:not(.ms-has-selection) #mainControlsRow,
+#mainScroll #configCardHeader,
+#mainScroll #configColumns {
+  display: none !important;
+}
+
+#mainScroll #buttonContainer.config-container {
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  min-height: 0 !important;
+  box-shadow: none !important;
+}
+
+#mainScroll .ms-ach-card {
+  width: min(1320px, calc(100% - 64px));
+}
+
+#mainScroll #mainControlsRow {
+  margin: 0 auto 16px;
+  padding: 20px;
+  gap: 24px;
+  border-radius: var(--app-radius-panel, 16px);
+  border: 1px solid var(--ds-border-hairline);
+  background: color-mix(in oklab, var(--app-card-bg) 92%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+#mainScroll .ms-hero-header-img {
+  border-radius: var(--app-radius-lg, 10px);
+  border: 1px solid var(--ds-border-hairline);
+}
+
+#mainScroll .ms-hero-title {
+  font-size: clamp(22px, 2vw, 28px);
+  line-height: 1.2;
+}
+
+#mainScroll .ms-progress-track {
+  height: 8px;
+  border-radius: var(--app-radius-pill, 999px);
+  background: color-mix(in oklab, var(--app-text) 10%, transparent);
+}
+
+#mainScroll .ms-progress-fill {
+  background: var(--ds-accent);
+}
+
+#mainScroll .ms-progress-pill {
+  --py: 4px;
+  --px: 12px;
+  --pill: calc(var(--py) + 0.5lh);
+  --r: var(--pill);
+  --edge: calc(var(--r) * 0.2146);
+  border-radius: var(--app-radius-pill, var(--r));
+  padding: var(--py) calc(var(--px) + var(--edge));
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.1;
+  border: 1px solid var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--app-text);
+}
+
+#mainScroll .ms-stat-ico {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--app-radius-md, 8px);
+  background: var(--ds-surface-recessed);
+  border: 1px solid var(--ds-border-hairline);
+  color: var(--ds-accent);
+}
+
+#mainScroll .ms-hero-side {
+  border-left: 1px solid var(--ds-border-hairline);
+  padding-left: 20px;
+  gap: 12px;
+}
+
+#mainScroll #toggleDashboardBtn {
+  background: var(--ds-surface-recessed);
+  color: var(--app-text);
+  border: 1px solid var(--ds-border-hairline);
+  border-radius: var(--app-radius-lg, 10px);
+  font-weight: 500;
+  font-size: 13px;
+  box-shadow: none;
+}
+
+#mainScroll #toggleDashboardBtn:hover:not(:disabled) {
+  background: var(--ds-accent-soft);
+  border-color: var(--ds-accent);
+}
+
+#mainScroll #playBtn.ms-hero-play {
+  background: var(--app-success);
+  color: var(--ds-on-success);
+  border: 1px solid var(--ds-border-hairline);
+  border-radius: var(--app-radius-lg, 10px);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+#mainScroll #playBtn:focus-visible {
+  outline: 2px solid var(--ds-accent) !important;
+  outline-offset: 2px !important;
+}
+
+#mainScroll .ds-main-game-info {
+  width: min(1320px, calc(100% - 64px));
+  margin: 0 auto 16px;
+  padding: 20px 24px;
+  border-radius: var(--app-radius-panel, 16px);
+  border: 1px solid var(--ds-border-hairline);
+  background: color-mix(in oklab, var(--app-panel-bg) 92%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+#mainScroll .ds-main-info-about {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--app-text);
+}
+
+#mainScroll .ds-main-info-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--ds-border-hairline);
+}
+
+#mainScroll .ds-main-info-facts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#mainScroll .ds-main-info-facts dt {
+  font-size: 11px;
+  color: var(--app-muted);
+  font-weight: 500;
+}
+
+#mainScroll .ds-main-info-facts dd {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+#mainScroll #buttonContainer {
+  border-radius: var(--app-radius-panel, 12px);
+  border: 1px solid var(--ds-border-hairline);
+  background: color-mix(in oklab, var(--app-panel-bg) 88%, transparent);
+  box-shadow: none;
+}
+
+#mainScroll #buttonContainer.ms-collapsed {
+  padding: 8px 16px;
+  gap: 0;
+}
+
+#mainScroll #toggleBtn {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--app-muted);
+}
+
+#mainScroll #toggleBtn::before {
+  color: var(--ds-accent);
+}
+
+#mainScroll.ms-has-selection .ms-config-columns {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#mainScroll.ms-has-selection .ms-config-columns .settings-container {
+  display: none;
+}
+
+#mainScroll #deleteConfigBtn,
+#mainScroll #blacklistConfigBtn,
+#mainScroll #editConfigBtn,
+#mainScroll #backButton {
+  background: var(--app-card-bg);
+  color: var(--app-text);
+  border: 1px solid var(--ds-border-hairline);
+  border-radius: var(--app-radius-md, 8px);
+  font-size: 13px;
+  font-weight: 500;
+  min-height: 36px;
+  box-shadow: none;
+}
+
+#mainScroll #deleteConfigBtn:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--app-danger, #ef4444) 16%, transparent);
+  border-color: color-mix(in oklab, var(--app-danger, #ef4444) 55%, transparent);
+  color: var(--app-danger, #fca5a5);
+}
+
+#mainScroll .ms-ach-card {
+  border-radius: var(--app-radius-panel, 16px);
+  border: 1px solid var(--ds-border-hairline);
+  background: color-mix(in oklab, var(--app-panel-bg) 92%, transparent);
+  padding: 20px 24px 24px;
+}
+
+#mainScroll .ms-ach-card table.achievements {
+  border: 1px solid var(--ds-border-hairline);
+  border-radius: var(--app-radius-lg, 10px);
+  background: var(--ds-surface-recessed);
+}
+
+#mainScroll .ms-ach-card table.achievements tr {
+  transition: background-color var(--ds-dur-freq) var(--ds-ease-out);
+}
+
+#mainScroll .ms-ach-card table.achievements tr:hover {
+  background: color-mix(in oklab, var(--ds-accent) 8%, transparent);
+}
+
+#mainScroll .ms-ach-card table.achievements td {
+  background: transparent;
+  border-bottom: 1px solid var(--ds-border-hairline);
+  padding: 12px 16px;
+  transition: background-color 100ms ease-out;
+}
+
+#mainScroll .ms-ach-card td.image img {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--app-radius-md, 8px);
+  border: 1px solid var(--ds-border-hairline);
+  object-fit: cover;
+}
+
+#mainScroll .ms-ach-card #achievementsTableBody tr:has(.locked) td.image img {
+  opacity: 0.56;
+  filter: grayscale(0.45);
+}
+
+#mainScroll .ms-ach-card #achievementsTableBody tr:has(.locked):hover td.image img {
+  opacity: 0.94;
+  filter: grayscale(0.1);
+}
+
+#generationProgressRail {
+  position: fixed !important;
+  left: 50% !important;
+  bottom: 24px !important;
+  transform: translateX(-50%) !important;
+  width: min(340px, calc(100vw - 32px)) !important;
+  padding: 16px 16px 16px 52px !important;
+  border-radius: var(--app-radius-panel, 14px) !important;
+  background: var(--ds-surface-popover) !important;
+  border: 1px solid var(--ds-border-hairline) !important;
+  box-shadow: var(--app-shadow-panel, 0 18px 42px rgba(0, 0, 0, 0.45)), 0 0 0 1px var(--ds-accent-soft) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  z-index: var(--ds-z-toast) !important;
+  animation: dsLoaderIn var(--ds-dur-ui) var(--ds-ease-out) both;
+}
+
+#generationProgressRail.hidden {
+  display: none !important;
+}
+
+#generationProgressRail::before {
+  content: "";
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
+  border-radius: 50%;
+  border: 2.5px solid var(--ds-accent-soft);
+  border-top-color: var(--ds-accent);
+  border-right-color: var(--ds-accent);
+  animation: dsSpinnerRotate 820ms cubic-bezier(0.55, 0.2, 0.35, 0.9) infinite;
+}
+
+#generationProgressRail .generation-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+#generationProgressTitle {
+  font-family: var(--ds-font-display);
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  color: var(--app-text) !important;
+  letter-spacing: normal;
+}
+
+#generationProgressPercent {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  font-variant-numeric: tabular-nums;
+  color: var(--app-muted) !important;
+}
+
+#generationProgressItem {
+  display: none !important;
+}
+
+#generationProgressRail .generation-progress-bar {
+  height: 4px !important;
+  border-radius: var(--app-radius-pill, 999px) !important;
+  background: color-mix(in oklab, var(--app-text) 10%, transparent) !important;
+  overflow: hidden !important;
+  margin: 0 0 8px !important;
+}
+
+#generationProgressFill {
+  position: relative;
+  height: 100% !important;
+  border-radius: inherit !important;
+  overflow: hidden;
+  background: var(--ds-accent) !important;
+}
+
+#generationProgressFill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.36), transparent);
+  animation: dsShimmerSlide 1.4s linear infinite;
+}
+
+#generationProgressRail .generation-progress-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px !important;
+  color: var(--app-muted) !important;
+}
+
+/* ---------- 10. Keyframes & Comprehensive Reduced-Motion Support ---------- */
+@keyframes dsSpinnerRotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes dsShimmerSlide {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes dsSlideInRight {
+  from {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes dsFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes dsPopoverDown {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+@keyframes dsFadeBackdrop {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes dsLoaderIn {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 8px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+#dashboardPanel > .dashboard-context-backdrop {
+  contain: strict;
+  isolation: isolate;
+}
+
+.dashboard-context-backdrop .dashboard-context-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-position: center;
+  background-size: cover;
+  opacity: 0;
+  z-index: 0;
+  contain: strict;
+  transition: opacity 220ms var(--ds-ease-out);
+}
+
+.dashboard-context-backdrop::after {
+  z-index: 3;
+  pointer-events: none;
+}
+
+:root[data-dashboard-context-background="false"] #dashboardPanel > .dashboard-context-backdrop {
+  opacity: 0 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dash-card,
+  .dash-card::after,
+  .dash-card:hover,
+  .dash-card:active,
+  #dashboardPanel .dash-thumb,
+  #dashboardPanel .dash-card:hover .dash-thumb,
+  #dashboardHeader #dashboardSearch.is-spotlight,
+  #dashboardHeader #dashboardSearch > :is(.fa-icon, .fa-fallback),
+  .ds-search-item,
+  .ds-search-item::after,
+  .dashboard-card-layout-toggle,
+  .dashboard-view-mode-menu summary,
+  .dashboard-sort-menu summary,
+  #dashboardHeader .dashboard-platform-filter,
+  .dashboard-details-tabs button,
+  .dashboard-details-links button,
+  .dashboard-details-window-actions button,
+  .dashboard-gallery-item,
+  .dashboard-details-actions button,
+  .modal-content button,
+  .settings-content button,
+  #dashboardViewOptions button,
+  #dashboardSortIcons button {
+    transition: color var(--ds-dur-freq) ease, background-color var(--ds-dur-freq) ease, border-color var(--ds-dur-freq) ease, opacity var(--ds-dur-freq) ease !important;
+    transform: none !important;
+  }
+
+  .dashboard-context-backdrop,
+  .dashboard-context-layer,
+  .main-config-backdrop {
+    transition: none !important;
+    transform: none !important;
+  }
+
+  #dashboardClearFilters,
+  #dashboardClearFilters:hover:not(:disabled) {
+    transition: background-color var(--ds-dur-freq) ease, color var(--ds-dur-freq) ease, opacity var(--ds-dur-freq) ease !important;
+    transform: translateY(-50%) scale(1) !important;
+  }
+
+  .dashboard-game-details:not([hidden]),
+  #dsSearchBackdrop,
+  .ds-search-popover,
+  .modal-content,
+  .settings-content,
+  #generationProgressRail,
+  #generationProgressRail::before,
+  #generationProgressFill::after {
+    animation: none !important;
+  }
+}
