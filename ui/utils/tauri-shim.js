@@ -245,6 +245,17 @@
           if (data.preferences && typeof data.preferences === "object") {
             cachedPreferences = { ...data.preferences };
           }
+          try {
+            root.dispatchEvent(
+              new CustomEvent("tauri-shim:boot-init", {
+                detail: {
+                  preferences: cachedPreferences,
+                  dashboardUiState: cachedUiState,
+                  disablePlaytime: cachedDisablePlaytime,
+                },
+              }),
+            );
+          } catch {}
         }
         return data;
       })
@@ -384,6 +395,7 @@
     toMediaUrl,
 
     // Sync bootstrap & cached state
+    isBootInitPending: () => !bootResolved && typeof getTauriInvoke() === "function",
     getDashboardUiState: () => ({ ...(cachedUiState || {}) }),
     saveDashboardUiState: (patch) => {
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
@@ -509,7 +521,7 @@
 
     // Dashboard summary, artwork, and open state (M1)
     loadDashboardSummary: () =>
-      safeInvoke("dashboard_summary_bootstrap", { entries: null }, { ok: true, entries: {} }),
+      safeInvoke("dashboard_summary_bootstrap", {}, { ok: true, entries: {} }),
     bootstrapDashboardSummary: (entries = {}) =>
       safeInvoke(
         "dashboard_summary_bootstrap",
@@ -540,12 +552,24 @@
         api.getPlaytimeTotalsSnapshot(),
         api.getLastPlayedSnapshot(),
       ]);
-      const rawTotal = totals && typeof totals === "object" ? totals[safeName] : 0;
+      const safeSanitized = safeName
+        .replace(/[\/\\:*?"<>|]/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/[. ]+$/, "");
+      const rawTotal =
+        totals && typeof totals === "object"
+          ? totals[safeName] ?? (safeSanitized ? totals[safeSanitized] : undefined)
+          : 0;
       const totalMs =
         typeof rawTotal === "number"
           ? rawTotal
           : Number(rawTotal?.totalMs ?? rawTotal?.total ?? 0) || 0;
-      const updatedAt = Number(lastPlayed?.[safeName] || 0) || null;
+      const rawLastPlayed =
+        lastPlayed && typeof lastPlayed === "object"
+          ? lastPlayed[safeName] ?? (safeSanitized ? lastPlayed[safeSanitized] : 0)
+          : 0;
+      const updatedAt = Number(rawLastPlayed || 0) || null;
       return {
         config,
         schema: Array.isArray(achData?.achievements) ? achData.achievements : [],
@@ -1101,4 +1125,5 @@
   root.ui = ui;
   root.achgen = achgen;
   root.folders = folders;
+  void ensureBootInit();
 })(typeof window !== "undefined" ? window : globalThis);

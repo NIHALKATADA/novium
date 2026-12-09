@@ -449,26 +449,33 @@ pub fn read_playtime_last_played(paths: &AppPaths) -> Value {
         }
     }
 
-    if let Some(Value::Object(obj)) = read_json_safe(&paths.read_user_data_dir.join("playtime.json")) {
-        if let Some(lp) = obj.get("lastPlayed").and_then(Value::as_object) {
-            return Value::Object(lp.clone());
-        }
-        let source = obj
-            .get("totals")
-            .and_then(Value::as_object)
-            .unwrap_or(&obj);
-        let mut derived = Map::new();
-        for (name, val) in source {
-            if let Some(entry_obj) = val.as_object() {
-                if let Some(ts) = ["lastPlayed", "last_played", "lastPlayedAt", "updatedAt"]
-                    .iter()
-                    .find_map(|k| entry_obj.get(*k).and_then(value_as_pos_u64))
-                {
-                    derived.insert(name.clone(), Value::from(ts));
+    for candidate in [
+        paths.read_user_data_dir.join("playtime.json"),
+        paths.read_user_data_dir.join("playtime-totals.json"),
+    ] {
+        if let Some(Value::Object(obj)) = read_json_safe(&candidate) {
+            if let Some(lp) = obj.get("lastPlayed").and_then(Value::as_object) {
+                return Value::Object(lp.clone());
+            }
+            let source = obj
+                .get("totals")
+                .and_then(Value::as_object)
+                .unwrap_or(&obj);
+            let mut derived = Map::new();
+            for (name, val) in source {
+                if let Some(entry_obj) = val.as_object() {
+                    if let Some(ts) = ["lastPlayed", "last_played", "lastPlayedAt", "updatedAt"]
+                        .iter()
+                        .find_map(|k| entry_obj.get(*k).and_then(value_as_pos_u64))
+                    {
+                        derived.insert(name.clone(), Value::from(ts));
+                    }
                 }
             }
+            if !derived.is_empty() {
+                return Value::Object(derived);
+            }
         }
-        return Value::Object(derived);
     }
 
     json!({})
@@ -660,5 +667,14 @@ mod tests {
         assert_eq!(totals["Halo"]["totalMs"], 12000);
         let lp = read_playtime_last_played(&paths);
         assert_eq!(lp["Halo"], 1700000500);
+
+        fs::remove_file(paths.read_user_data_dir.join("playtime.json")).unwrap();
+        fs::write(
+            paths.read_user_data_dir.join("playtime-totals.json"),
+            r#"{"WUCHANG Fallen Feathers":{"totalMs":39821081,"updatedAt":1796483614048}}"#,
+        )
+        .unwrap();
+        let lp_totals = read_playtime_last_played(&paths);
+        assert_eq!(lp_totals["WUCHANG Fallen Feathers"], 1796483614048_u64);
     }
 }

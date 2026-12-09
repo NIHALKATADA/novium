@@ -9041,15 +9041,18 @@
       });
 
       window.addEventListener("DOMContentLoaded", () => {
-        const iconParam = new URLSearchParams(location.search).get("icon");
-        if (!iconParam) return;
-        const url = decodeURIComponent(iconParam);
+        const url = getAppIconUrl();
         const el = document.getElementById("appIcon");
-        if (el) el.src = url;
+        if (el && url) el.src = url;
       });
       function getAppIconUrl() {
         const q = new URLSearchParams(location.search).get("icon");
-        return q ? decodeURIComponent(q) : "";
+        if (q) return decodeURIComponent(q);
+        try {
+          return new URL("./assets/icon.png", window.location.href).toString();
+        } catch {
+          return "./assets/icon.png";
+        }
       }
       //Achievements Images
       async function resolveAchievementIcon(imgEl, cfgPath, rel) {
@@ -28526,11 +28529,16 @@
         }
         const getDashboardSetting = (field, storageKey) =>
           dashboardUiState[field] ?? localStorage.getItem(storageKey);
-        const saveDashboardSettings = (patch) => {
+        const saveDashboardSettings = (patch, options = {}) => {
+          const trackUserTouch = options?.auto !== true;
           for (const [field, value] of Object.entries(patch)) {
             localStorage.setItem(dashboardUiStorageKeys[field], value);
             dashboardUiState[field] = value;
+            if (trackUserTouch && typeof window.__dashboardUiTouchedFields?.add === "function") {
+              window.__dashboardUiTouchedFields.add(field);
+            }
           }
+          if (options?.auto === true && window.api?.isBootInitPending?.()) return;
           if (Object.entries(patch).every(([field, value]) => durableDashboardUiState[field] === value)) return;
           try {
             if (
@@ -28544,8 +28552,46 @@
             console.warn("Failed to persist Dashboard settings:", Object.keys(patch), error);
           }
         };
-        const saveDashboardSetting = (field, _storageKey, value) =>
-          saveDashboardSettings({ [field]: value });
+        const saveDashboardSetting = (field, _storageKey, value, options = {}) =>
+          saveDashboardSettings({ [field]: value }, options);
+        window.__dashboardUiTouchedFields = new Set();
+        window.addEventListener("tauri-shim:boot-init", (event) => {
+          const detail = event?.detail || {};
+          const incomingUi =
+            detail.dashboardUiState && typeof detail.dashboardUiState === "object"
+              ? detail.dashboardUiState
+              : null;
+          let uiChanged = false;
+          if (incomingUi) {
+            for (const [field, storageKey] of Object.entries(dashboardUiStorageKeys)) {
+              if (window.__dashboardUiTouchedFields.has(field)) continue;
+              const value = incomingUi[field];
+              if (isValidDashboardSetting(field, value) && dashboardUiState[field] !== value) {
+                dashboardUiState[field] = value;
+                durableDashboardUiState[field] = value;
+                localStorage.setItem(storageKey, value);
+                uiChanged = true;
+              }
+            }
+          }
+          if (detail.preferences && typeof detail.preferences === "object") {
+            window.__preferencesCache = { ...(window.__preferencesCache || {}), ...detail.preferences };
+            window.DashboardExperience?.hydrate?.(detail.preferences);
+            if (typeof applyDashboard3dEffects === "function") {
+              applyDashboard3dEffects(detail.preferences.dashboard3dEffects);
+            }
+          }
+          if (uiChanged) {
+            try { updateDashboardViewModeUi?.(); } catch {}
+            try { updateDashboardCollectionFilterUi?.(); } catch {}
+            try { updateSortIconsUI?.(); } catch {}
+            try {
+              if (window.__dashboardOpen) {
+                requestDashboardSortAndFilter({ preserveScroll: true, reason: "boot-init-sync" });
+              }
+            } catch {}
+          }
+        });
         const DASH_DETAIL_CONCURRENCY = 3;
         const DASH_DETAIL_BATCH_SIZE = 24;
         const DASH_DETAIL_BATCH_PAUSE_MS = 25;
@@ -30181,7 +30227,7 @@
           if (window.DashboardViewSettings.valid(stored)) return window.DashboardViewSettings.normalize(stored);
           const migrated = window.DashboardViewSettings.migrate(
             getDashboardSetting("viewMode", DASH_VIEW_MODE_STORE), getCachedPreferences() || {});
-          saveDashboardSetting("viewSections", DASH_VIEW_SECTIONS_STORE, migrated.join(","));
+          saveDashboardSetting("viewSections", DASH_VIEW_SECTIONS_STORE, migrated.join(","), { auto: true });
           return migrated;
         };
         const getDashboardViewMode = () => {
@@ -30357,6 +30403,7 @@
             "collectionFilter",
             DASH_COLLECTION_FILTER_STORE,
             selected,
+            { auto: true },
           );
           const title = tUi("dashboard.collections.title", "Collections");
           dashboardCollectionFilter.title = title;
@@ -30379,6 +30426,7 @@
             "collectionFilter",
             DASH_COLLECTION_FILTER_STORE,
             selected,
+            { auto: true },
           );
           renderDashboardCollectionGallery();
           updateSortIconsUI();
@@ -31721,9 +31769,16 @@
             try {
               const snapshot = await window.api.getLastPlayedSnapshot();
               if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return;
-              const next = new Map(Object.entries(snapshot).map(([name, timestamp]) => [
-                sanitizeOptionalConfigName(name), validLastPlayedTime(timestamp),
-              ]));
+              const next = new Map();
+              for (const [name, timestamp] of Object.entries(snapshot)) {
+                const ts = validLastPlayedTime(timestamp);
+                const clean = sanitizeOptionalConfigName(name);
+                if (clean) next.set(clean, Math.max(next.get(clean) || 0, ts));
+                const rawKey = String(name || "").trim();
+                if (rawKey && rawKey !== clean) {
+                  next.set(rawKey, Math.max(next.get(rawKey) || 0, ts));
+                }
+              }
               // Events received during the IPC read take precedence over its snapshot.
               for (const [name, version] of dashboardLastPlayedRevisions) {
                 if (version > revision) next.set(name, dashboardLastPlayed.get(name) || 0);

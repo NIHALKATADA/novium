@@ -160,7 +160,10 @@ pub fn load_or_init_ui_state(paths: &AppPaths, prefs: &Value) -> Value {
 
     if let Some(Value::Object(disk_map)) = read_json_safe(&paths.ui_state_write_path) {
         for (k, v) in disk_map {
-            base.insert(k, v);
+            let is_empty_string = v.as_str().is_some_and(|s| s.trim().is_empty());
+            if !v.is_null() && !is_empty_string {
+                base.insert(k, v);
+            }
         }
     }
 

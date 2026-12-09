@@ -732,10 +732,22 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     const ticket = ++shelvesRevision;
     const lastPlayed = await window.api.getLastPlayedSnapshot();
     if (ticket !== shelvesRevision || !sectionsEnabled()) return;
+    const sanitizeKey = (raw) => String(raw || "")
+      .replace(/[\/\\:*?"<>|]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/[. ]+$/, "");
+    const getLastPlayedTime = (name) => {
+      if (!lastPlayed || typeof lastPlayed !== "object") return 0;
+      const direct = Number(lastPlayed[name]);
+      if (Number.isFinite(direct) && direct > 0) return direct;
+      const sanitized = sanitizeKey(name);
+      return sanitized ? (Number(lastPlayed[sanitized]) || 0) : 0;
+    };
     // The underlying grid may be hidden by the view selection; its card filters still apply.
     const eligible = cards.filter(card => card.style.display !== "none" && !card.hidden);
-    const recent = [...eligible].filter(card => Number(lastPlayed[card.dataset.name]) > 0)
-      .sort((a, b) => Number(lastPlayed[b.dataset.name]) - Number(lastPlayed[a.dataset.name])).slice(0, preferences.dashboardRecentPlayedLimit);
+    const recent = [...eligible].filter(card => getLastPlayedTime(card.dataset.name) > 0)
+      .sort((a, b) => getLastPlayedTime(b.dataset.name) - getLastPlayedTime(a.dataset.name)).slice(0, preferences.dashboardRecentPlayedLimit);
     const almost = [...eligible].filter(card => Number(card.dataset.pct) >= 70 && Number(card.dataset.pct) < 100)
       .sort((a, b) => Number(b.dataset.pct) - Number(a.dataset.pct)).slice(0, preferences.dashboardAlmostCompletedLimit);
     const unlocked = [...eligible].filter(card => Number(card.dataset.unlocked) > 0 && Number(card.dataset.updated) > 0)
@@ -978,5 +990,11 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     handleControllerAction: action => action === "PREVIEW" ? (previewFromShortcut(), true) : viewAction(action) || details.action(action),
     noteGamepad(pad) { window.DashboardNavigation?.noteInput("navigation"); const id = pad?.id || ""; if (id !== gamepadId) { gamepadId = id; refreshHints(); } },
   };
+  window.addEventListener("tauri-shim:boot-init", event => {
+    const bootPrefs = event?.detail?.preferences;
+    if (bootPrefs && typeof bootPrefs === "object") hydrate(bootPrefs);
+    delete shelfHost.dataset.signature;
+    schedule();
+  });
   void window.api.loadPreferences().then(hydrate).catch(console.warn);
 })();

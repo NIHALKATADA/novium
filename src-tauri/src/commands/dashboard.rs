@@ -88,6 +88,14 @@ pub fn path_to_achmedia_url(path: &Path) -> String {
     format!("http://achmedia.localhost/{encoded}")
 }
 
+fn normalize_timestamp_ms(ts: u64) -> u64 {
+    if ts > 0 && ts < 10_000_000_000 {
+        ts.saturating_mul(1000)
+    } else {
+        ts
+    }
+}
+
 fn value_as_u64(val: &Value) -> Option<u64> {
     match val {
         Value::Number(n) => n
@@ -181,7 +189,7 @@ fn compute_summary_entry(paths: &AppPaths, prefs: &Value, config_name: &str) -> 
                     if obj.get("earned").and_then(Value::as_bool) == Some(true) {
                         unlocked += 1;
                         if let Some(ts) = obj.get("earned_time").and_then(value_as_u64) {
-                            updated = updated.max(ts);
+                            updated = updated.max(normalize_timestamp_ms(ts));
                         }
                     }
                 }
@@ -196,7 +204,7 @@ fn compute_summary_entry(paths: &AppPaths, prefs: &Value, config_name: &str) -> 
                     if obj.get("earned").and_then(Value::as_bool) == Some(true) {
                         unlocked += 1;
                         if let Some(ts) = obj.get("earned_time").and_then(value_as_u64) {
-                            updated = updated.max(ts);
+                            updated = updated.max(normalize_timestamp_ms(ts));
                         }
                     }
                 }
@@ -977,5 +985,6 @@ mod tests {
         assert_eq!(validated["entries"]["Portal"]["total"], 2);
         assert_eq!(validated["entries"]["Portal"]["pct"], 50);
         assert_eq!(validated["entries"]["Portal"]["verified"], true);
+        assert_eq!(validated["entries"]["Portal"]["updated"], 1_700_000_000_000_u64);
     }
 }

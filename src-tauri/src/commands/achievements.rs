@@ -307,6 +307,147 @@ fn merge_saved_value(
     }
 }
 
+fn normalize_platform_token(raw: &str) -> String {
+    let lc = raw.trim().to_ascii_lowercase();
+    if lc.is_empty() {
+        "steam".to_string()
+    } else {
+        lc
+    }
+}
+
+fn resolve_scoped_account_id(
+    prefs: &Value,
+    options: Option<&Value>,
+    platform: &str,
+) -> String {
+    let key = match platform {
+        "steam-official" => "steamOfficialSteamId",
+        "epic-official" => "epicOfficialAccountId",
+        _ => "accountId",
+    };
+
+    options
+        .and_then(|o| o.get(key))
+        .or_else(|| prefs.get(key))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(sanitize_config_name)
+        .unwrap_or_default()
+}
+
+fn cache_entry_modified_ms(path: &Path) -> u128 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+fn find_matching_ach_cache_files(
+    ach_cache_dir: &Path,
+    safe_stem: &str,
+    safe_appid: &str,
+    platform: &str,
+    acct_id: &str,
+) -> Vec<PathBuf> {
+    let mut matches = Vec::new();
+    let safe_platform = sanitize_config_name(platform);
+
+    if !safe_stem.is_empty() {
+        if !safe_platform.is_empty() && !acct_id.is_empty() {
+            let scoped = ach_cache_dir.join(format!(
+                "{safe_stem}_{safe_platform}_acct_{acct_id}_achievements_cache.json"
+            ));
+            if scoped.is_file() {
+                matches.push(scoped);
+            }
+        }
+
+        if !safe_platform.is_empty() {
+            let plat_cache = ach_cache_dir.join(format!(
+                "{safe_stem}_{safe_platform}_achievements_cache.json"
+            ));
+            if plat_cache.is_file() && !matches.contains(&plat_cache) {
+                matches.push(plat_cache);
+            }
+        }
+
+        let generic_cache = ach_cache_dir.join(format!("{safe_stem}_achievements_cache.json"));
+        if generic_cache.is_file() && !matches.contains(&generic_cache) {
+            matches.push(generic_cache);
+        }
+
+        // Scan ach_cache for scoped suffixes such as _steam-official_acct_<id>_achievements_cache.json,
+        // _ps4recomp_profile_<id>_achievements_cache.json, _kytyps5_user_<id>_runtime_<hash>_achievements_cache.json, etc.
+        if matches.is_empty() {
+            if let Ok(entries) = std::fs::read_dir(ach_cache_dir) {
+                let stem_lc = safe_stem.to_ascii_lowercase();
+                let plat_prefix = if !safe_platform.is_empty() {
+                    format!("{stem_lc}_{}_", safe_platform.to_ascii_lowercase())
+                } else {
+                    String::new()
+                };
+                let generic_prefix = format!("{stem_lc}_");
+                let mut scanned: Vec<(u8, u128, PathBuf)> = Vec::new();
+
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if !path.is_file() {
+                        continue;
+                    }
+                    let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+                        continue;
+                    };
+                    let fname_lc = fname.to_ascii_lowercase();
+                    if !fname_lc.ends_with("_achievements_cache.json") {
+                        continue;
+                    }
+                    let tier = if !plat_prefix.is_empty() && fname_lc.starts_with(&plat_prefix) {
+                        if !acct_id.is_empty()
+                            && fname_lc.contains(&format!("acct_{}_", acct_id.to_ascii_lowercase()))
+                        {
+                            0
+                        } else {
+                            1
+                        }
+                    } else if fname_lc.starts_with(&generic_prefix) {
+                        2
+                    } else {
+                        continue;
+                    };
+                    let mtime = cache_entry_modified_ms(&path);
+                    scanned.push((tier, mtime, path));
+                }
+
+                // Prefer exact platform/account tier first, then newest cache file.
+                scanned.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+                for (_, _, p) in scanned {
+                    if !matches.contains(&p) {
+                        matches.push(p);
+                    }
+                }
+            }
+        }
+
+        let legacy_stem = ach_cache_dir.join(format!("{safe_stem}.json"));
+        if legacy_stem.is_file() && !matches.contains(&legacy_stem) {
+            matches.push(legacy_stem);
+        }
+    }
+
+    if matches.is_empty() && !safe_appid.is_empty() {
+        let legacy_appid = ach_cache_dir.join(format!("{safe_appid}.json"));
+        if legacy_appid.is_file() {
+            matches.push(legacy_appid);
+        }
+    }
+
+    matches
+}
+
 pub fn read_saved_achievements(
     paths: &AppPaths,
     prefs: &Value,
@@ -321,6 +462,8 @@ pub fn read_saved_achievements(
             .unwrap_or(config_name),
     );
     let safe_appid = sanitize_config_name(config["appid"].as_str().unwrap_or(""));
+    let platform = normalize_platform_token(config["platform"].as_str().unwrap_or(""));
+    let acct_id = resolve_scoped_account_id(prefs, options, &platform);
 
     let save_path_str = options
         .and_then(|o| o.get("savePath").or_else(|| o.get("save_path")))
@@ -338,23 +481,12 @@ pub fn read_saved_achievements(
 
     let mut saved_map = Map::new();
 
-    // 1. Read ach_cache/<safe_stem>.json (with <appid>.json fallback).
-    let mut cache_loaded = false;
-    if !safe_stem.is_empty() {
-        let stem_cache = paths.ach_cache_dir.join(format!("{safe_stem}.json"));
-        if stem_cache.is_file() {
-            if let Some(raw_cache) = read_json_safe(&stem_cache) {
-                merge_saved_value(&mut saved_map, &raw_cache, false);
-                cache_loaded = true;
-            }
-        }
-    }
-    if !cache_loaded && !safe_appid.is_empty() {
-        let appid_cache = paths.ach_cache_dir.join(format!("{safe_appid}.json"));
-        if appid_cache.is_file() {
-            if let Some(raw_cache) = read_json_safe(&appid_cache) {
-                merge_saved_value(&mut saved_map, &raw_cache, false);
-            }
+    // 1. Read ach_cache (<name>_<platform>[_acct_<id>]_achievements_cache.json, with <safe_stem>.json / <appid>.json fallback).
+    let cache_candidates =
+        find_matching_ach_cache_files(&paths.ach_cache_dir, &safe_stem, &safe_appid, &platform, &acct_id);
+    if let Some(primary_cache) = cache_candidates.first() {
+        if let Some(raw_cache) = read_json_safe(primary_cache) {
+            merge_saved_value(&mut saved_map, &raw_cache, false);
         }
     }
 
@@ -553,5 +685,60 @@ mod tests {
             steam_settings_dir.to_string_lossy().as_ref()
         );
         assert_eq!(steam_data["achievements"][0]["name"], "ACH_STEAM");
+    }
+
+    #[test]
+    fn test_read_saved_achievements_matches_platform_and_scoped_ach_cache_filenames() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let roaming = tmp.path().join("roaming");
+        let paths = resolve_app_paths(PathBuf::from(r"C:\app\resources"), roaming, false);
+        fs::create_dir_all(&paths.configs_dir).unwrap();
+        fs::create_dir_all(&paths.ach_cache_dir).unwrap();
+
+        fs::write(
+            paths.configs_dir.join("Borderlands 3 (Steam).json"),
+            serde_json::to_string_pretty(&json!({
+                "name": "Borderlands 3 (Steam)",
+                "appid": "397540",
+                "platform": "steam-official"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            paths
+                .ach_cache_dir
+                .join("Borderlands 3 (Steam)_steam-official_acct_1259755900_achievements_cache.json"),
+            r#"{"Achievement_1":{"earned":true,"earned_time":1760107352}}"#,
+        )
+        .unwrap();
+
+        fs::write(
+            paths.configs_dir.join("TEKKEN 8.json"),
+            serde_json::to_string_pretty(&json!({
+                "name": "TEKKEN 8",
+                "appid": "1778820",
+                "platform": "steam"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            paths
+                .ach_cache_dir
+                .join("TEKKEN 8_steam_achievements_cache.json"),
+            r#"{"ACH_WIN":{"earned":true,"earned_time":1780469768}}"#,
+        )
+        .unwrap();
+
+        let prefs = json!({ "steamOfficialSteamId": "" });
+        let bl3 = read_saved_achievements(&paths, &prefs, "Borderlands 3 (Steam)", None)
+            .expect("scoped steam-official cache should load");
+        assert_eq!(bl3["achievements"]["Achievement_1"]["earned"], true);
+        assert_eq!(bl3["achievements"]["Achievement_1"]["earned_time"], 1760107352);
+
+        let t8 = read_saved_achievements(&paths, &prefs, "TEKKEN 8", None)
+            .expect("steam cache should load");
+        assert_eq!(t8["achievements"]["ACH_WIN"]["earned"], true);
     }
 }
