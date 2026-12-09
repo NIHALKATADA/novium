@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Mutex;
 
 use serde_json::{json, Map, Value};
 use tauri::State;
@@ -166,30 +167,85 @@ pub fn load_or_init_ui_state(paths: &AppPaths, prefs: &Value) -> Value {
     Value::Object(base)
 }
 
+fn empty_object() -> Value {
+    Value::Object(Map::new())
+}
+
+fn stage_merged_object(
+    current: &Value,
+    patch: &Value,
+    skip_keys: &[&str],
+    default_base: fn() -> Value,
+    err_msg: &str,
+) -> Result<Value, String> {
+    let patch_map = patch.as_object().ok_or_else(|| err_msg.to_string())?;
+    let mut candidate = if current.is_object() {
+        current.clone()
+    } else {
+        default_base()
+    };
+
+    if let Some(map) = candidate.as_object_mut() {
+        for (k, v) in patch_map {
+            if skip_keys.contains(&k.as_str()) {
+                continue;
+            }
+            map.insert(k.clone(), v.clone());
+        }
+    }
+
+    Ok(candidate)
+}
+
+fn persist_state_update(
+    cache: &Mutex<Value>,
+    write_lock: &Mutex<()>,
+    write_path: &Path,
+    patch: &Value,
+    skip_keys: &[&str],
+    default_base: fn() -> Value,
+    lock_label: &str,
+    err_msg: &str,
+) -> Result<Value, String> {
+    let _write_guard = write_lock
+        .lock()
+        .map_err(|_| format!("failed to lock {lock_label} writer"))?;
+
+    let snapshot = {
+        let guard = cache
+            .lock()
+            .map_err(|_| format!("failed to lock {lock_label}"))?;
+        guard.clone()
+    };
+
+    let candidate = stage_merged_object(&snapshot, patch, skip_keys, default_base, err_msg)?;
+    atomic_write_json(write_path, &candidate).map_err(|e| e.to_string())?;
+
+    {
+        let mut guard = cache
+            .lock()
+            .map_err(|_| format!("failed to lock {lock_label}"))?;
+        *guard = candidate.clone();
+    }
+
+    Ok(candidate)
+}
+
 pub fn apply_preferences_update(
     prefs: &mut Value,
     patch: Value,
     write_path: &Path,
 ) -> Result<Value, String> {
-    let patch_map = patch
-        .as_object()
-        .ok_or_else(|| "preferences patch must be a JSON object".to_string())?;
-
-    if !prefs.is_object() {
-        *prefs = default_preferences();
-    }
-
-    if let Some(prefs_map) = prefs.as_object_mut() {
-        for (k, v) in patch_map {
-            // Never let a masked placeholder overwrite or pollute the stored key field.
-            if k == "steamApiKeyMasked" {
-                continue;
-            }
-            prefs_map.insert(k.clone(), v.clone());
-        }
-    }
-
-    atomic_write_json(write_path, prefs).map_err(|e| e.to_string())?;
+    // Never let a masked placeholder overwrite or pollute the stored key field.
+    let candidate = stage_merged_object(
+        prefs,
+        &patch,
+        &["steamApiKeyMasked"],
+        default_preferences,
+        "preferences patch must be a JSON object",
+    )?;
+    atomic_write_json(write_path, &candidate).map_err(|e| e.to_string())?;
+    *prefs = candidate;
     Ok(sanitize_preferences_for_renderer(prefs))
 }
 
@@ -198,21 +254,15 @@ pub fn apply_ui_state_update(
     patch: Value,
     write_path: &Path,
 ) -> Result<Value, String> {
-    let patch_map = patch
-        .as_object()
-        .ok_or_else(|| "dashboard UI state patch must be a JSON object".to_string())?;
-
-    if !ui_state.is_object() {
-        *ui_state = Value::Object(Map::new());
-    }
-
-    if let Some(state_map) = ui_state.as_object_mut() {
-        for (k, v) in patch_map {
-            state_map.insert(k.clone(), v.clone());
-        }
-    }
-
-    atomic_write_json(write_path, ui_state).map_err(|e| e.to_string())?;
+    let candidate = stage_merged_object(
+        ui_state,
+        &patch,
+        &[],
+        empty_object,
+        "dashboard UI state patch must be a JSON object",
+    )?;
+    atomic_write_json(write_path, &candidate).map_err(|e| e.to_string())?;
+    *ui_state = candidate;
     Ok(ui_state.clone())
 }
 
@@ -305,20 +355,31 @@ pub fn load_preferences(state: State<'_, AppState>) -> Result<Value, String> {
 
 #[tauri::command]
 pub fn preferences_update(patch: Value, state: State<'_, AppState>) -> Result<Value, String> {
-    let mut prefs = state
-        .prefs
-        .lock()
-        .map_err(|_| "failed to lock preferences state".to_string())?;
-    apply_preferences_update(&mut prefs, patch, &state.paths.preferences_write_path)
+    let committed = persist_state_update(
+        &state.prefs,
+        &state.prefs_write_lock,
+        &state.paths.preferences_write_path,
+        &patch,
+        &["steamApiKeyMasked"],
+        default_preferences,
+        "preferences state",
+        "preferences patch must be a JSON object",
+    )?;
+    Ok(sanitize_preferences_for_renderer(&committed))
 }
 
 #[tauri::command]
 pub fn save_dashboard_ui_state(patch: Value, state: State<'_, AppState>) -> Result<Value, String> {
-    let mut ui_state = state
-        .ui_state
-        .lock()
-        .map_err(|_| "failed to lock UI state".to_string())?;
-    apply_ui_state_update(&mut ui_state, patch, &state.paths.ui_state_write_path)
+    persist_state_update(
+        &state.ui_state,
+        &state.ui_state_write_lock,
+        &state.paths.ui_state_write_path,
+        &patch,
+        &[],
+        empty_object,
+        "UI state",
+        "dashboard UI state patch must be a JSON object",
+    )
 }
 
 #[tauri::command]
@@ -462,5 +523,64 @@ mod tests {
 
         let safe_fallback = load_ui_translation(&themes_dir, Some("../evil"));
         assert_eq!(safe_fallback["hello"], "Hello");
+    }
+
+    #[test]
+    fn test_preferences_update_write_failure_preserves_in_memory_state() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        // Block parent directory creation by creating a regular file at the parent path.
+        let blocking_file = tmp.path().join("not-a-dir");
+        fs::write(&blocking_file, "occupied").unwrap();
+        let bad_target = blocking_file.join("preferences.json");
+
+        let mut prefs = default_preferences();
+        prefs["steamApiKey"] = serde_json::json!("SECRET1234");
+        let original = prefs.clone();
+
+        let err = apply_preferences_update(
+            &mut prefs,
+            serde_json::json!({ "appTheme": "oled" }),
+            &bad_target,
+        )
+        .expect_err("write to blocked path should fail");
+        assert!(!err.is_empty());
+        assert_eq!(prefs, original);
+
+        let paths = resolve_app_paths(PathBuf::from(r"C:\app\resources"), tmp.path().to_path_buf(), false);
+        let state = AppState::new(paths);
+        *state.prefs.lock().unwrap() = original.clone();
+        let state_err = persist_state_update(
+            &state.prefs,
+            &state.prefs_write_lock,
+            &bad_target,
+            &serde_json::json!({ "appTheme": "oled" }),
+            &["steamApiKeyMasked"],
+            default_preferences,
+            "preferences state",
+            "preferences patch must be a JSON object",
+        )
+        .expect_err("persisted update to blocked path should fail");
+        assert!(!state_err.is_empty());
+        assert_eq!(*state.prefs.lock().unwrap(), original);
+    }
+
+    #[test]
+    fn test_ui_state_update_write_failure_preserves_in_memory_state() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let blocking_file = tmp.path().join("not-a-dir");
+        fs::write(&blocking_file, "occupied").unwrap();
+        let bad_target = blocking_file.join("dashboard-ui-state.json");
+
+        let mut ui_state = serde_json::json!({ "platformFilter": "all" });
+        let original = ui_state.clone();
+
+        let err = apply_ui_state_update(
+            &mut ui_state,
+            serde_json::json!({ "platformFilter": "steam" }),
+            &bad_target,
+        )
+        .expect_err("write to blocked path should fail");
+        assert!(!err.is_empty());
+        assert_eq!(ui_state, original);
     }
 }

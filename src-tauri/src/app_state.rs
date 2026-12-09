@@ -11,6 +11,8 @@ pub struct AppState {
     pub allow_exit: AtomicBool,
     pub prefs: Mutex<Value>,
     pub ui_state: Mutex<Value>,
+    pub prefs_write_lock: Mutex<()>,
+    pub ui_state_write_lock: Mutex<()>,
     #[allow(dead_code)]
     pub active_config: Mutex<Option<String>>,
     #[allow(dead_code)]
@@ -24,6 +26,8 @@ impl AppState {
             allow_exit: AtomicBool::new(false),
             prefs: Mutex::new(Value::Object(Map::new())),
             ui_state: Mutex::new(Value::Object(Map::new())),
+            prefs_write_lock: Mutex::new(()),
+            ui_state_write_lock: Mutex::new(()),
             active_config: Mutex::new(None),
             dashboard_open: AtomicBool::new(false),
         }

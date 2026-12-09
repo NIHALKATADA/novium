@@ -26,12 +26,24 @@ fn is_unsafe_key(key: &str) -> bool {
     matches!(key, "__proto__" | "constructor" | "prototype")
 }
 
+fn is_valid_css_key(key: &str) -> bool {
+    !is_unsafe_key(key)
+        && !key.is_empty()
+        && key.len() <= 64
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 fn is_safe_css_value(val: &str) -> bool {
-    let trimmed = val.trim();
-    if trimmed.is_empty() || trimmed.len() > 512 {
+    if val
+        .chars()
+        .any(|ch| ch.is_control() || matches!(ch, ';' | '{' | '}' | '<' | '>' | '\\'))
+    {
         return false;
     }
-    if trimmed.contains([';', '{', '}', '<', '>']) {
+    let trimmed = val.trim();
+    if trimmed.is_empty() || trimmed.len() > 512 {
         return false;
     }
     let lower = trimmed.to_ascii_lowercase();
@@ -41,49 +53,25 @@ fn is_safe_css_value(val: &str) -> bool {
         || lower.contains("url("))
 }
 
-fn sanitize_token_map(value: Option<&Value>) -> Value {
+fn sanitize_css_map(value: Option<&Value>, allow_bools: bool) -> Value {
     let mut out = Map::new();
     let Some(map) = value.and_then(Value::as_object) else {
         return Value::Object(out);
     };
 
     for (k, v) in map {
-        if is_unsafe_key(k) {
+        if !is_valid_css_key(k) {
             continue;
         }
         match v {
-            Value::String(s) if is_safe_css_value(s) => {
-                out.insert(k.clone(), Value::String(s.trim().to_string()));
-            }
-            Value::Number(n) => {
-                out.insert(k.clone(), Value::Number(n.clone()));
-            }
-            _ => {}
-        }
-    }
-
-    Value::Object(out)
-}
-
-fn sanitize_effects_map(value: Option<&Value>) -> Value {
-    let mut out = Map::new();
-    let Some(map) = value.and_then(Value::as_object) else {
-        return Value::Object(out);
-    };
-
-    for (k, v) in map {
-        if is_unsafe_key(k) {
-            continue;
-        }
-        match v {
-            Value::Bool(b) => {
+            Value::Bool(b) if allow_bools => {
                 out.insert(k.clone(), Value::Bool(*b));
             }
-            Value::Number(n) => {
-                out.insert(k.clone(), Value::Number(n.clone()));
-            }
             Value::String(s) if is_safe_css_value(s) => {
                 out.insert(k.clone(), Value::String(s.trim().to_string()));
+            }
+            Value::Number(n) => {
+                out.insert(k.clone(), Value::Number(n.clone()));
             }
             _ => {}
         }
@@ -123,12 +111,12 @@ fn normalize_theme_entry(raw: Value) -> Option<Value> {
     out.insert("id".to_string(), Value::String(id));
     out.insert("name".to_string(), Value::String(name));
     out.insert("base".to_string(), Value::String(base));
-    out.insert("tokens".to_string(), sanitize_token_map(obj.get("tokens")));
+    out.insert("tokens".to_string(), sanitize_css_map(obj.get("tokens"), false));
     out.insert(
         "overlayTokens".to_string(),
-        sanitize_token_map(obj.get("overlayTokens")),
+        sanitize_css_map(obj.get("overlayTokens"), false),
     );
-    out.insert("effects".to_string(), sanitize_effects_map(obj.get("effects")));
+    out.insert("effects".to_string(), sanitize_css_map(obj.get("effects"), true));
 
     Some(Value::Object(out))
 }
@@ -283,5 +271,50 @@ mod tests {
         scan_theme_dir(&repo_themes_dir, &mut by_id);
         assert_eq!(by_id.len(), 10);
         assert!(by_id["aero"]["effects"]["bodyBackground"].is_string());
+    }
+
+    #[test]
+    fn test_themes_reject_css_key_injection_and_backslash_or_control_values() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path().to_path_buf();
+        let builtin_dir = root.join("ui/assets/themes");
+        fs::create_dir_all(&builtin_dir).unwrap();
+
+        fs::write(
+            builtin_dir.join("injection.json"),
+            r##"{
+                "id": "injected",
+                "name": "Injected",
+                "tokens": {
+                    "app-bg": "#111111",
+                    "app-bg: red; --evil": "#000000",
+                    "bad/key": "#222222",
+                    "backslash-val": "\\75rl(http://evil)",
+                    "newline-val": "#333333\ncolor: red",
+                    "__proto__": "#444444"
+                },
+                "effects": {
+                    "glass": true,
+                    "bad;effect": true,
+                    "bodyBackground": "linear-gradient(#000, #111)\r\n"
+                }
+            }"##,
+        )
+        .unwrap();
+
+        let fake_target = root.join("src-tauri/target/debug");
+        fs::create_dir_all(&fake_target).unwrap();
+        let paths = resolve_app_paths(fake_target, root.join("roaming"), false);
+        let result = scan_themes(&paths).unwrap();
+        let themes = result["themes"].as_array().unwrap();
+        assert_eq!(themes.len(), 1);
+
+        let tokens = themes[0]["tokens"].as_object().unwrap();
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens.get("app-bg"), Some(&serde_json::json!("#111111")));
+
+        let effects = themes[0]["effects"].as_object().unwrap();
+        assert_eq!(effects.len(), 1);
+        assert_eq!(effects.get("glass"), Some(&serde_json::json!(true)));
     }
 }
