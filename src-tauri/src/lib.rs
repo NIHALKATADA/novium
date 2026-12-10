@@ -48,9 +48,12 @@ pub fn run() {
                         .try_state::<app_state::AppState>()
                         .map(|s| s.allow_exit.load(Ordering::SeqCst))
                         .unwrap_or(false);
-                    if !allow_exit {
+                    let close_to_tray = window_mgr::should_close_to_tray(&app_handle);
+                    if !allow_exit && close_to_tray {
                         api.prevent_close();
                         window_mgr::schedule_destroy_main_window(&app_handle);
+                    } else if let Some(state) = app_handle.try_state::<app_state::AppState>() {
+                        state.allow_exit.store(true, Ordering::SeqCst);
                     }
                 }
             }

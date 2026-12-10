@@ -298,16 +298,18 @@ pub fn show_notification_popup(
         .ok()
         .and_then(|g| g.clone())
         .unwrap_or(Value::Null);
+    if popup_data.is_null() {
+        return json!({ "ok": false, "error": "Notification popup payload is empty." });
+    }
 
     let (wx, wy) = compute_popup_position(sx, sy, sw, sh, win_w, win_h, &position, offset_x, offset_y);
     let seq = POPUP_SEQ.fetch_add(1, Ordering::Relaxed);
     let label = format!("{NOTIFICATION_POPUP_LABEL_PREFIX}{seq}");
-    let init_script = format!(
-        "window.__achievementsPopupInitialData = {};",
-        serde_json::to_string(&popup_data).unwrap_or_else(|_| "null".to_string())
-    );
     let app_handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
+
+    // WebviewWindowBuilder::build() must not run synchronously inside run_on_main_thread
+    // or a sync invoke handler on Windows, or WebView2 controller creation can stall tao's event loop.
+    std::thread::spawn(move || {
         for (existing_label, existing_win) in app_handle.webview_windows() {
             if existing_label.starts_with(NOTIFICATION_POPUP_LABEL_PREFIX)
                 || existing_label == "notification-popup"
@@ -330,14 +332,11 @@ pub fn show_notification_popup(
         .skip_taskbar(true)
         .resizable(false)
         .focused(false)
-        .visible(false)
         .shadow(false)
-        .initialization_script(&init_script)
         .build()
         {
             Ok(win) => {
                 let _ = win.set_ignore_cursor_events(true);
-                let _ = win.show();
                 let _ = win.set_always_on_top(true);
             }
             Err(err) => {
@@ -361,21 +360,18 @@ pub fn get_notification_popup_payload(state: State<'_, AppState>) -> Value {
 
 #[tauri::command]
 pub fn close_notification_popup(app: AppHandle, window: tauri::WebviewWindow) {
-    let app_handle = app.clone();
     let target_label = window.label().to_string();
-    let _ = app.run_on_main_thread(move || {
-        if target_label.starts_with(NOTIFICATION_POPUP_LABEL_PREFIX) || target_label == "notification-popup" {
-            if let Some(win) = app_handle.get_webview_window(&target_label) {
-                let _ = win.destroy();
-                return;
-            }
+    if target_label.starts_with(NOTIFICATION_POPUP_LABEL_PREFIX) || target_label == "notification-popup" {
+        if let Some(win) = app.get_webview_window(&target_label) {
+            let _ = win.destroy();
+            return;
         }
-        for (existing_label, existing_win) in app_handle.webview_windows() {
-            if existing_label.starts_with(NOTIFICATION_POPUP_LABEL_PREFIX)
-                || existing_label == "notification-popup"
-            {
-                let _ = existing_win.destroy();
-            }
+    }
+    for (existing_label, existing_win) in app.webview_windows() {
+        if existing_label.starts_with(NOTIFICATION_POPUP_LABEL_PREFIX)
+            || existing_label == "notification-popup"
+        {
+            let _ = existing_win.destroy();
         }
-    });
+    }
 }

@@ -83,9 +83,28 @@ pub fn maximize_window(window: WebviewWindow) -> Result<bool, String> {
     }
 }
 
+pub fn should_close_to_tray(app: &AppHandle) -> bool {
+    app.try_state::<AppState>()
+        .and_then(|state| {
+            state
+                .prefs
+                .lock()
+                .ok()
+                .and_then(|prefs| prefs.get("closeToTray").and_then(serde_json::Value::as_bool))
+        })
+        .unwrap_or(false)
+}
+
 #[tauri::command]
 pub fn close_window(app: AppHandle) {
-    schedule_destroy_main_window(&app);
+    if should_close_to_tray(&app) {
+        schedule_destroy_main_window(&app);
+        return;
+    }
+    if let Some(state) = app.try_state::<AppState>() {
+        state.allow_exit.store(true, Ordering::SeqCst);
+    }
+    app.exit(0);
 }
 
 #[tauri::command]
