@@ -21,6 +21,7 @@
         border: 0;
         background: transparent;
         color-scheme: inherit;
+        opacity: 0;
       }
     </style>
   </head>
@@ -78,13 +79,20 @@
           } catch {}
         };
 
+        // Reveal the transparent window immediately while #popupFrame is opacity:0
+        // so WebView2's ICoreWebView2Controller::SetIsVisible(true) and DWM GPU
+        // swapchain finish warming up BEFORE the CSS slide-in animation begins.
+        const revealPromise =
+          typeof invoke === "function"
+            ? invoke("reveal_notification_popup", {}).catch(() => {})
+            : Promise.resolve();
+
         frame.addEventListener(
           "load",
           async () => {
-            // Warm up assets and WebView2 compositor while hidden so the CSS slide-in
-            // plays from 0% without dropping its initial frames.
+            await revealPromise;
             await waitFrameAssets();
-            await waitFrames(2);
+            await waitFrames(3);
             if (typeof invoke === "function") {
               await invoke("reveal_notification_popup", {}).catch(() => {});
             }
@@ -94,6 +102,7 @@
               if (typeof invoke === "function") void invoke("close_notification_popup", {});
             }, durationMs + 1500);
 
+            frame.style.opacity = "1";
             try {
               if (typeof frame.contentWindow?.__achievementsDeliverPayload === "function") {
                 frame.contentWindow.__achievementsDeliverPayload(

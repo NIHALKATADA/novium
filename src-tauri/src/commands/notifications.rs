@@ -233,7 +233,7 @@ pub fn show_notification_popup(
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
 
-    let mut popup_url = "notification-popup.html".to_string();
+    let popup_url = "notification-popup.html".to_string();
     let (win_w, win_h);
     let mut webview_zoom = 1.0_f64;
     let mut edge_margin = 0.0_f64;
@@ -492,7 +492,11 @@ pub fn reveal_notification_popup(window: tauri::WebviewWindow) {
         return;
     }
     #[cfg(target_os = "windows")]
-    win32_popup::reveal_topmost_noactivate(&window);
+    {
+        let _ = window.show();
+        let _ = AsRef::<tauri::Webview<_>>::as_ref(&window).show();
+        win32_popup::reveal_topmost_noactivate(&window);
+    }
     #[cfg(not(target_os = "windows"))]
     {
         let _ = window.show();
