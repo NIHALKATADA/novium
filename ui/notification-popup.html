@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="dark light" />
     <style>
       html,
       body {
@@ -19,6 +20,7 @@
         height: 100%;
         border: 0;
         background: transparent;
+        color-scheme: inherit;
       }
     </style>
   </head>
@@ -46,18 +48,30 @@
           }
         });
 
+        window.__achievementsPendingPreviewPayload = {
+          channel: data.channel || "show-notification",
+          payload: data.payload,
+        };
+
         frame.addEventListener(
           "load",
           () => {
             try {
-              frame.contentWindow?.postMessage(
-                {
-                  type: "achievements-preview:payload",
-                  channel: data.channel || "show-notification",
-                  payload: data.payload,
-                },
-                "*",
-              );
+              if (typeof frame.contentWindow?.__achievementsDeliverPayload === "function") {
+                frame.contentWindow.__achievementsDeliverPayload(
+                  data.channel || "show-notification",
+                  data.payload,
+                );
+              } else {
+                frame.contentWindow?.postMessage(
+                  {
+                    type: "achievements-preview:payload",
+                    channel: data.channel || "show-notification",
+                    payload: data.payload,
+                  },
+                  "*",
+                );
+              }
             } catch {}
           },
           { once: true },

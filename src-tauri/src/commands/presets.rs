@@ -492,12 +492,23 @@ fn rewrite_native_preset_html(
         }
     }
 
-    // Build head injection scripts
-    let mut inject = String::from("<base href=\"http://tauri.localhost/\">\n");
+    // Build head injection scripts (inlined so about:srcdoc iframes never stall or fail origin checks)
+    let ui_root = ui_root_dir(paths);
+    let mut inject = String::from(
+        "<meta name=\"color-scheme\" content=\"dark light\" />\n<base href=\"http://tauri.localhost/\">\n<style>html,body{background:transparent!important;}</style>\n",
+    );
     if preview_mode {
-        inject.push_str("<script src=\"http://tauri.localhost/utils/notification-preview-clock.js\"></script>\n");
+        if let Ok(clock_js) = fs::read_to_string(ui_root.join("utils").join("notification-preview-clock.js")) {
+            inject.push_str("<script>\n");
+            inject.push_str(&clock_js);
+            inject.push_str("\n</script>\n");
+        }
     }
-    inject.push_str("<script src=\"http://tauri.localhost/utils/preset-preview-bridge.js\"></script>\n");
+    if let Ok(bridge_js) = fs::read_to_string(ui_root.join("utils").join("preset-preview-bridge.js")) {
+        inject.push_str("<script>\n");
+        inject.push_str(&bridge_js);
+        inject.push_str("\n</script>\n");
+    }
     if let Ok(designer_js) = fs::read_to_string(folder.join("achievements-designer.js")) {
         if let Some(first_line) = designer_js
             .lines()
@@ -506,6 +517,11 @@ fn rewrite_native_preset_html(
             inject.push_str("<script>");
             inject.push_str(first_line);
             inject.push_str("</script>\n");
+        }
+        if let Ok(runtime_js) = fs::read_to_string(ui_root.join("utils").join("notification-preset-designer.js")) {
+            inject.push_str("<script>\n");
+            inject.push_str(&runtime_js);
+            inject.push_str("\n</script>\n");
         }
     }
     if folder.join("achievements-custom.css").is_file() && !out.contains("achievements-custom.css") {
@@ -516,7 +532,6 @@ fn rewrite_native_preset_html(
             inject.push_str("\n</style>\n");
         }
     }
-    let _ = ui_root_dir(paths);
 
     let lower_out = out.to_ascii_lowercase();
     if let Some(head_idx) = lower_out.find("<head>") {
@@ -1313,11 +1328,21 @@ pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
             Ok(h) => h,
             Err(e) => return json!({ "ok": false, "error": e.to_string() }),
         };
-        let inject = if preview_mode {
-            "<base href=\"http://tauri.localhost/\">\n<script src=\"http://tauri.localhost/utils/notification-preview-clock.js\"></script>\n"
-        } else {
-            "<base href=\"http://tauri.localhost/\">\n"
-        };
+        let mut inject = String::from(
+            "<meta name=\"color-scheme\" content=\"dark light\" />\n<base href=\"http://tauri.localhost/\">\n<style>html,body{background:transparent!important;}</style>\n",
+        );
+        if preview_mode {
+            if let Ok(clock_js) = fs::read_to_string(ui_root.join("utils").join("notification-preview-clock.js")) {
+                inject.push_str("<script>\n");
+                inject.push_str(&clock_js);
+                inject.push_str("\n</script>\n");
+            }
+        }
+        if let Ok(bridge_js) = fs::read_to_string(ui_root.join("utils").join("preset-preview-bridge.js")) {
+            inject.push_str("<script>\n");
+            inject.push_str(&bridge_js);
+            inject.push_str("\n</script>\n");
+        }
         let html = if let Some(idx) = raw_san_html.to_ascii_lowercase().find("<head>") {
             format!(
                 "{}\n{}{}",
@@ -1477,6 +1502,9 @@ mod tests {
         fs::create_dir_all(ui.join("presets/Default Presets/Clean")).unwrap();
         fs::create_dir_all(ui.join("assets/san-runtime/notify/presets/default")).unwrap();
         fs::create_dir_all(ui.join("assets/san-runtime/img")).unwrap();
+        fs::create_dir_all(ui.join("utils")).unwrap();
+        fs::write(ui.join("utils/notification-preview-clock.js"), "window.__achievementsPreviewClock={};").unwrap();
+        fs::write(ui.join("utils/preset-preview-bridge.js"), "window.__achievementsBridgeInstalled=true;").unwrap();
         fs::write(ui.join("assets/san-runtime/img/sanlogotrophy.svg"), "<svg/>").unwrap();
         fs::write(
             ui.join("presets/Default Presets/Clean/index.html"),
@@ -1520,8 +1548,9 @@ mod tests {
         );
         assert_eq!(bundle["ok"], true);
         let html = bundle["html"].as_str().unwrap();
-        assert!(html.contains("notification-preview-clock.js"));
-        assert!(html.contains("preset-preview-bridge.js"));
+        assert!(html.contains("__achievementsPreviewClock"));
+        assert!(html.contains("__achievementsBridgeInstalled"));
+        assert!(html.contains("color-scheme"));
         assert!(html.contains(".ach { border: 1px solid #fff; }"));
     }
 

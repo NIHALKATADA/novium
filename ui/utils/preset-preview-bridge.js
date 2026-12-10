@@ -242,6 +242,14 @@
     }
   });
 
+  // Deliver synchronously if parent staged an initial payload for this iframe.
+  try {
+    const pending = root.parent && root.parent !== root ? root.parent.__achievementsPendingPreviewPayload : null;
+    if (pending && pending.payload) {
+      lastPayload = pending.payload;
+    }
+  } catch {}
+
   // When running as a standalone Tauri popup WebviewWindow, pull its pending payload.
   if (isPopupMode() && typeof root.__TAURI_INTERNALS__?.invoke === "function") {
     root.addEventListener("DOMContentLoaded", () => {

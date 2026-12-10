@@ -464,6 +464,8 @@
     host.className = "exact-preset-preview-frame-host";
     const iframe = document.createElement("iframe");
     iframe.className = "exact-preset-preview-iframe";
+    iframe.style.colorScheme = "inherit";
+    iframe.style.background = "transparent";
     iframe.setAttribute("allowtransparency", "true");
     host.appendChild(iframe);
     viewport.appendChild(host);
@@ -475,19 +477,28 @@
     presetPreviewPaused = false;
     applyLivePreviewScale();
 
+    root.__achievementsPendingPreviewPayload = {
+      channel: "show-notification",
+      payload: bundle.payload,
+    };
+
     iframe.addEventListener(
       "load",
       () => {
         if (livePreviewIframe !== iframe) return;
         try {
-          iframe.contentWindow?.postMessage(
-            {
-              type: "achievements-preview:payload",
-              channel: "show-notification",
-              payload: bundle.payload,
-            },
-            "*",
-          );
+          if (typeof iframe.contentWindow?.__achievementsDeliverPayload === "function") {
+            iframe.contentWindow.__achievementsDeliverPayload("show-notification", bundle.payload);
+          } else {
+            iframe.contentWindow?.postMessage(
+              {
+                type: "achievements-preview:payload",
+                channel: "show-notification",
+                payload: bundle.payload,
+              },
+              "*",
+            );
+          }
         } catch {}
       },
       { once: true },
