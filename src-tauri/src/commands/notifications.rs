@@ -9,6 +9,88 @@ use crate::commands::presets::{pick_sample_header_url, pick_sample_icon_url, pre
 pub const NOTIFICATION_POPUP_LABEL_PREFIX: &str = "notification-popup-";
 static POPUP_SEQ: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(target_os = "windows")]
+mod win32_popup {
+    use std::ffi::c_void;
+
+    const HWND_TOPMOST: *mut c_void = (-1isize) as *mut c_void;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+
+    unsafe extern "system" {
+        fn EnableWindow(hwnd: *mut c_void, b_enable: i32) -> i32;
+        fn SetWindowPos(
+            hwnd: *mut c_void,
+            hwnd_insert_after: *mut c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+
+    pub fn make_clickthrough_topmost(win: &tauri::WebviewWindow) {
+        if let Ok(hwnd) = win.hwnd() {
+            let raw = hwnd.0 as *mut c_void;
+            unsafe {
+                // WS_DISABLED (EnableWindow FALSE) passes mouse/keyboard input through to
+                // underlying apps without adding WS_EX_LAYERED, which breaks DwmEnableBlurBehindWindow.
+                let _ = EnableWindow(raw, 0);
+                let _ = SetWindowPos(
+                    raw,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+        }
+    }
+}
+
+fn read_native_layout_overrides(
+    paths: &crate::paths::AppPaths,
+    preset_name: &str,
+    category: Option<&str>,
+) -> (Option<f64>, f64) {
+    let lookup = if preset_name.eq_ignore_ascii_case("default") {
+        "Default"
+    } else {
+        preset_name
+    };
+    let Some((folder, _)) = crate::commands::presets::resolve_native_preset_folder(paths, lookup, category)
+    else {
+        return (None, 0.0);
+    };
+    let manifest_path = folder.join("custom-preset.json");
+    let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
+        return (None, 0.0);
+    };
+    let Ok(manifest) = serde_json::from_str::<Value>(&raw) else {
+        return (None, 0.0);
+    };
+    let version = manifest.get("version").and_then(Value::as_i64).unwrap_or(0);
+    if version < 3 {
+        return (None, 0.0);
+    }
+    let scale = manifest
+        .get("scale")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite() && *n > 0.0)
+        .map(|pct| pct.clamp(10.0, 300.0) / 100.0);
+    let gutter = manifest
+        .get("windowGutter")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite() && *n >= 0.0)
+        .unwrap_or(0.0);
+    (scale, gutter)
+}
+
 fn compute_popup_position(
     screen_x: f64,
     screen_y: f64,
@@ -19,8 +101,8 @@ fn compute_popup_position(
     position: &str,
     offset_x: f64,
     offset_y: f64,
+    margin: f64,
 ) -> (f64, f64) {
-    let margin = 24.0;
     let norm = position.trim().to_ascii_lowercase();
     let (base_x, base_y) = match norm.as_str() {
         "top-left" | "left-top" => (screen_x + margin, screen_y + margin),
@@ -145,11 +227,14 @@ pub fn show_notification_popup(
 
     let mut popup_url = "notification-popup.html".to_string();
     let (win_w, win_h);
+    let mut webview_zoom = 1.0_f64;
+    let mut edge_margin = 0.0_f64;
 
     if kind_norm == "progress" {
         popup_url = "progress.html".to_string();
         win_w = (420.0 * scale).ceil();
         win_h = (130.0 * scale).ceil();
+        edge_margin = 20.0;
         let duration_ms = request
             .get("notificationDuration")
             .and_then(Value::as_f64)
@@ -175,6 +260,7 @@ pub fn show_notification_popup(
         popup_url = "playtime.html".to_string();
         win_w = (500.0 * scale).ceil();
         win_h = (340.0 * scale).ceil();
+        edge_margin = 20.0;
         let duration_ms = request
             .get("notificationDuration")
             .and_then(Value::as_f64)
@@ -223,14 +309,28 @@ pub fn show_notification_popup(
             })
             .unwrap_or_else(|| "default".to_string());
 
+        let category = request.get("category").and_then(Value::as_str);
+        let (designer_scale, window_gutter) = if san_preset.is_none() {
+            read_native_layout_overrides(&state.paths, &preset_name, category)
+        } else {
+            (None, 0.0)
+        };
+        let effective_scale = if san_preset.is_none() && request.get("usePresetLayout").and_then(Value::as_bool) == Some(true) {
+            designer_scale.unwrap_or(scale)
+        } else if san_preset.is_none() {
+            scale
+        } else {
+            scale
+        };
+
         let mut bundle_req = request.clone();
         if let Some(obj) = bundle_req.as_object_mut() {
             obj.insert("preview".to_string(), json!(false));
             obj.insert("sampleState".to_string(), json!(sample_state));
             obj.insert("preset".to_string(), json!(preset_name));
             obj.insert("position".to_string(), json!(position));
-            obj.insert("scale".to_string(), json!(scale));
-            if let Some(sp) = san_preset {
+            obj.insert("scale".to_string(), json!(if san_preset.is_some() { effective_scale } else { 1.0 }));
+            if let Some(sp) = san_preset.as_ref() {
                 obj.insert("sanPreset".to_string(), json!(sp));
             } else {
                 obj.remove("sanPreset");
@@ -242,11 +342,19 @@ pub fn show_notification_popup(
         }
         let bw = bundle.get("width").and_then(Value::as_f64).unwrap_or(440.0);
         let bh = bundle.get("height").and_then(Value::as_f64).unwrap_or(140.0);
-        win_w = (bw * scale + 32.0).ceil().max(260.0);
-        win_h = (bh * scale + 32.0).ceil().max(90.0);
+        let base_w = (bw + window_gutter * 2.0).max(bw);
+        let base_h = (bh + window_gutter * 2.0).max(bh);
+        if san_preset.is_none() {
+            webview_zoom = effective_scale;
+        }
+        win_w = (base_w * effective_scale).ceil().max(120.0);
+        win_h = (base_h * effective_scale).ceil().max(48.0);
 
         let mut payload = bundle.get("payload").cloned().unwrap_or_else(|| json!({}));
         if let Some(obj) = payload.as_object_mut() {
+            if san_preset.is_none() {
+                obj.insert("scale".to_string(), json!(1.0));
+            }
             if kind_norm == "rare" {
                 obj.insert("displayName".to_string(), json!("Silver Rare Test"));
                 obj.insert(
@@ -280,18 +388,32 @@ pub fn show_notification_popup(
 
     let (sx, sy, sw, sh) = if let Some(mon) = monitor_opt {
         let sf = mon.scale_factor().max(1.0);
-        let pos = mon.position();
-        let size = mon.size();
+        let wa = mon.work_area();
         (
-            pos.x as f64 / sf,
-            pos.y as f64 / sf,
-            size.width as f64 / sf,
-            size.height as f64 / sf,
+            wa.position.x as f64 / sf,
+            wa.position.y as f64 / sf,
+            wa.size.width as f64 / sf,
+            wa.size.height as f64 / sf,
         )
     } else {
         (0.0, 0.0, 1280.0, 720.0)
     };
 
+    let (wx, wy) = compute_popup_position(sx, sy, sw, sh, win_w, win_h, &position, offset_x, offset_y, edge_margin);
+    if let Ok(mut guard) = state.notification_popup.lock() {
+        if let Some(popup_obj) = guard.as_mut().and_then(Value::as_object_mut) {
+            if let Some(payload_obj) = popup_obj.get_mut("payload").and_then(Value::as_object_mut) {
+                payload_obj.insert(
+                    "__workArea".to_string(),
+                    json!({ "x": sx, "y": sy, "width": sw, "height": sh }),
+                );
+                payload_obj.insert(
+                    "__windowBounds".to_string(),
+                    json!({ "x": wx, "y": wy, "width": win_w, "height": win_h }),
+                );
+            }
+        }
+    }
     let popup_data = state
         .notification_popup
         .lock()
@@ -302,7 +424,6 @@ pub fn show_notification_popup(
         return json!({ "ok": false, "error": "Notification popup payload is empty." });
     }
 
-    let (wx, wy) = compute_popup_position(sx, sy, sw, sh, win_w, win_h, &position, offset_x, offset_y);
     let seq = POPUP_SEQ.fetch_add(1, Ordering::Relaxed);
     let label = format!("{NOTIFICATION_POPUP_LABEL_PREFIX}{seq}");
     let app_handle = app.clone();
@@ -336,8 +457,16 @@ pub fn show_notification_popup(
         .build()
         {
             Ok(win) => {
-                let _ = win.set_ignore_cursor_events(true);
-                let _ = win.set_always_on_top(true);
+                if (webview_zoom - 1.0).abs() > 0.001 {
+                    let _ = win.set_zoom(webview_zoom);
+                }
+                #[cfg(target_os = "windows")]
+                win32_popup::make_clickthrough_topmost(&win);
+                #[cfg(not(target_os = "windows"))]
+                {
+                    let _ = win.set_ignore_cursor_events(true);
+                    let _ = win.set_always_on_top(true);
+                }
             }
             Err(err) => {
                 eprintln!("[notifications] failed to build popup window: {err}");

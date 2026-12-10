@@ -1905,7 +1905,7 @@
   "recordReplay.overlayNotReady": "NVIDIA In-Game Overlay is not ready. Check that it is enabled and running.",
   "recordReplay.settingsUnverified": "The required GPU recording settings could not all be verified.",
   "recordReplay.enableHelp": "Check these settings in your GPU software, then click Check replay settings. Achievements will not change them automatically.",
-  "dashboard.ui.appearance": "Dashboard appearance",
+  "dashboard.ui.appearance": "Dashboard Appearance",
   "dashboard.ui.preview": "Game preview",
   "dashboard.ui.previewAlwaysVisible": "Show Game Preview all the time",
   "dashboard.ui.previewOnSelect": "Open Game Preview on selection",

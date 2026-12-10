@@ -335,16 +335,16 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
   }
   const hintsObserver = new ResizeObserver(updateHintInset);
   hintsObserver.observe(hints);
-  const settings = element("details", "settings-section settings-disclosure dashboard-appearance-settings");
+  const settings = element("details", "settings-section settings-disclosure settings-options-disclosure dashboard-appearance-settings");
   settings.id = "dashboardAppearanceSection";
-  const summary = element("summary", "", "Dashboard appearance"); summary.dataset.i18n = "dashboard.ui.appearance"; settings.append(summary);
-  const separator = element("hr"); separator.style.margin = "18px 0 14px";
-  document.getElementById("settings-renderingSection")?.after(separator, settings);
+  const summary = element("summary", "", "Dashboard Appearance"); summary.dataset.i18n = "dashboard.ui.appearance"; settings.append(summary);
+  const displaySection = document.getElementById("settings-dashboardDisplaySection") || document.getElementById("settings-renderingSection");
+  displaySection?.after(settings);
   const density = element("div", "dashboard-appearance-density");
   const sectionLimits = element("div", "dashboard-section-limits");
   const sectionLimitsTitle = element("h5", "", text("dashboard.ui.sectionLimits", "Games per Dashboard section")); sectionLimitsTitle.dataset.i18n = "dashboard.ui.sectionLimits";
   const sectionLimitsControls = element("div", "dashboard-appearance-density");
-  sectionLimits.append(sectionLimitsTitle, sectionLimitsControls); document.getElementById("settings-renderingSection")?.append(sectionLimits);
+  sectionLimits.append(sectionLimitsTitle, sectionLimitsControls); displaySection?.append(sectionLimits);
   const layout = window.DashboardGridLayout.create(panel);
   let densityToggle;
   for (const [key, label, fallback] of spec.flags) {

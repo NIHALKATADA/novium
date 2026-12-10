@@ -64,7 +64,10 @@
   function rewriteCssFileUrls(cssValue) {
     const raw = String(cssValue ?? "");
     if (!/file:/i.test(raw)) return raw;
-    return raw.replace(/file:\/\/\/?[^)"'\s]+/gi, (matched) => toMediaUrl(matched) || matched);
+    return raw
+      .replace(/url\(\s*"(file:\/\/[^"]+)"\s*\)/gi, (_, matched) => `url("${toMediaUrl(matched) || matched}")`)
+      .replace(/url\(\s*'(file:\/\/[^']+)'\s*\)/gi, (_, matched) => `url('${toMediaUrl(matched) || matched}')`)
+      .replace(/file:\/\/\/?[^)"'\s]+/gi, (matched) => toMediaUrl(matched) || matched);
   }
 
   // Transparently upgrade file:/// assignments inside stock & custom preset templates
@@ -123,10 +126,42 @@
 
   let lastPayload = null;
   let previewPaused = false;
+  let popupWorkArea = null;
   const listeners = new Map();
+
+  function applyWindowBoundsOverrides(bounds) {
+    if (!bounds || typeof bounds !== "object") return;
+    const bx = Number(bounds.x);
+    const by = Number(bounds.y);
+    const bw = Number(bounds.width);
+    const bh = Number(bounds.height);
+    const defineMetric = (key, val) => {
+      if (!Number.isFinite(val)) return;
+      try {
+        Object.defineProperty(root, key, { configurable: true, get: () => val });
+      } catch {}
+    };
+    defineMetric("screenX", bx);
+    defineMetric("screenLeft", bx);
+    defineMetric("screenY", by);
+    defineMetric("screenTop", by);
+    defineMetric("outerWidth", bw);
+    defineMetric("outerHeight", bh);
+  }
 
   function emit(channel, payload) {
     lastPayload = payload;
+    if (payload && typeof payload === "object") {
+      if (payload.__workArea) popupWorkArea = payload.__workArea;
+      if (payload.__windowBounds) applyWindowBoundsOverrides(payload.__windowBounds);
+      const dur = Number(payload.durationMs);
+      if (Number.isFinite(dur) && dur > 0) {
+        try {
+          const meta = root.document?.querySelector?.('meta[name="duration"]');
+          if (meta) meta.content = String(Math.round(dur));
+        } catch {}
+      }
+    }
     const set = listeners.get(channel);
     if (!set) return;
     for (const cb of [...set]) {
@@ -186,12 +221,14 @@
         "assets/icon.png",
       ),
     getDisplayWorkArea: () =>
-      Promise.resolve({
-        x: 0,
-        y: 0,
-        width: root.screen?.availWidth || root.innerWidth || 1920,
-        height: root.screen?.availHeight || root.innerHeight || 1080,
-      }),
+      Promise.resolve(
+        popupWorkArea || {
+          x: 0,
+          y: 0,
+          width: root.screen?.availWidth || root.innerWidth || 1920,
+          height: root.screen?.availHeight || root.innerHeight || 1080,
+        },
+      ),
     onNotification: (cb) => onChannel("show-notification", cb),
     onProgressUpdate: (cb) => onChannel("show-progress", cb),
     getLastNotification: () => lastPayload,

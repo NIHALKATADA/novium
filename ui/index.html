@@ -807,6 +807,7 @@
         class="settings-content"
         role="dialog"
         aria-modal="true"
+        aria-labelledby="settingsTitle"
         tabindex="-1"
       >
         <div
@@ -829,16 +830,6 @@
           data-settings-resize="se"
           aria-hidden="true"
         ></div>
-        <button type="button"
-          class="settings-close-button"
-          id="closeSettingsBtn"
-          aria-label="Close"
-          data-i18n-aria-label="title.closeDashboard"
-          title="Close"
-          data-i18n-title="title.closeDashboard"
-        >
-          &times;
-        </button>
 
         <div
           id="settingsTabs"
@@ -1024,10 +1015,25 @@
           ></div>
         </div>
 
-        <div
-          class="settings-tabs-content"
-          tabindex="0"
-        >
+        <div class="settings-main-pane">
+          <header class="settings-pane-header">
+            <h3 id="settingsPaneTitle" class="settings-pane-title">General</h3>
+            <button type="button"
+              class="settings-close-button"
+              id="closeSettingsBtn"
+              aria-label="Close"
+              data-i18n-aria-label="title.closeDashboard"
+              title="Close"
+              data-i18n-title="title.closeDashboard"
+            >
+              &times;
+            </button>
+          </header>
+
+          <div
+            class="settings-tabs-content"
+            tabindex="0"
+          >
           <div
             id="generalTab"
             class="tab-content active"
@@ -1297,6 +1303,7 @@
             hidden
           >
             <div class="settings-tab-stack">
+              <div class="settings-group-heading">Behavior &amp; Triggers</div>
               <details
                 id="settings-notificationTogglesControls"
                 class="settings-section settings-disclosure settings-notification-disclosure"
@@ -1493,6 +1500,7 @@
                   Achievements runs as administrator.
                 </div>
               </details>
+              <div class="settings-group-heading">Core Notifications</div>
                 <details
                   id="settings-mainNotificationControls"
                   class="settings-section settings-disclosure settings-notification-disclosure"
@@ -1711,6 +1719,7 @@
                 </button>
 
                 </details>
+                <div class="settings-group-heading">Emulator Profiles</div>
                 <details
                   id="settings-xeniaNotificationControls"
                   class="settings-section settings-disclosure settings-notification-disclosure"
@@ -2531,6 +2540,7 @@
                 </button>
 
                 </details>
+                <div class="settings-group-heading">Milestone &amp; Activity</div>
                 <details
                   id="settings-platinumNotificationControls"
                   class="settings-section settings-disclosure settings-notification-disclosure"
@@ -3181,69 +3191,70 @@
             hidden
           >
             <div class="settings-customisation-layout">
-              <section class="settings-section">
-                <h4 id="settings-appThemeTitle">App Theme</h4>
-                <div class="settings-control">
-                  <label for="appThemeSelect" id="label.appThemeSelect"
-                    >App Theme:</label
-                  >
-                  <select id="appThemeSelect">
-                    <option value="dracula" id="option.appTheme.dracula">
-                      Dracula
-                    </option>
-                    <option value="dark" id="option.appTheme.dark">Dark</option>
-                    <option value="light" id="option.appTheme.light">
-                      Light
-                    </option>
-                    <option value="oled" id="option.appTheme.oled">OLED</option>
-                    <option value="metro" id="option.appTheme.metro">
-                      Metro
-                    </option>
-                    <option value="metro-dark" id="option.appTheme.metroDark">
-                      Metro Dark
-                    </option>
-                    <option value="aero" id="option.appTheme.aero">Aero</option>
-                    <option value="aero-dark" id="option.appTheme.aeroDark">
-                      Aero Dark
-                    </option>
-                  </select>
+              <details
+                class="settings-section settings-disclosure settings-options-disclosure"
+                id="settings-appearanceDisplayControls"
+                aria-labelledby="settings-appThemeSummary"
+              >
+                <summary id="settings-appThemeSummary">App Theme &amp; Scale</summary>
+                <div class="settings-control-grid">
+                  <div class="settings-control">
+                    <label for="appThemeSelect" id="label.appThemeSelect"
+                      >App Theme:</label
+                    >
+                    <select id="appThemeSelect">
+                      <option value="dracula" id="option.appTheme.dracula">
+                        Dracula
+                      </option>
+                      <option value="dark" id="option.appTheme.dark">Dark</option>
+                      <option value="light" id="option.appTheme.light">
+                        Light
+                      </option>
+                      <option value="oled" id="option.appTheme.oled">OLED</option>
+                      <option value="metro" id="option.appTheme.metro">
+                        Metro
+                      </option>
+                      <option value="metro-dark" id="option.appTheme.metroDark">
+                        Metro Dark
+                      </option>
+                      <option value="aero" id="option.appTheme.aero">Aero</option>
+                      <option value="aero-dark" id="option.appTheme.aeroDark">
+                        Aero Dark
+                      </option>
+                    </select>
+                  </div>
+                  <div class="settings-control">
+                    <label for="app-zoom-dropdown">Zoom Level:</label>
+                    <select id="app-zoom-dropdown">
+                      <option value="0.75">75%</option>
+                      <option value="1" selected>100%</option>
+                      <option value="1.25">125%</option>
+                      <option value="1.5">150%</option>
+                      <option value="2">200%</option>
+                    </select>
+                  </div>
                 </div>
                 <div
                   id="settings-appThemePerformanceHint"
                   class="hint"
-                 
                 >
                   If Aero, Aero Dark, or other visual themes feel slow, turn off
                   the Disable Hardware Acceleration option in Advanced &gt;
                   Performance &amp; Capture and restart the app.
                 </div>
-              </section>
-              <section class="settings-section">
-                <h4 id="settings-appScaleTitle">App Scale</h4>
-                <div class="settings-control">
-                  <label for="app-zoom-dropdown">Zoom Level:</label>
-                  <select id="app-zoom-dropdown">
-                    <option value="0.75">75%</option>
-                    <option value="1" selected>100%</option>
-                    <option value="1.25">125%</option>
-                    <option value="1.5">150%</option>
-                    <option value="2">200%</option>
-                  </select>
-                </div>
-              </section>
-              <section class="settings-section">
-                <h4 id="settings-hiddenAchievementsTitle">
-                  Hidden Achievements
-                </h4>
+              </details>
+              <details
+                class="settings-section settings-disclosure settings-options-disclosure"
+                id="settings-renderingSection"
+                aria-labelledby="settings-renderingSummary"
+              >
+                <summary id="settings-renderingSummary">Overlay &amp; Hidden Achievements</summary>
                 <div class="checkbox-control">
                   <input type="checkbox" id="settings-showHiddenDescription" />
                   <label for="settings-showHiddenDescription">
                     Show Hidden Description
                   </label>
                 </div>
-              </section>
-              <section class="settings-section" id="settings-renderingSection">
-                <h4 id="settings-renderingTitle">Rendering</h4>
                 <div class="settings-slider">
                   <label for="settings-overlayOpacitySlider" data-i18n="settings.overlayOpacity">Overlay opacity</label>
                   <div class="slider-control">
@@ -3260,6 +3271,13 @@
                   </div>
                   <p class="hint" id="settings-overlayBackgroundTransparencyHelp" data-i18n="settings.overlayBackgroundTransparencyHelp">Make the panel background transparent without fading text or icons. 0% keeps the theme background; 100% removes it.</p>
                 </div>
+              </details>
+              <details
+                class="settings-section settings-disclosure settings-options-disclosure"
+                id="settings-dashboardDisplaySection"
+                aria-labelledby="settings-dashboardDisplayTitle"
+              >
+                <summary id="settings-dashboardDisplayTitle">Library &amp; Dashboard Display</summary>
                 <div class="checkbox-control">
                   <input
                     type="checkbox"
@@ -3278,9 +3296,9 @@
                     Hide 0% completion games
                   </label>
                 </div>
-              </section>
+              </details>
               <details
-                class="settings-section settings-disclosure"
+                class="settings-section settings-disclosure settings-options-disclosure"
                 id="themeCustomisationSection"
                 aria-labelledby="themeCustomisationTitle"
               >
@@ -3293,7 +3311,7 @@
                 <div id="themeCustomisationEditor"></div>
               </details>
               <details
-                class="settings-section settings-disclosure"
+                class="settings-section settings-disclosure settings-options-disclosure"
                 id="notificationCustomisationSection"
                 aria-labelledby="notificationCustomisationTitle"
               >
@@ -5889,6 +5907,7 @@
                 before sharing.
               </p>
             </div>
+          </div>
           </div>
         </div>
       </div>
@@ -20020,6 +20039,19 @@
         e.stopImmediatePropagation();
         e.preventDefault();
 
+        const searchInput = document.getElementById("settingsSearchInput");
+        const tabsContent = document.querySelector(".settings-tabs-content");
+        if (
+          tabsContent?.classList.contains("settings-search-active") ||
+          (document.activeElement === searchInput && searchInput?.value?.trim())
+        ) {
+          if (typeof clearSettingsSearch === "function") clearSettingsSearch();
+          if (document.activeElement === searchInput) {
+            document.querySelector(".settings-tab.active")?.focus({ preventScroll: true });
+          }
+          return;
+        }
+
         if (window.__settingsMode === "section") {
           const activeTab = document.querySelector(".settings-tab.active");
           if (activeTab) {
@@ -21108,6 +21140,7 @@
         );
         void window.api?.closeLivePresetPreview?.();
         finishSettingsModalResize({ persist: true });
+        if (typeof clearSettingsSearch === "function") clearSettingsSearch();
         window.__settingsMode = null;
         deactivateSettingsLogs();
         deactivateSettingsStats();
@@ -21592,6 +21625,11 @@
       function clearSettingsSearch() {
         if (settingsSearchInput) settingsSearchInput.value = "";
         settingsTabsContent?.classList.remove("settings-search-active");
+        const activeTabEl = document.querySelector(".settings-tab.active");
+        const paneTitleEl = document.getElementById("settingsPaneTitle");
+        if (paneTitleEl && activeTabEl) {
+          paneTitleEl.textContent = String(activeTabEl.textContent || "").trim();
+        }
         settingsTabsContent
           ?.querySelectorAll(":scope > .tab-content")
           .forEach((panel) => {
@@ -21603,7 +21641,7 @@
             }
           });
         settingsTabsContent
-          ?.querySelectorAll(".settings-section")
+          ?.querySelectorAll(".settings-section, .settings-data-tab-inner")
           .forEach((section) => {
             section.classList.remove("settings-search-hidden");
             section.removeAttribute("data-search-source");
@@ -21640,6 +21678,10 @@
         }
 
         settingsTabsContent?.classList.add("settings-search-active");
+        const paneTitleEl = document.getElementById("settingsPaneTitle");
+        if (paneTitleEl) {
+          paneTitleEl.textContent = tUi("settings.search.resultsTitle", "Search results");
+        }
         const panels = Array.from(
           settingsTabsContent?.querySelectorAll(":scope > .tab-content") || [],
         );
@@ -21652,9 +21694,14 @@
           );
           const sourceTitle = String(tab?.textContent || tabName).trim();
           const sourceSearchText = sourceTitle.toLocaleLowerCase();
-          const sections = Array.from(
+          let sections = Array.from(
             panel.querySelectorAll(".settings-section"),
           );
+          if (!sections.length) {
+            sections = Array.from(
+              panel.querySelectorAll(":scope > .settings-data-tab-inner"),
+            );
+          }
           sections.forEach((section) => {
             section.classList.add("settings-search-hidden");
             section.removeAttribute("data-search-source");
@@ -25667,6 +25714,10 @@
             tab.setAttribute("aria-selected", "true");
           }
           const tabId = tab.getAttribute("data-tab");
+          const paneTitleEl = document.getElementById("settingsPaneTitle");
+          if (paneTitleEl) {
+            paneTitleEl.textContent = String(tab.textContent || "").trim();
+          }
           if (tabId === "platformGuide") ensureShortcutsTabContent();
           if (tabId !== "logs") deactivateSettingsLogs();
           if (tabId !== "stats") deactivateSettingsStats();
@@ -38938,7 +38989,10 @@
         window.settingsEnterSectionMode = function () {
           __settingsMode = "section";
           window.__settingsMode = "section";
-          const activePanel = activeSettingsPanel();
+          const tabsContent = document.querySelector(".settings-tabs-content");
+          const activePanel = tabsContent?.classList.contains("settings-search-active")
+            ? tabsContent.querySelector(":scope > .tab-content:not(.settings-search-panel-hidden)") || activeSettingsPanel()
+            : activeSettingsPanel();
           if (activePanel) {
             const firstFocusable = settingsSectionFocusList(activePanel)[0];
             (firstFocusable || activePanel)?.focus({ preventScroll: true });
