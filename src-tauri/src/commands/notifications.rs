@@ -1,10 +1,13 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use crate::app_state::AppState;
 use crate::commands::presets::{pick_sample_header_url, pick_sample_icon_url, prepare_preset_bundle_from};
 
-pub const NOTIFICATION_POPUP_LABEL: &str = "notification-popup";
+pub const NOTIFICATION_POPUP_LABEL_PREFIX: &str = "notification-popup-";
+static POPUP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn compute_popup_position(
     screen_x: f64,
@@ -289,15 +292,32 @@ pub fn show_notification_popup(
         (0.0, 0.0, 1280.0, 720.0)
     };
 
+    let popup_data = state
+        .notification_popup
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or(Value::Null);
+
     let (wx, wy) = compute_popup_position(sx, sy, sw, sh, win_w, win_h, &position, offset_x, offset_y);
+    let seq = POPUP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let label = format!("{NOTIFICATION_POPUP_LABEL_PREFIX}{seq}");
+    let init_script = format!(
+        "window.__achievementsPopupInitialData = {};",
+        serde_json::to_string(&popup_data).unwrap_or_else(|_| "null".to_string())
+    );
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if let Some(existing) = app_handle.get_webview_window(NOTIFICATION_POPUP_LABEL) {
-            let _ = existing.destroy();
+        for (existing_label, existing_win) in app_handle.webview_windows() {
+            if existing_label.starts_with(NOTIFICATION_POPUP_LABEL_PREFIX)
+                || existing_label == "notification-popup"
+            {
+                let _ = existing_win.destroy();
+            }
         }
-        if let Ok(win) = WebviewWindowBuilder::new(
+        match WebviewWindowBuilder::new(
             &app_handle,
-            NOTIFICATION_POPUP_LABEL,
+            label,
             WebviewUrl::App(popup_url.into()),
         )
         .title("Achievement Notification")
@@ -306,13 +326,23 @@ pub fn show_notification_popup(
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
+        .visible_on_all_workspaces(true)
         .skip_taskbar(true)
         .resizable(false)
         .focused(false)
+        .visible(false)
         .shadow(false)
+        .initialization_script(&init_script)
         .build()
         {
-            let _ = win.set_ignore_cursor_events(true);
+            Ok(win) => {
+                let _ = win.set_ignore_cursor_events(true);
+                let _ = win.show();
+                let _ = win.set_always_on_top(true);
+            }
+            Err(err) => {
+                eprintln!("[notifications] failed to build popup window: {err}");
+            }
         }
     });
 
@@ -330,11 +360,22 @@ pub fn get_notification_popup_payload(state: State<'_, AppState>) -> Value {
 }
 
 #[tauri::command]
-pub fn close_notification_popup(app: AppHandle) {
+pub fn close_notification_popup(app: AppHandle, window: tauri::WebviewWindow) {
     let app_handle = app.clone();
+    let target_label = window.label().to_string();
     let _ = app.run_on_main_thread(move || {
-        if let Some(win) = app_handle.get_webview_window(NOTIFICATION_POPUP_LABEL) {
-            let _ = win.destroy();
+        if target_label.starts_with(NOTIFICATION_POPUP_LABEL_PREFIX) || target_label == "notification-popup" {
+            if let Some(win) = app_handle.get_webview_window(&target_label) {
+                let _ = win.destroy();
+                return;
+            }
+        }
+        for (existing_label, existing_win) in app_handle.webview_windows() {
+            if existing_label.starts_with(NOTIFICATION_POPUP_LABEL_PREFIX)
+                || existing_label == "notification-popup"
+            {
+                let _ = existing_win.destroy();
+            }
         }
     });
 }

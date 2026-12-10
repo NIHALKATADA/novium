@@ -250,13 +250,20 @@
     }
   } catch {}
 
-  // When running as a standalone Tauri popup WebviewWindow, pull its pending payload.
-  if (isPopupMode() && typeof root.__TAURI_INTERNALS__?.invoke === "function") {
-    root.addEventListener("DOMContentLoaded", () => {
-      void safeInvoke("get_notification_popup_payload", {}, null).then((res) => {
-        if (!res || !res.payload) return;
-        emit(res.channel || "show-notification", res.payload);
+  // When running as a standalone Tauri popup WebviewWindow, read initial payload or pull from backend.
+  if (isPopupMode()) {
+    const initial = root.__achievementsPopupInitialData;
+    if (initial && initial.payload) {
+      root.addEventListener("DOMContentLoaded", () => {
+        emit(initial.channel || "show-notification", initial.payload);
       });
-    });
+    } else if (typeof root.__TAURI_INTERNALS__?.invoke === "function") {
+      root.addEventListener("DOMContentLoaded", () => {
+        void safeInvoke("get_notification_popup_payload", {}, null).then((res) => {
+          if (!res || !res.payload) return;
+          emit(res.channel || "show-notification", res.payload);
+        });
+      });
+    }
   }
 })(typeof globalThis !== "undefined" ? globalThis : window);
