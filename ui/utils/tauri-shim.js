@@ -477,11 +477,6 @@
     presetPreviewPaused = false;
     applyLivePreviewScale();
 
-    root.__achievementsPendingPreviewPayload = {
-      channel: "show-notification",
-      payload: bundle.payload,
-    };
-
     iframe.addEventListener(
       "load",
       () => {

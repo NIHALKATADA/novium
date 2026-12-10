@@ -32,13 +32,21 @@ mod win32_popup {
         ) -> i32;
     }
 
-    pub fn make_clickthrough_topmost(win: &tauri::WebviewWindow) {
+    pub fn prepare_hidden_clickthrough(win: &tauri::WebviewWindow) {
         if let Ok(hwnd) = win.hwnd() {
             let raw = hwnd.0 as *mut c_void;
             unsafe {
                 // WS_DISABLED (EnableWindow FALSE) passes mouse/keyboard input through to
                 // underlying apps without adding WS_EX_LAYERED, which breaks DwmEnableBlurBehindWindow.
                 let _ = EnableWindow(raw, 0);
+            }
+        }
+    }
+
+    pub fn reveal_topmost_noactivate(win: &tauri::WebviewWindow) {
+        if let Ok(hwnd) = win.hwnd() {
+            let raw = hwnd.0 as *mut c_void;
+            unsafe {
                 let _ = SetWindowPos(
                     raw,
                     HWND_TOPMOST,
@@ -231,7 +239,6 @@ pub fn show_notification_popup(
     let mut edge_margin = 0.0_f64;
 
     if kind_norm == "progress" {
-        popup_url = "progress.html".to_string();
         win_w = (420.0 * scale).ceil();
         win_h = (130.0 * scale).ceil();
         edge_margin = 20.0;
@@ -244,6 +251,7 @@ pub fn show_notification_popup(
         let icon_url = pick_sample_icon_url(&state.paths, "normal");
         if let Ok(mut guard) = state.notification_popup.lock() {
             *guard = Some(json!({
+                "url": "progress.html",
                 "channel": "show-progress",
                 "payload": {
                     "displayName": "Test Progress Notification",
@@ -257,7 +265,6 @@ pub fn show_notification_popup(
             }));
         }
     } else if kind_norm == "playtime" {
-        popup_url = "playtime.html".to_string();
         win_w = (500.0 * scale).ceil();
         win_h = (340.0 * scale).ceil();
         edge_margin = 20.0;
@@ -270,6 +277,7 @@ pub fn show_notification_popup(
         let header_url = pick_sample_header_url(&state.paths);
         if let Ok(mut guard) = state.notification_popup.lock() {
             *guard = Some(json!({
+                "url": "playtime.html",
                 "channel": "show-playtime",
                 "payload": {
                     "displayName": "Test Playtime Notification",
@@ -453,6 +461,7 @@ pub fn show_notification_popup(
         .skip_taskbar(true)
         .resizable(false)
         .focused(false)
+        .visible(false)
         .shadow(false)
         .build()
         {
@@ -461,11 +470,10 @@ pub fn show_notification_popup(
                     let _ = win.set_zoom(webview_zoom);
                 }
                 #[cfg(target_os = "windows")]
-                win32_popup::make_clickthrough_topmost(&win);
+                win32_popup::prepare_hidden_clickthrough(&win);
                 #[cfg(not(target_os = "windows"))]
                 {
                     let _ = win.set_ignore_cursor_events(true);
-                    let _ = win.set_always_on_top(true);
                 }
             }
             Err(err) => {
@@ -475,6 +483,21 @@ pub fn show_notification_popup(
     });
 
     json!({ "ok": true })
+}
+
+#[tauri::command]
+pub fn reveal_notification_popup(window: tauri::WebviewWindow) {
+    let target_label = window.label().to_string();
+    if !target_label.starts_with(NOTIFICATION_POPUP_LABEL_PREFIX) && target_label != "notification-popup" {
+        return;
+    }
+    #[cfg(target_os = "windows")]
+    win32_popup::reveal_topmost_noactivate(&window);
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window.show();
+        let _ = window.set_always_on_top(true);
+    }
 }
 
 #[tauri::command]

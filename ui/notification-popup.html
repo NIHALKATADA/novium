@@ -30,34 +30,70 @@
       (async () => {
         const invoke = window.__TAURI_INTERNALS__?.invoke?.bind(window.__TAURI_INTERNALS__);
         let data = window.__achievementsPopupInitialData || null;
-        if ((!data || (!data.html && !data.payload)) && typeof invoke === "function") {
+        if ((!data || (!data.html && !data.url && !data.payload)) && typeof invoke === "function") {
           data = await invoke("get_notification_popup_payload", {}).catch(() => null);
         }
-        if (!data || !data.html) {
+        if (!data || (!data.html && !data.url)) {
           if (typeof invoke === "function") void invoke("close_notification_popup", {});
           return;
         }
+
         const frame = document.getElementById("popupFrame");
         const durationMs = Math.min(65000, Math.max(1500, Number(data.payload?.durationMs) || 6000));
-        const failsafe = setTimeout(() => {
-          if (typeof invoke === "function") void invoke("close_notification_popup", {});
-        }, durationMs + 1500);
+        let failsafe = null;
 
         window.addEventListener("message", (event) => {
           if (event?.data?.type === "achievements-preview:ended") {
-            clearTimeout(failsafe);
+            if (failsafe) clearTimeout(failsafe);
             if (typeof invoke === "function") void invoke("close_notification_popup", {});
           }
         });
 
-        window.__achievementsPendingPreviewPayload = {
-          channel: data.channel || "show-notification",
-          payload: data.payload,
+        const waitFrames = (count = 2) =>
+          new Promise((resolve) => {
+            const step = (left) => {
+              if (left <= 0) resolve();
+              else requestAnimationFrame(() => step(left - 1));
+            };
+            step(count);
+          });
+
+        const waitFrameAssets = async () => {
+          try {
+            const doc = frame.contentDocument;
+            if (!doc) return;
+            const waits = [];
+            if (doc.fonts?.ready) waits.push(doc.fonts.ready.catch(() => {}));
+            for (const img of Array.from(doc.images || [])) {
+              if (typeof img.decode === "function") {
+                waits.push(img.decode().catch(() => {}));
+              }
+            }
+            if (waits.length) {
+              await Promise.race([
+                Promise.allSettled(waits),
+                new Promise((r) => setTimeout(r, 140)),
+              ]);
+            }
+          } catch {}
         };
 
         frame.addEventListener(
           "load",
-          () => {
+          async () => {
+            // Warm up assets and WebView2 compositor while hidden so the CSS slide-in
+            // plays from 0% without dropping its initial frames.
+            await waitFrameAssets();
+            await waitFrames(2);
+            if (typeof invoke === "function") {
+              await invoke("reveal_notification_popup", {}).catch(() => {});
+            }
+            await waitFrames(1);
+
+            failsafe = setTimeout(() => {
+              if (typeof invoke === "function") void invoke("close_notification_popup", {});
+            }, durationMs + 1500);
+
             try {
               if (typeof frame.contentWindow?.__achievementsDeliverPayload === "function") {
                 frame.contentWindow.__achievementsDeliverPayload(
@@ -78,7 +114,12 @@
           },
           { once: true },
         );
-        frame.srcdoc = data.html;
+
+        if (data.html) {
+          frame.srcdoc = data.html;
+        } else if (data.url) {
+          frame.src = data.url;
+        }
       })();
     </script>
   </body>

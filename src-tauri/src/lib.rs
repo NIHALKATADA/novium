@@ -105,6 +105,7 @@ pub fn run() {
             commands::presets::prepare_preset_bundle,
             commands::notifications::list_notification_displays,
             commands::notifications::show_notification_popup,
+            commands::notifications::reveal_notification_popup,
             commands::notifications::get_notification_popup_payload,
             commands::notifications::close_notification_popup,
         ])
