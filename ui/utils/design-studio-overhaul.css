@@ -95,12 +95,14 @@ body {
 #mainScroll .ms-ach-card .achievement-status-date,
 #mainScroll .ms-ach-card .status-rarity,
 #settings-soundVolumeValue,
+#settingsMenu .settings-slider .value,
 #settingsMenu input[type="number"] {
   font-variant-numeric: tabular-nums;
 }
 
-#dashboardOverlay :is(button, input, select, summary):focus:not(:focus-visible) {
-  outline: none;
+#dashboardOverlay :is(button, input, select, summary):focus:not(:focus-visible),
+#settingsMenu :is(button, input, select, summary):focus:not(:focus-visible) {
+  outline: none !important;
 }
 
 :where(button, a, input, select, summary, [tabindex]):focus-visible {
@@ -706,12 +708,33 @@ body {
   box-shadow: var(--app-shadow-panel, -8px 0 28px rgba(0, 0, 0, 0.28)) !important;
 }
 
-.dashboard-game-details:not([hidden]) {
+.dashboard-game-details {
+  transition:
+    transform var(--ds-dur-ui) var(--ds-ease-out),
+    opacity 160ms ease;
+}
+
+.dashboard-game-details:not([hidden]):not([data-ds-closing="1"]) {
   animation: dsSlideInRight var(--ds-dur-ui) var(--ds-ease-out) both;
 }
 
-#dashboardPanel.has-game-page .dashboard-game-details,
-#dashboardPanel.dashboard-narrow-details .dashboard-game-details {
+.dashboard-game-details[data-ds-closing="1"] {
+  animation: none !important;
+  opacity: 0;
+  transform: translate3d(24px, 0, 0);
+  pointer-events: none;
+  transition:
+    transform 150ms var(--ds-ease-out),
+    opacity 140ms ease;
+}
+
+.dashboard-details-overview.ds-drawer-tab-enter:not([hidden]),
+.dashboard-details-media.ds-drawer-tab-enter:not([hidden]) {
+  animation: dsTabPanelIn 180ms var(--ds-ease-out) both;
+}
+
+#dashboardPanel.has-game-page .dashboard-game-details:not([hidden]):not([data-ds-closing="1"]),
+#dashboardPanel.dashboard-narrow-details .dashboard-game-details:not([hidden]):not([data-ds-closing="1"]) {
   top: 12px !important;
   right: 12px !important;
   bottom: 12px !important;
@@ -942,9 +965,9 @@ body {
   transform: translateX(4px);
 }
 
-.modal-content,
-.settings-content {
-  animation: dsFadeSlideUp var(--ds-dur-ui) var(--ds-ease-out) both;
+#dashboardViewOptions button[aria-checked="true"]:not(:hover):not(:focus-visible) {
+  background: color-mix(in oklab, var(--ds-accent) 12%, transparent);
+  border-color: var(--ds-border-hairline);
 }
 
 .dashboard-details-hero {
@@ -1507,7 +1530,7 @@ body {
 
 #settingsMenu:not(.hidden),
 .modal:not(.hidden) {
-  display: flex !important;
+  display: flex;
   opacity: 1;
 }
 
@@ -1520,7 +1543,7 @@ body {
 
 #settingsMenu.hidden,
 .modal.hidden {
-  display: none !important;
+  display: none;
   opacity: 0;
   pointer-events: none;
   transition-duration: 150ms;
@@ -1572,11 +1595,18 @@ body {
 }
 
 /* Dashboard View / Sort Popovers */
-#dashboardViewOptions,
-#dashboardSortIcons,
+#dashboardViewMode[open] #dashboardViewOptions,
+#dashboardSortMenu[open] #dashboardSortIcons,
 #dashboardContextMenu {
-  transform-origin: top right;
   animation: dsDropdownIn 160ms var(--ds-ease-out) both;
+}
+
+#dashboardViewOptions {
+  transform-origin: top left;
+}
+
+#dashboardSortIcons {
+  transform-origin: top right;
 }
 
 #dashboardContextMenu {
@@ -1863,6 +1893,10 @@ body {
   letter-spacing: -0.02em;
 }
 
+#settingsMenu .settings-pane-title.ds-title-enter {
+  animation: dsTabPanelIn 180ms var(--ds-ease-out) both;
+}
+
 .ds-header-pill {
   padding: 3px 10px;
   border-radius: var(--app-radius-pill, 999px);
@@ -1911,6 +1945,152 @@ body {
   margin-left: auto;
 }
 
+/* Segmented Sub-Tab Pill Bar & Emulator Chips */
+.ds-segmented-bar {
+  position: relative;
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 10px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: var(--app-radius-lg, 12px);
+  background: color-mix(in oklab, var(--app-panel-bg-strong) 92%, var(--app-bg));
+  border: 1px solid var(--ds-border-hairline);
+}
+
+.ds-segmented-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.ds-seg-indicator {
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  border-radius: var(--app-radius-md, 8px);
+  background: color-mix(in oklab, var(--ds-accent) 22%, var(--app-surface));
+  border: 1px solid color-mix(in oklab, var(--ds-accent) 48%, transparent);
+  box-shadow: none !important;
+  pointer-events: none;
+  transition: transform 210ms var(--ds-ease-out);
+  z-index: 0;
+}
+
+.ds-seg-btn {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 5px 13px;
+  margin: 0;
+  border: 0 !important;
+  border-radius: var(--app-radius-md, 8px);
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--settings-muted-text, var(--app-muted)) !important;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--ds-dur-freq) ease;
+}
+
+/* Reserve bold width so toggling active segment causes zero horizontal layout shift */
+.ds-seg-btn::after {
+  content: attr(data-label);
+  height: 0;
+  visibility: hidden;
+  overflow: hidden;
+  user-select: none;
+  pointer-events: none;
+  font-weight: 600;
+}
+
+.ds-seg-btn:hover:not(:disabled),
+.ds-seg-btn:active {
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--app-text) !important;
+  transform: none;
+}
+
+.ds-seg-btn:focus:not(:focus-visible) {
+  outline: none !important;
+}
+
+.ds-seg-btn:focus-visible {
+  outline: 2px solid var(--ds-accent) !important;
+  outline-offset: -2px !important;
+}
+
+.ds-seg-btn.is-active {
+  color: var(--app-text) !important;
+  font-weight: 600;
+}
+
+.ds-emulator-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 6px;
+}
+
+.ds-emu-chip {
+  min-height: 30px;
+  padding: 5px 12px;
+  border-radius: var(--app-radius-pill, 999px);
+  border: 1px solid var(--ds-border-hairline);
+  background: var(--app-surface);
+  color: var(--settings-muted-text, var(--app-muted));
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--ds-dur-freq) ease,
+    border-color var(--ds-dur-freq) ease,
+    color var(--ds-dur-freq) ease,
+    transform var(--ds-dur-freq) var(--ds-ease-out);
+}
+
+.ds-emu-chip:hover:not(:disabled) {
+  color: var(--app-text);
+  border-color: var(--ds-accent-border);
+  transform: translateY(-1px);
+}
+
+.ds-emu-chip.is-active {
+  background: var(--ds-accent-soft);
+  border-color: var(--ds-accent);
+  color: var(--app-text);
+  font-weight: 600;
+}
+
+.ds-seg-hidden {
+  display: none !important;
+}
+
+.settings-tabs-content.settings-search-active .ds-segmented-bar,
+.settings-tabs-content.settings-search-active .ds-emulator-chips {
+  display: none !important;
+}
+
+.settings-tabs-content.settings-search-active .ds-seg-hidden:not(.settings-search-hidden) {
+  display: revert !important;
+}
+
+.ds-seg-enter {
+  animation: dsFadeSlideUp 180ms var(--ds-ease-out) both;
+}
+
 /* Tab Switch Transition & Staggered Section Cascade */
 #settingsMenu .tab-content.active.ds-tab-animating {
   animation: dsTabPanelIn 200ms var(--ds-ease-out) both;
@@ -1936,10 +2116,12 @@ body {
   background-color: color-mix(in oklab, var(--app-text) 22%, transparent);
 }
 
-#settingsMenu .settings-tab-stack {
+#settingsMenu .settings-tab-stack,
+#settingsMenu .settings-customisation-layout {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding: 0;
 }
 
 #settingsMenu .settings-group-heading {
@@ -2129,9 +2311,13 @@ body {
   transform: translateX(15px) scaleX(1.22);
 }
 
+#settingsMenu .customisation-editor-toolbar {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
 #settingsMenu select {
   min-height: 34px;
-  padding: 6px 10px;
+  padding: 6px 28px 6px 10px;
   border-radius: var(--app-radius-md, 8px);
   border: 1px solid var(--ds-border-hairline);
   background: var(--ds-surface-input);
@@ -2223,16 +2409,26 @@ body {
   #settingsMenu .checkbox-control input[type="checkbox"],
   #settingsMenu input[type="range"]::-webkit-slider-thumb,
   .ds-sidebar-quick-row > :hover:not(:disabled),
-  #settingsMenu .settings-tabs .settings-tab:hover::before,
-  #settingsMenu details.settings-disclosure > summary::before {
+  #settingsMenu .settings-tabs .settings-tab:hover::before {
     transition: opacity 0.1s ease, background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease !important;
     transform: none !important;
   }
 
-  /* Preserve functional positioning transforms on indicator & checked toggle thumbs */
+  /* Preserve functional positioning & disclosure rotation transforms */
   #dsSidebarActiveIndicator,
+  .ds-seg-indicator,
   #settingsMenu .checkbox-control input[type="checkbox"]::before {
     transition: opacity 0.1s ease, background-color 0.1s ease !important;
+  }
+
+  #settingsMenu details.settings-disclosure > summary::before {
+    transition: none !important;
+  }
+
+  .dashboard-game-details[data-ds-closing="1"],
+  .ds-emu-chip:hover:not(:disabled) {
+    transform: none !important;
+    transition: opacity 0.1s ease !important;
   }
 
   #settingsMenu .checkbox-control input[type="checkbox"]:not(:checked):active::before {
@@ -2243,8 +2439,12 @@ body {
     transform: translateX(18px);
   }
 
-  #dashboardViewOptions,
-  #dashboardSortIcons,
+  .ds-seg-enter,
+  #settingsMenu .settings-pane-title.ds-title-enter,
+  .dashboard-details-overview.ds-drawer-tab-enter,
+  .dashboard-details-media.ds-drawer-tab-enter,
+  #dashboardViewMode[open] #dashboardViewOptions,
+  #dashboardSortMenu[open] #dashboardSortIcons,
   #dashboardContextMenu,
   #dashboardGrid .dash-card.ds-card-enter,
   #mainScroll.ds-game-enter #mainControlsRow,

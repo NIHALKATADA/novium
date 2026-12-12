@@ -1555,7 +1555,7 @@ body.window-maximized #mainScroll,
   outline-offset: 2px;
 }
 
-.hidden {
+.hidden:not(#settingsMenu):not(.modal) {
   display: none !important;
   opacity: 0;
   transition: opacity 0.3s ease;

@@ -10,8 +10,45 @@
   let sidebarResizeObserver = null;
   const timers = new Set();
   const rafIds = new Set();
+  const resyncOpenHandlers = [];
+  let lastPointerDownTs = 0;
+  let lastKeyboardNavTs = 0;
   const reducedMotionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const prefersReducedMotion = () => reducedMotionQuery?.matches === true;
+
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      lastPointerDownTs = Date.now();
+    },
+    { capture: true, passive: true, signal },
+  );
+
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (
+        e.key === "Tab" ||
+        e.key === "ArrowUp" ||
+        e.key === "ArrowDown" ||
+        e.key === "ArrowLeft" ||
+        e.key === "ArrowRight" ||
+        e.key === "Enter" ||
+        e.key === " "
+      ) {
+        lastKeyboardNavTs = Date.now();
+      }
+    },
+    { capture: true, passive: true, signal },
+  );
+
+  const isRecentPointerInteraction = () =>
+    lastPointerDownTs > lastKeyboardNavTs && Date.now() - lastPointerDownTs < 600;
+
+  const isCompactModeEnabled = () => {
+    const cb = document.getElementById("settings-compactModeCheckbox");
+    return cb ? cb.checked : true;
+  };
 
   const t = (key, fallback) => window.i18nUi?.getString?.(key, fallback) || fallback;
 
@@ -209,7 +246,10 @@
       const activePanel = tabsContent.querySelector(":scope > .tab-content.active");
       if (!activePanel) return [];
       return [...activePanel.querySelectorAll("details.settings-disclosure")].filter(
-        (d) => !d.hidden && !d.classList.contains("settings-search-hidden"),
+        (d) =>
+          !d.hidden &&
+          !d.classList.contains("settings-search-hidden") &&
+          !d.classList.contains("ds-seg-hidden"),
       );
     };
 
@@ -303,6 +343,101 @@
     );
   }
 
+  function buildSegmentedBar(host, segments, defaultId, onSelect, ariaLabel = "") {
+    const bar = document.createElement("div");
+    bar.className = "ds-segmented-bar";
+    bar.setAttribute("role", "tablist");
+    if (ariaLabel) bar.setAttribute("aria-label", ariaLabel);
+
+    const pill = document.createElement("div");
+    pill.className = "ds-seg-indicator";
+    pill.setAttribute("aria-hidden", "true");
+    bar.append(pill);
+
+    let activeId = defaultId;
+    const buttons = new Map();
+
+    const syncPill = () => {
+      const btn = buttons.get(activeId);
+      if (!btn || !btn.offsetWidth) return;
+      pill.style.width = `${btn.offsetWidth}px`;
+      pill.style.transform = `translate3d(${btn.offsetLeft}px, 0, 0)`;
+    };
+
+    const activate = (id, animate = true) => {
+      activeId = id;
+      for (const [segId, btn] of buttons) {
+        const isOn = segId === id;
+        btn.classList.toggle("is-active", isOn);
+        btn.setAttribute("aria-selected", String(isOn));
+        btn.tabIndex = isOn ? 0 : -1;
+      }
+      addRaf(syncPill);
+      onSelect(id, animate);
+    };
+
+    const orderedIds = segments.map((s) => s.id);
+    for (const seg of segments) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ds-seg-btn";
+      btn.setAttribute("role", "tab");
+      btn.dataset.seg = seg.id;
+      btn.dataset.label = seg.label;
+      btn.textContent = seg.label;
+      btn.addEventListener(
+        "click",
+        (event) => {
+          const prevFocused = document.activeElement;
+          activate(seg.id, true);
+          // Avoid stale focus outline on sibling segment button after pointer/programmatic click
+          if (bar.contains(prevFocused) && prevFocused !== btn) {
+            if (event.detail > 0 || isRecentPointerInteraction() || Date.now() - lastKeyboardNavTs > 250) {
+              prevFocused.blur();
+              btn.blur();
+            } else {
+              btn.focus({ preventScroll: true });
+            }
+          } else if (event.detail > 0 || isRecentPointerInteraction()) {
+            btn.blur();
+          }
+        },
+        { signal },
+      );
+      btn.addEventListener(
+        "keydown",
+        (event) => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home" && event.key !== "End") {
+            return;
+          }
+          event.preventDefault();
+          const idx = orderedIds.indexOf(seg.id);
+          let nextIdx = idx;
+          if (event.key === "ArrowLeft") nextIdx = (idx - 1 + orderedIds.length) % orderedIds.length;
+          else if (event.key === "ArrowRight") nextIdx = (idx + 1) % orderedIds.length;
+          else if (event.key === "Home") nextIdx = 0;
+          else if (event.key === "End") nextIdx = orderedIds.length - 1;
+          const nextId = orderedIds[nextIdx];
+          activate(nextId, true);
+          buttons.get(nextId)?.focus({ preventScroll: true });
+        },
+        { signal },
+      );
+      buttons.set(seg.id, btn);
+      bar.append(btn);
+    }
+
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(syncPill);
+      ro.observe(bar);
+      observers.push(ro);
+    }
+
+    host.prepend(bar);
+    activate(defaultId, false);
+    return { bar, activate, syncPill, getActive: () => activeId };
+  }
+
   function declutterGeneralTab() {
     const tab = document.getElementById("generalTab");
     const stack = tab?.querySelector(":scope > .settings-tab-stack") || tab;
@@ -332,6 +467,21 @@
       h.dataset.dsGroup = "general-captures";
       shots.before(h);
     }
+
+    const applyDefaultOpenGeneral = () => {
+      if (!isCompactModeEnabled()) return;
+      for (const id of [
+        "settings-appLanguageControls",
+        "settings-globalAchievementsLanguageControls",
+        "settings-overlayShortcutControls",
+        "settings-startupControls",
+      ]) {
+        const d = document.getElementById(id);
+        if (d) d.open = true;
+      }
+    };
+    applyDefaultOpenGeneral();
+    resyncOpenHandlers.push(applyDefaultOpenGeneral);
   }
 
   function declutterNotificationTab() {
@@ -339,68 +489,133 @@
     if (!stack || stack.dataset.dsDecluttered === "1") return;
     stack.dataset.dsDecluttered = "1";
 
-    const emulatorIds = [
-      "settings-xeniaNotificationControls",
-      "settings-x360recompNotificationControls",
-      "settings-ps3recompNotificationControls",
-      "settings-ps4recompNotificationControls",
-      "settings-rpcs3NotificationControls",
-      "settings-shadps4NotificationControls",
-      "settings-kytyps5NotificationControls",
+    const emulatorMeta = [
+      ["settings-xeniaNotificationControls", "Xenia"],
+      ["settings-x360recompNotificationControls", "X360 Recomp"],
+      ["settings-ps3recompNotificationControls", "PS3 Recomp"],
+      ["settings-ps4recompNotificationControls", "PS4 Recomp"],
+      ["settings-rpcs3NotificationControls", "RPCS3"],
+      ["settings-shadps4NotificationControls", "ShadPS4"],
+      ["settings-kytyps5NotificationControls", "KytyPS5"],
     ];
-    const cards = emulatorIds.map((id) => document.getElementById(id)).filter(Boolean);
-    if (!cards.length || document.getElementById("settings-emulatorProfilesBundle")) return;
+    const emuCards = emulatorMeta.map(([id]) => document.getElementById(id)).filter(Boolean);
 
-    const bundle = document.createElement("details");
-    bundle.id = "settings-emulatorProfilesBundle";
-    // Keep .settings-disclosure (without .settings-section) so parent search never masks child cards
-    bundle.className = "settings-disclosure settings-notification-disclosure ds-emulator-bundle";
-    bundle.setAttribute("aria-labelledby", "settings-emulatorProfilesTitle");
+    // Strip static group headings inside notificationTab; the segmented bar replaces vertical clutter
+    stack.querySelectorAll(":scope > .settings-group-heading").forEach((el) => el.remove());
 
-    const summary = document.createElement("summary");
-    summary.id = "settings-emulatorProfilesTitle";
-    summary.textContent = t("settings.notification.emulatorProfiles", "Emulator Profiles");
-    summary.dataset.dsBadge = `${cards.length} ${t("settings.notification.platformsUnit", "platforms")}`;
-    summary.dataset.dsBadgeState = "muted";
+    const segmentDefs = [
+      {
+        id: "behavior",
+        label: t("settings.notifSeg.behavior", "Behavior & Sound"),
+        ids: ["settings-notificationTogglesControls", "settings-notificationClickActionControls"],
+      },
+      {
+        id: "core",
+        label: t("settings.notifSeg.core", "Main & Rare"),
+        ids: ["settings-mainNotificationControls", "settings-rareNotificationControls"],
+      },
+      {
+        id: "milestones",
+        label: t("settings.notifSeg.milestones", "Milestones"),
+        ids: [
+          "settings-platinumNotificationControls",
+          "settings-progressNotificationControls",
+          "settings-playtimeNotificationControls",
+        ],
+      },
+      {
+        id: "emulators",
+        label: t("settings.notifSeg.emulators", "Emulators"),
+        ids: emulatorMeta.map(([id]) => id),
+      },
+    ];
 
-    const innerList = document.createElement("div");
-    innerList.className = "ds-nested-cards";
-    bundle.append(summary, innerList);
-
-    const prevHeading = cards[0].previousElementSibling;
-    if (prevHeading?.classList.contains("settings-group-heading")) {
-      prevHeading.remove();
-    }
-    cards[0].before(bundle);
-    for (const card of cards) innerList.append(card);
-
-    // Ensure searching "emulator" or "profile" opens & surfaces the bundle + its emulator cards
-    const searchInput = document.getElementById("settingsSearchInput");
-    const notifTab = document.getElementById("notificationTab");
-    const syncBundleSearch = () => {
-      const q = String(searchInput?.value || "").trim().toLowerCase();
-      if (!q) {
-        bundle.classList.remove("settings-search-hidden");
-        return;
+    let emuChipRow = null;
+    let activeEmuId = emulatorMeta[0][0];
+    if (emuCards.length) {
+      emuChipRow = document.createElement("div");
+      emuChipRow.className = "ds-emulator-chips ds-seg-hidden";
+      emuCards[0].before(emuChipRow);
+      for (const [id, shortName] of emulatorMeta) {
+        const card = document.getElementById(id);
+        if (!card) continue;
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "ds-emu-chip";
+        chip.textContent = shortName;
+        chip.dataset.targetId = id;
+        chip.addEventListener(
+          "click",
+          () => {
+            activeEmuId = id;
+            syncEmuSelection();
+          },
+          { signal },
+        );
+        emuChipRow.append(chip);
       }
-      const matchesBundleTitle =
-        "emulator profiles".includes(q) || summary.textContent.toLowerCase().includes(q);
-      if (matchesBundleTitle) {
-        bundle.open = true;
-        bundle.classList.remove("settings-search-hidden");
-        notifTab?.classList.remove("settings-search-panel-hidden");
-        document.getElementById("settingsSearchNoResults")?.classList.add("hidden");
-        for (const card of cards) {
-          card.classList.remove("settings-search-hidden");
-          card.setAttribute("data-search-source", t("settings.notification.emulatorProfiles", "Emulator Profiles"));
-        }
-      } else {
-        const anyChildVisible = cards.some((c) => !c.classList.contains("settings-search-hidden"));
-        bundle.classList.toggle("settings-search-hidden", !anyChildVisible);
-        if (anyChildVisible) bundle.open = true;
+    }
+
+    const syncEmuSelection = () => {
+      if (!emuChipRow) return;
+      for (const chip of emuChipRow.querySelectorAll(".ds-emu-chip")) {
+        const active = chip.dataset.targetId === activeEmuId;
+        chip.classList.toggle("is-active", active);
+        chip.setAttribute("aria-pressed", String(active));
+      }
+      for (const card of emuCards) {
+        const match = card.id === activeEmuId;
+        card.classList.toggle("ds-seg-hidden", !match);
+        if (match) card.open = true;
       }
     };
-    searchInput?.addEventListener("input", () => addTimer(syncBundleSearch, 0), { signal });
+
+    const applySegState = (segId, animate) => {
+      if (emuChipRow) emuChipRow.classList.toggle("ds-seg-hidden", segId !== "emulators");
+      for (const s of segmentDefs) {
+        const isCurrent = s.id === segId;
+        if (s.id === "emulators") {
+          if (isCurrent) syncEmuSelection();
+          else emuCards.forEach((c) => c.classList.add("ds-seg-hidden"));
+          continue;
+        }
+        for (const id of s.ids) {
+          const el = document.getElementById(id);
+          if (!el) continue;
+          el.classList.toggle("ds-seg-hidden", !isCurrent);
+          if (isCurrent) {
+            el.open = true;
+            if (animate && !prefersReducedMotion()) {
+              el.classList.remove("ds-seg-enter");
+              addRaf(() => el.classList.add("ds-seg-enter"));
+            }
+          }
+        }
+      }
+    };
+
+    const seg = buildSegmentedBar(
+      stack,
+      segmentDefs,
+      "behavior",
+      applySegState,
+      t("settings.notifSeg.label", "Notification categories"),
+    );
+    resyncOpenHandlers.push(() => {
+      if (!isCompactModeEnabled()) return;
+      applySegState(seg.getActive(), false);
+      addRaf(seg.syncPill);
+    });
+
+    document.getElementById("tab-notification")?.addEventListener(
+      "click",
+      () => {
+        applySegState(seg.getActive(), false);
+        addRaf(seg.syncPill);
+        addTimer(() => seg.syncPill(), 30);
+      },
+      { signal },
+    );
   }
 
   function declutterAdvancedTab() {
@@ -409,26 +624,79 @@
     if (!container || container.dataset.dsDecluttered === "1") return;
     container.dataset.dsDecluttered = "1";
 
-    const firstAccount = document.getElementById("settings-steamApiControls");
-    if (firstAccount && !container.querySelector("[data-ds-group='adv-accounts']")) {
-      const h = makeGroupHeading("Accounts & API Integrations", "settings-group-heading", "settings.group.accountsApis");
-      h.dataset.dsGroup = "adv-accounts";
-      firstAccount.before(h);
-    }
+    const segmentDefs = [
+      {
+        id: "accounts",
+        label: t("settings.advSeg.accounts", "Accounts & APIs"),
+        ids: [
+          "settings-steamApiControls",
+          "settings-steamOfficialAccountControls",
+          "settings-epicOfficialAccountControls",
+          "settings-xboxPcControls",
+          "settings-retroAchievementsControls",
+        ],
+      },
+      {
+        id: "tweaks",
+        label: t("settings.advSeg.tweaks", "Engine & Tweaks"),
+        ids: ["settings-advancedRenderingControls"],
+      },
+      {
+        id: "library",
+        label: t("settings.advSeg.library", "Blacklist & Schema"),
+        ids: ["settings-blacklistControls", "settings-schemaLanguagesControls"],
+      },
+    ];
 
-    const blacklist = document.getElementById("settings-blacklistControls");
-    if (blacklist && !container.querySelector("[data-ds-group='adv-library']")) {
-      const h = makeGroupHeading("Library & Filtering", "settings-group-heading", "settings.group.libraryFiltering");
-      h.dataset.dsGroup = "adv-library";
-      blacklist.before(h);
-    }
+    const applyAdvSegState = (segId, animate) => {
+      for (const s of segmentDefs) {
+        const isCurrent = s.id === segId;
+        for (const id of s.ids) {
+          const el = document.getElementById(id);
+          if (!el) continue;
+          el.classList.toggle("ds-seg-hidden", !isCurrent);
+          if (isCurrent) {
+            const connected =
+              (id === "settings-epicOfficialAccountControls" &&
+                document.getElementById("settings-epicOfficialAccountStatus")?.dataset.dsConnected === "1") ||
+              (id === "settings-xboxPcControls" &&
+                document.getElementById("settings-xboxPcStatus")?.dataset.dsConnected === "1") ||
+              (id === "settings-retroAchievementsControls" &&
+                document.getElementById("settings-retroAchievementsStatus")?.dataset.dsConnected === "1");
+            if (segId !== "accounts" || id === "settings-steamApiControls" || connected) {
+              el.open = true;
+            }
+            if (animate && !prefersReducedMotion()) {
+              el.classList.remove("ds-seg-enter");
+              addRaf(() => el.classList.add("ds-seg-enter"));
+            }
+          }
+        }
+      }
+    };
 
-    const tweaks = document.getElementById("settings-advancedRenderingControls");
-    if (tweaks && !container.querySelector("[data-ds-group='adv-tweaks']")) {
-      const h = makeGroupHeading("Engine & Overlay Tweaks", "settings-group-heading", "settings.group.engineTweaks");
-      h.dataset.dsGroup = "adv-tweaks";
-      tweaks.before(h);
-    }
+    const seg = buildSegmentedBar(
+      container,
+      segmentDefs,
+      "accounts",
+      applyAdvSegState,
+      t("settings.advSeg.label", "Advanced categories"),
+    );
+    resyncOpenHandlers.push(() => {
+      if (!isCompactModeEnabled()) return;
+      applyAdvSegState(seg.getActive(), false);
+      addRaf(seg.syncPill);
+    });
+
+    document.getElementById("tab-advanced")?.addEventListener(
+      "click",
+      () => {
+        applyAdvSegState(seg.getActive(), false);
+        addRaf(seg.syncPill);
+        addTimer(() => seg.syncPill(), 30);
+      },
+      { signal },
+    );
 
     // Live connection badges using structured attributes (immune to i18n text & error strings)
     const attachBadge = (summaryId, evaluate) => {
@@ -500,20 +768,112 @@
     }
   }
 
+  function declutterCustomisationTab() {
+    const stack = document.querySelector(
+      "#customisationTab > .settings-customisation-layout, #customisationTab > .settings-tab-stack",
+    );
+    if (!stack || stack.dataset.dsDecluttered === "1") return;
+    stack.dataset.dsDecluttered = "1";
+
+    const segmentDefs = [
+      {
+        id: "appearance",
+        label: t("settings.custSeg.appearance", "Theme & Library"),
+        ids: [
+          "settings-appearanceDisplayControls",
+          "settings-renderingSection",
+          "settings-dashboardDisplaySection",
+          "dashboardAppearanceSection",
+        ],
+      },
+      {
+        id: "themeStudio",
+        label: t("settings.custSeg.themeStudio", "Theme Studio"),
+        ids: ["themeCustomisationSection"],
+      },
+      {
+        id: "notifStudio",
+        label: t("settings.custSeg.notifStudio", "Notification Studio"),
+        ids: ["notificationCustomisationSection"],
+      },
+    ];
+
+    const applyCustSegState = (segId, animate) => {
+      for (const s of segmentDefs) {
+        const isCurrent = s.id === segId;
+        for (const id of s.ids) {
+          const el = document.getElementById(id);
+          if (!el) continue;
+          el.classList.toggle("ds-seg-hidden", !isCurrent);
+          if (isCurrent) {
+            el.open = true;
+            if (animate && !prefersReducedMotion()) {
+              el.classList.remove("ds-seg-enter");
+              addRaf(() => el.classList.add("ds-seg-enter"));
+            }
+          }
+        }
+      }
+    };
+
+    const seg = buildSegmentedBar(
+      stack,
+      segmentDefs,
+      "appearance",
+      applyCustSegState,
+      t("settings.custSeg.label", "Customisation categories"),
+    );
+    resyncOpenHandlers.push(() => {
+      if (!isCompactModeEnabled()) return;
+      applyCustSegState(seg.getActive(), false);
+      addRaf(seg.syncPill);
+    });
+
+    document.getElementById("tab-customisation")?.addEventListener(
+      "click",
+      () => {
+        applyCustSegState(seg.getActive(), false);
+        addRaf(seg.syncPill);
+        addTimer(() => seg.syncPill(), 30);
+      },
+      { signal },
+    );
+  }
+
   function installTabAndSectionMotion() {
     const tabsContent = document.querySelector(".settings-tabs-content");
     if (!tabsContent) return;
 
     const triggerPanelCascade = (panel) => {
-      if (!panel || prefersReducedMotion()) return;
-      panel.classList.remove("ds-tab-animating");
-      // Scope strictly to leaf disclosure cards to avoid double-animating wrapper sections
-      const items = [...panel.querySelectorAll("details.settings-disclosure:not(.settings-search-hidden)")]
-        .filter((d) => !d.parentElement?.closest("details.settings-disclosure"))
-        .slice(0, 8);
-      items.forEach((el, idx) => el.style.setProperty("--ds-stagger", String(idx)));
-      addRaf(() => panel.classList.add("ds-tab-animating"));
+      if (!panel) return;
+      if (!prefersReducedMotion()) {
+        panel.classList.remove("ds-tab-animating");
+        // Scope strictly to visible leaf disclosure cards to avoid double-animating wrapper sections
+        const items = [...panel.querySelectorAll("details.settings-disclosure:not(.settings-search-hidden):not(.ds-seg-hidden)")]
+          .filter((d) => !d.parentElement?.closest("details.settings-disclosure"))
+          .slice(0, 8);
+        items.forEach((el, idx) => el.style.setProperty("--ds-stagger", String(idx)));
+        addRaf(() => panel.classList.add("ds-tab-animating"));
+        const titleEl = document.getElementById("settingsPaneTitle");
+        if (titleEl) {
+          titleEl.classList.remove("ds-title-enter");
+          addRaf(() => titleEl.classList.add("ds-title-enter"));
+        }
+      }
       window.__dsSyncSettingsIndicator?.();
+      // If a pointer click / tab switch focused a segmented tab pill programmatically, blur it unless keyboard-driven
+      addTimer(() => {
+        if (
+          document.activeElement?.classList?.contains("ds-seg-btn") &&
+          (isRecentPointerInteraction() || Date.now() - lastKeyboardNavTs > 250)
+        ) {
+          document.activeElement.blur();
+        }
+      }, 0);
+    };
+
+    const runOpenDefaults = () => {
+      for (const fn of resyncOpenHandlers) fn();
     };
 
     let lastActive = tabsContent.querySelector(":scope > .tab-content.active")?.id || "";
@@ -521,6 +881,7 @@
       const cur = tabsContent.querySelector(":scope > .tab-content.active");
       if (cur && cur.id !== lastActive) {
         lastActive = cur.id;
+        runOpenDefaults();
         triggerPanelCascade(cur);
       }
     });
@@ -533,10 +894,12 @@
 
     const settingsMenu = document.getElementById("settingsMenu");
     if (settingsMenu) {
+      settingsMenu.addEventListener("settings-compact-mode-changed", runOpenDefaults, { signal });
       let wasHidden = settingsMenu.classList.contains("hidden");
       const modalObs = new MutationObserver(() => {
         const isHidden = settingsMenu.classList.contains("hidden");
         if (wasHidden && !isHidden) {
+          runOpenDefaults();
           const active = tabsContent.querySelector(":scope > .tab-content.active");
           if (active) triggerPanelCascade(active);
           window.__dsSyncSettingsIndicator?.();
@@ -561,9 +924,16 @@
   function installDashboardAndMainMotion() {
     const grid = document.getElementById("dashboardGrid");
     const dashboard = document.getElementById("dashboardOverlay");
+    let staggerTimer = 0;
+    let gameEnterTimer = 0;
 
     const staggerGridCards = () => {
       if (!grid || prefersReducedMotion()) return;
+      if (staggerTimer) {
+        clearTimeout(staggerTimer);
+        timers.delete(staggerTimer);
+        staggerTimer = 0;
+      }
       const cards = [...grid.querySelectorAll(".dash-card:not([hidden]):not(.hidden)")].slice(0, 16);
       cards.forEach((card, i) => {
         card.style.setProperty("--ds-i", String(i));
@@ -576,7 +946,8 @@
       });
       addRaf(() => {
         cards.forEach((card) => card.classList.add("ds-card-enter"));
-        addTimer(() => {
+        staggerTimer = addTimer(() => {
+          staggerTimer = 0;
           cards.forEach((card) => card.classList.remove("ds-card-enter"));
         }, 520);
       });
@@ -605,10 +976,21 @@
       const obs = new MutationObserver(() => {
         const selected = mainScroll.classList.contains("ms-has-selection");
         if (selected && !prevSelected && !prefersReducedMotion()) {
+          if (gameEnterTimer) {
+            clearTimeout(gameEnterTimer);
+            timers.delete(gameEnterTimer);
+            gameEnterTimer = 0;
+          }
           mainScroll.classList.remove("ds-game-enter");
           const rows = [...mainScroll.querySelectorAll("#achievementsTableBody tr")].slice(0, 12);
           rows.forEach((row, i) => row.style.setProperty("--ds-i", String(i)));
-          addRaf(() => mainScroll.classList.add("ds-game-enter"));
+          addRaf(() => {
+            mainScroll.classList.add("ds-game-enter");
+            gameEnterTimer = addTimer(() => {
+              gameEnterTimer = 0;
+              mainScroll.classList.remove("ds-game-enter");
+            }, 360);
+          });
         }
         prevSelected = selected;
       });
@@ -647,6 +1029,7 @@
     declutterGeneralTab();
     declutterNotificationTab();
     declutterAdvancedTab();
+    declutterCustomisationTab();
     installTabAndSectionMotion();
     installDashboardAndMainMotion();
     upgradeToastNotifications();

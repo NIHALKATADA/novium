@@ -8,7 +8,8 @@ window.DashboardDetailView = {
     const surface = document.createElement("div"); surface.className = "dashboard-details-surface"; view.append(surface);
     let revision = 0, name = "", data = null, focusBack = null, expanded = false, tab = "overview", mediaLoaded = false;
     let refreshing = false, artworkPending = false, statusKey = "", aboutOpen = true;
-    let artworkTimer = 0, restoreFrame = 0, restoreTimer = 0;
+    let artworkTimer = 0, restoreFrame = 0, restoreTimer = 0, closeTimer = 0;
+    const reducedMotionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     const library = panel.querySelector("#dashboardBody");
     let libraryPosition = null;
     const resize = window.DashboardPreviewResize.create({ panel, view, library, getSize, onSave: onSizeSave,
@@ -93,38 +94,52 @@ window.DashboardDetailView = {
     function close(options = {}) {
       resize.finish(false);
       clearTimeout(artworkTimer);
+      clearTimeout(closeTimer);
+      closeTimer = 0;
       if (view.hidden) return;
       if (!options.force && isPersistent() && window.__dashboardOpen) {
         if (expanded) toggleExpanded(revision);
         focusLibrary(); return;
       }
-      const position = expanded || panel.classList.contains("dashboard-narrow-details") ? libraryPosition : captureLibraryPosition();
-      const card = getCard(name), previous = focusBack, previousName = name, ticket = ++revision;
-      view.hidden = true; name = ""; data = null; mediaLoaded = false;
-      refreshing = artworkPending = false; statusKey = "";
-      panel.classList.remove("has-game-preview", "has-game-page", "dashboard-narrow-details"); panel.style.removeProperty("--dashboard-preview-width"); surface.replaceChildren(); notify(); window.DashboardExperience?.refreshLayout(); restoreLibraryPosition(position);
-      window.setActiveCard?.("");
-      if (options.clearSelection) {
-        if (document.activeElement?.closest?.(".dash-card")) document.activeElement.blur();
-        focusBack = null;
+      const finishClose = () => {
+        delete view.dataset.dsClosing;
+        const position = expanded || panel.classList.contains("dashboard-narrow-details") ? libraryPosition : captureLibraryPosition();
+        const card = getCard(name), previous = focusBack, previousName = name, ticket = ++revision;
+        view.hidden = true; name = ""; data = null; mediaLoaded = false;
+        refreshing = artworkPending = false; statusKey = "";
+        panel.classList.remove("has-game-preview", "has-game-page", "dashboard-narrow-details"); panel.style.removeProperty("--dashboard-preview-width"); surface.replaceChildren(); notify(); window.DashboardExperience?.refreshLayout(); restoreLibraryPosition(position);
+        window.setActiveCard?.("");
+        if (options.clearSelection) {
+          if (document.activeElement?.closest?.(".dash-card")) document.activeElement.blur();
+          focusBack = null;
+          return;
+        }
+        const restore = () => {
+          if (previous?.isConnected && panel.contains(previous) && !previous.closest("[inert]") && previous.getClientRects().length) previous.focus({ preventScroll: true });
+          else if (window.__dashboardOpen) {
+            const target = window.DashboardNavigation?.targets().find(el => el.matches(".dash-card") && el.dataset.name === previousName) || card;
+            if (!window.DashboardNavigation?.focus(target, { scroll: false })) document.getElementById("closeDashboard")?.focus({ preventScroll: true });
+          }
+        };
+        cancelAnimationFrame(restoreFrame);
+        clearTimeout(restoreTimer);
+        restore(); restoreFrame = requestAnimationFrame(() => {
+          restoreFrame = 0;
+          restoreTimer = setTimeout(() => {
+            restoreTimer = 0;
+            if (ticket === revision && view.hidden && window.__dashboardOpen && document.activeElement === document.body && !panel.closest("[inert]")) restore();
+          }, 0);
+        }); focusBack = null;
+      };
+      if (options.force || options.instant || reducedMotionQuery?.matches) {
+        finishClose();
         return;
       }
-      const restore = () => {
-        if (previous?.isConnected && panel.contains(previous) && !previous.closest("[inert]") && previous.getClientRects().length) previous.focus({ preventScroll: true });
-        else if (window.__dashboardOpen) {
-          const target = window.DashboardNavigation?.targets().find(el => el.matches(".dash-card") && el.dataset.name === previousName) || card;
-          if (!window.DashboardNavigation?.focus(target, { scroll: false })) document.getElementById("closeDashboard")?.focus({ preventScroll: true });
-        }
-      };
-      cancelAnimationFrame(restoreFrame);
-      clearTimeout(restoreTimer);
-      restore(); restoreFrame = requestAnimationFrame(() => {
-        restoreFrame = 0;
-        restoreTimer = setTimeout(() => {
-          restoreTimer = 0;
-          if (ticket === revision && view.hidden && window.__dashboardOpen && document.activeElement === document.body && !panel.closest("[inert]")) restore();
-        }, 0);
-      }); focusBack = null;
+      view.dataset.dsClosing = "1";
+      closeTimer = setTimeout(() => {
+        closeTimer = 0;
+        finishClose();
+      }, 150);
     }
     async function showGallery(ticket) {
       const host = view.querySelector(".dashboard-details-media");
@@ -156,9 +171,20 @@ window.DashboardDetailView = {
     }
     function switchTab(value, ticket) {
       tab = value;
-      view.querySelector(".dashboard-details-overview").hidden = tab !== "overview";
-      view.querySelector(".dashboard-details-media").hidden = tab !== "captures";
-      view.querySelectorAll("[data-detail-tab]").forEach(el => el.setAttribute("aria-selected", String(el.dataset.detailTab === tab)));
+      const ov = view.querySelector(".dashboard-details-overview");
+      const md = view.querySelector(".dashboard-details-media");
+      ov.hidden = tab !== "overview";
+      md.hidden = tab !== "captures";
+      const activePane = tab === "overview" ? ov : md;
+      if (activePane && !reducedMotionQuery?.matches) {
+        activePane.classList.remove("ds-drawer-tab-enter");
+        requestAnimationFrame(() => activePane.classList.add("ds-drawer-tab-enter"));
+      }
+      view.querySelectorAll("[data-detail-tab]").forEach(el => {
+        const isCurrent = el.dataset.detailTab === tab;
+        el.setAttribute("aria-selected", String(isCurrent));
+        el.tabIndex = isCurrent ? 0 : -1;
+      });
       if (tab === "captures") void showGallery(ticket); notify();
     }
     function draw(ticket) {
@@ -203,6 +229,24 @@ window.DashboardDetailView = {
         el.append(icon(item.icon), element("span", "", item.label)); el.title = item.label; el.disabled = item.disabled; el.dataset.linkAction = item.id; links.append(el);
       }
       const navigation = element("div", "dashboard-details-tabs"); navigation.setAttribute("role", "tablist");
+      navigation.setAttribute("aria-label", text("dashboard.ui.detailTabs", "Details sections"));
+      navigation.addEventListener("keydown", event => {
+        const detailTabs = [...navigation.querySelectorAll('[role="tab"]:not([hidden])')];
+        if (detailTabs.length < 2) return;
+        const curIdx = detailTabs.indexOf(document.activeElement);
+        if (curIdx < 0) return;
+        let nextIdx = -1;
+        if (event.key === "ArrowRight") nextIdx = (curIdx + 1) % detailTabs.length;
+        else if (event.key === "ArrowLeft") nextIdx = (curIdx - 1 + detailTabs.length) % detailTabs.length;
+        else if (event.key === "Home") nextIdx = 0;
+        else if (event.key === "End") nextIdx = detailTabs.length - 1;
+        if (nextIdx >= 0) {
+          event.preventDefault();
+          const nextTab = detailTabs[nextIdx];
+          switchTab(nextTab.dataset.detailTab, ticket);
+          nextTab.focus({ preventScroll: true });
+        }
+      });
       const overview = element("section", "dashboard-details-overview"), media = element("section", "dashboard-details-media");
       overview.id = "dashboardDetailsOverview"; media.id = "dashboardDetailsCaptures";
       overview.setAttribute("role", "tabpanel"); media.setAttribute("role", "tabpanel");
@@ -284,7 +328,9 @@ window.DashboardDetailView = {
     }
     async function open(configName, full = false, captures = false, refresh = false, { keepFocus = false, localOnly = false, artworkDelay = 0, origin = null } = {}) {
       clearTimeout(artworkTimer);
-      clearTimeout(artworkTimer);
+      clearTimeout(closeTimer);
+      closeTimer = 0;
+      delete view.dataset.dsClosing;
       cancelAnimationFrame(restoreFrame);
       clearTimeout(restoreTimer);
       const ticket = ++revision, previousScroll = view.querySelector(".dashboard-details-scroll")?.scrollTop || 0;
@@ -344,18 +390,21 @@ window.DashboardDetailView = {
       }
       return false;
     }
+    const ac = new AbortController();
     document.addEventListener("keydown", event => {
       if (view.hidden || !window.__dashboardOpen || document.documentElement.classList.contains("settings-open") || window.GameArtworkControls?.isOpen() || window.AchievementMediaViewer?.isOpen() || window.__dashboardContextMenuOpen || panel.querySelector("#dashboardViewMode[open],#dashboardSortMenu[open],select[data-sel-open='1']") || view.closest("[inert]")) return;
       if (event.key === "Escape" && action("BACK")) { event.preventDefault(); event.stopImmediatePropagation(); }
       else if (event.key === "Tab" && window.DashboardNavigation?.tab(event.shiftKey)) { event.preventDefault(); event.stopImmediatePropagation(); }
-    }, true);
+    }, { capture: true, signal: ac.signal });
     const layoutObserver = new ResizeObserver(position); layoutObserver.observe(panel); layoutObserver.observe(panel.querySelector("#dashboardHeader"));
     const visibilityObserver = new MutationObserver(() => { if (!window.__dashboardOpen && !view.hidden) close(); });
     visibilityObserver.observe(panel.parentElement, { attributes: true, attributeFilter: ["class", "aria-hidden"] });
     window.addEventListener("pagehide", () => {
+      ac.abort();
       cancelAnimationFrame(restoreFrame);
       clearTimeout(restoreTimer);
       clearTimeout(artworkTimer);
+      clearTimeout(closeTimer);
       resize.destroy?.();
       layoutObserver.disconnect();
       visibilityObserver.disconnect();
