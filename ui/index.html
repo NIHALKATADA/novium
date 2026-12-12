@@ -7773,6 +7773,7 @@
     <script src="utils/dashboard-navigation.js"></script>
     <script src="utils/hover-intent-polygon.js"></script>
     <script src="utils/dashboard-experience.js"></script>
+    <script defer src="utils/ux-animations.js"></script>
     <script>
       window.__coverNameCache = window.__coverNameCache || {};
       function rememberCoverName(appid, displayName) {
@@ -17109,6 +17110,7 @@
               "Not connected.",
             );
           }
+          statusEl.dataset.dsConnected = status.connected ? "1" : "0";
 
           if (connectBtn) {
             connectBtn.disabled =
@@ -17211,6 +17213,7 @@
               "Not connected.",
             );
           }
+          statusEl.dataset.dsConnected = status?.connected === true ? "1" : "0";
           if (connectBtn) connectBtn.disabled = status?.connected === true;
           if (disconnectBtn) disconnectBtn.disabled = !status?.configured;
           if (importBtn) importBtn.disabled = !status?.connected;
@@ -17279,6 +17282,7 @@
               "Not connected.",
             );
           }
+          statusEl.dataset.dsConnected = status?.connected === true ? "1" : "0";
 
           if (connectBtn) connectBtn.disabled = status?.connected === true;
           if (disconnectBtn) disconnectBtn.disabled = !status?.configured;
@@ -26090,12 +26094,14 @@
 
         if (masked) {
           inputEl.value = masked;
+          inputEl.dataset.dsSaved = "1";
           inputEl.placeholder = tUi(
             "placeholder.settings-steamApiKeyInputSaved",
             "Enter your Steam Web API key",
           );
         } else {
           inputEl.value = "";
+          inputEl.dataset.dsSaved = "0";
           inputEl.placeholder = tUi(
             "placeholder.settings-steamApiKeyInput",
             "No key saved. Enter your Steam Web API key",
@@ -39054,7 +39060,7 @@
         function settingsTabsFocusMove(delta) {
           const tabs = Array.from(
             document.querySelectorAll(
-              "#settingsTabs > .settings-guide-link, #settingsTabs .settings-tab",
+              "#settingsTabs .settings-guide-link, #settingsTabs .settings-tab",
             ),
           );
           if (!tabs.length) return;

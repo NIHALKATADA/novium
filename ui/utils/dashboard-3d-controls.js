@@ -3,6 +3,9 @@
 window.Dashboard3DControls = {
   create({ container, getPreferences, save, preview }) {
     const settings = window.Dashboard3DSettings;
+    if (!container) {
+      return { read: () => settings.normalize({}), hydrate: () => {} };
+    }
     const controls = new Map(), dirty = new Set(), revisions = new Map();
     let saves = Promise.resolve();
     function read() {
