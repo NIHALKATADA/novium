@@ -1080,32 +1080,52 @@
 
     const mainScroll = document.getElementById("mainScroll");
     if (mainScroll) {
+      const playGameEnter = () => {
+        if (!mainScroll.classList.contains("ms-has-selection") || prefersReducedMotion()) return;
+        if (gameEnterTimer) {
+          clearTimeout(gameEnterTimer);
+          timers.delete(gameEnterTimer);
+          gameEnterTimer = 0;
+        }
+        mainScroll.classList.remove("ds-game-enter");
+        const stats = [...mainScroll.querySelectorAll(".ms-stat")];
+        stats.forEach((s, i) => s.style.setProperty("--ds-i", String(i)));
+        const rows = [...mainScroll.querySelectorAll("#achievementsTableBody tr")].slice(0, 14);
+        rows.forEach((row, i) => row.style.setProperty("--ds-i", String(i)));
+        addRaf(() => {
+          mainScroll.classList.add("ds-game-enter");
+          gameEnterTimer = addTimer(() => {
+            gameEnterTimer = 0;
+            mainScroll.classList.remove("ds-game-enter");
+          }, 600);
+        });
+      };
+
       let prevSelected = mainScroll.classList.contains("ms-has-selection");
       const obs = new MutationObserver(() => {
         const selected = mainScroll.classList.contains("ms-has-selection");
-        if (selected && !prevSelected && !prefersReducedMotion()) {
-          if (gameEnterTimer) {
-            clearTimeout(gameEnterTimer);
-            timers.delete(gameEnterTimer);
-            gameEnterTimer = 0;
-          }
-          mainScroll.classList.remove("ds-game-enter");
-          const stats = [...mainScroll.querySelectorAll(".ms-stat")];
-          stats.forEach((s, i) => s.style.setProperty("--ds-i", String(i)));
-          const rows = [...mainScroll.querySelectorAll("#achievementsTableBody tr")].slice(0, 14);
-          rows.forEach((row, i) => row.style.setProperty("--ds-i", String(i)));
-          addRaf(() => {
-            mainScroll.classList.add("ds-game-enter");
-            gameEnterTimer = addTimer(() => {
-              gameEnterTimer = 0;
-              mainScroll.classList.remove("ds-game-enter");
-            }, 600);
-          });
-        }
+        if (selected && !prevSelected) playGameEnter();
         prevSelected = selected;
       });
       obs.observe(mainScroll, { attributes: true, attributeFilter: ["class"] });
       observers.push(obs);
+
+      document.getElementById("configList")?.addEventListener(
+        "change",
+        () => addTimer(playGameEnter, 35),
+        { signal },
+      );
+
+      if (dashboard) {
+        let wasDashOpen = dashboard.classList.contains("open");
+        const dashCloseObs = new MutationObserver(() => {
+          const isOpen = dashboard.classList.contains("open");
+          if (wasDashOpen && !isOpen) addTimer(playGameEnter, 35);
+          wasDashOpen = isOpen;
+        });
+        dashCloseObs.observe(dashboard, { attributes: true, attributeFilter: ["class"] });
+        observers.push(dashCloseObs);
+      }
     }
   }
 

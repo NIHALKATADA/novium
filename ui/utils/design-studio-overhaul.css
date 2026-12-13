@@ -636,7 +636,7 @@ body {
     border-color: var(--ds-accent-border) !important;
   }
 
-  #dashboardPanel .dash-card:not(.dash-card-3d-hover):hover .dash-thumb {
+  #dashboardPanel .dash-card:hover .dash-thumb {
     transform: scale(1.048);
   }
 }
@@ -758,13 +758,8 @@ body {
 }
 
 .dashboard-game-details[data-ds-closing="1"] {
-  animation: none !important;
-  opacity: 0;
-  transform: translate3d(32px, 0, 0);
+  animation: dsDrawerSlideOut 150ms var(--ds-ease-out) forwards !important;
   pointer-events: none;
-  transition:
-    transform 150ms var(--ds-ease-out),
-    opacity 150ms ease;
 }
 
 .dashboard-gallery-item {
@@ -2674,6 +2669,17 @@ body {
   }
 }
 
+@keyframes dsDrawerSlideOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(32px, 0, 0);
+  }
+}
+
 @keyframes dsNavIn {
   from {
     opacity: 0;
@@ -2738,6 +2744,7 @@ body {
 
   .dashboard-game-details[data-ds-closing="1"],
   .ds-emu-chip:hover:not(:disabled) {
+    animation: none !important;
     transform: none !important;
     transition: opacity 0.1s ease !important;
   }

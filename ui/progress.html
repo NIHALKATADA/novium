@@ -306,12 +306,21 @@
         };
 
         async function resolveAchievementIcon(imgEl, cfgPath, rel) {
-          try {
-            const url = await window.api.resolveIconUrl(cfgPath, rel);
+          const fallback = "assets/icon.png";
+          const raw = String(rel || "").trim();
+          imgEl.onerror = () => {
             imgEl.onerror = null;
-            imgEl.src = url;
+            if (imgEl.src !== fallback) imgEl.src = fallback;
+          };
+          if (/^(https?:|achmedia:|data:|blob:)/i.test(raw)) {
+            imgEl.src = raw;
+            return;
+          }
+          try {
+            const url = await window.api.resolveIconUrl(cfgPath, raw);
+            imgEl.src = url || fallback;
           } catch {
-            imgEl.src = "assets/icon.png";
+            imgEl.src = fallback;
           }
         }
 
