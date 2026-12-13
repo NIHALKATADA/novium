@@ -86,6 +86,13 @@
     { once: true },
   );
 
+  const clearAnimClass = (el, cls, fallbackMs = 450) => {
+    if (!el) return;
+    const done = () => el.classList.remove(cls);
+    el.addEventListener("animationend", done, { once: true, signal });
+    addTimer(done, fallbackMs);
+  };
+
   function makeGroupHeading(label, className = "settings-group-heading", i18nKey = "") {
     const el = document.createElement("div");
     el.className = className;
@@ -367,9 +374,11 @@
 
     const syncPill = () => {
       const btn = buttons.get(activeId);
-      if (!btn || !btn.offsetWidth) return;
-      pill.style.width = `${btn.offsetWidth}px`;
-      pill.style.transform = `translate3d(${btn.offsetLeft}px, 0, 0)`;
+      if (!btn) return;
+      const { offsetWidth, offsetLeft } = btn;
+      if (!offsetWidth) return;
+      pill.style.width = `${offsetWidth}px`;
+      pill.style.transform = `translate3d(${offsetLeft}px, 0, 0)`;
     };
 
     const activate = (id, animate = true) => {
@@ -666,6 +675,7 @@
             el.open = true;
             if (animate && !prefersReducedMotion()) {
               el.classList.remove("ds-seg-enter");
+              clearAnimClass(el, "ds-seg-enter", 450);
               addRaf(() => el.classList.add("ds-seg-enter"));
             }
           }
@@ -762,6 +772,7 @@
             }
             if (animate && !prefersReducedMotion()) {
               el.classList.remove("ds-seg-enter");
+              clearAnimClass(el, "ds-seg-enter", 450);
               addRaf(() => el.classList.add("ds-seg-enter"));
             }
           }
@@ -888,7 +899,7 @@
       {
         id: "notifStudio",
         label: t("settings.custSeg.notifStudio", "Notification Studio"),
-        ids: ["notificationCustomisationSection"],
+        ids: ["dsNotificationSettingsBackBanner", "notificationCustomisationSection"],
       },
     ];
 
@@ -898,12 +909,13 @@
         for (const id of s.ids) {
           const el = document.getElementById(id);
           if (!el) continue;
-          markFlatPanel(el);
+          if (el.tagName === "DETAILS") markFlatPanel(el);
           el.classList.toggle("ds-seg-hidden", !isCurrent);
           if (isCurrent) {
-            el.open = true;
+            if (el.tagName === "DETAILS") el.open = true;
             if (animate && !prefersReducedMotion()) {
               el.classList.remove("ds-seg-enter");
+              clearAnimClass(el, "ds-seg-enter", 450);
               addRaf(() => el.classList.add("ds-seg-enter"));
             }
           }
@@ -933,6 +945,174 @@
       },
       { signal },
     );
+
+    stack.addEventListener(
+      "click",
+      (event) => {
+        const segBtn = event.target?.closest?.(".ds-seg-btn");
+        if (segBtn?.dataset.seg === "notifStudio") {
+          addTimer(() => {
+            document.getElementById("notificationCustomisationSection")?.dispatchEvent(new Event("toggle"));
+          }, 25);
+        }
+      },
+      { signal },
+    );
+  }
+
+  function addSettingExplanations() {
+    const hints = [
+      ["overlay-shortcut-btn", "settings.help.overlayShortcut", "Keyboard hotkey to show or hide the in-game achievement overlay while playing."],
+      ["overlay-controller-shortcut-btn", "settings.help.overlayControllerShortcut", "Gamepad button combo to toggle the in-game achievement overlay."],
+      ["overlay-controller-control-mode-shortcut-btn", "settings.help.overlayControlMode", "Switches controller input between playing the game and scrolling the open overlay."],
+      ["overlay-interact-shortcut-btn", "settings.help.overlayInteract", "Toggles mouse drag/scroll interaction versus click-through transparency in the overlay."],
+      ["settings-startWindowsCheckbox", "settings.help.startWindows", "Launches Achievements automatically when signing into Windows."],
+      ["settings-startMaximizedCheckbox", "settings.help.startMaximized", "Opens the main window maximized to fill the screen."],
+      ["settings-startInTrayCheckbox", "settings.help.startInTray", "Starts hidden in the Windows system tray without popping up a window."],
+      ["settings-closeToTrayCheckbox", "settings.help.closeToTray", "Minimizes to the system tray on close so unlock notifications keep running."],
+      ["settings-minimizeToTrayOnPlayCheckbox", "settings.help.minimizeToTrayOnPlay", "Hides the main window to tray automatically when launching a game."],
+      ["settings-showDashboardOnStartCheckbox", "settings.help.showDashboardOnStart", "Opens the Game Library grid first instead of a single game detail view."],
+      ["settings-disableUpdateCheckbox", "settings.help.disableUpdate", "Disables automatic startup checks for new app updates."],
+      ["settings-disableScreenshotCheckbox", "settings.help.disableScreenshot", "Turns off automatic unlock screenshots for achievements."],
+      ["settings-recordBackendSelect", "settings.help.recordBackend", "Choose built-in video capture or trim clips from NVIDIA/AMD GPU Instant Replay."],
+      ["settings-disableRecordCheckbox", "settings.help.disableRecord", "Turns off automatic unlock video clip recording."],
+      ["settings-notificationMonitorSelect", "settings.help.notificationMonitor", "Display used to show popups and capture achievement screenshots or clips."],
+      ["settings-disableProgressCheckbox", "settings.help.disableProgress", "Hides mid-game toast reminders showing partial achievement progress (e.g. 12/50)."],
+      ["settings-disablePlaytimeCheckbox", "settings.help.disablePlaytime", "Disables playtime reminder popups shown when starting or playing a game."],
+      ["settings-disablePlatinumCheckbox", "settings.help.disablePlatinum", "Disables the celebratory 100% completion popup when all achievements unlock."],
+      ["settings-showNotificationRarityPercentageCheckbox", "settings.help.showRarityPct", "Shows global unlock rarity percentages inside achievement notifications."],
+      ["settings-enableTrophyModeCheckbox", "settings.help.enableTrophyMode", "Groups unlocks into Bronze/Silver/Gold tiers using the Rare profile instead of Main."],
+      ["settings-useSanPresetCheckbox", "settings.help.useSanPreset", "Switches notifications from classic HTML presets to rich SAN themes (customized in Notification Studio)."],
+      ["settings-notificationClickRedirectCheckbox", "settings.help.notificationClickRedirect", "Clicking an on-screen popup opens the unlocked game or achievement inside Achievements."],
+      ["settings-soundVolumeSlider", "settings.help.soundVolume", "Master playback level for unlock chimes (values above 100% boost quiet files)."],
+      ["settings-presetDropdown", "settings.help.mainPreset", "Standard HTML/CSS popup layout used when SAN presets are turned off."],
+      ["settings-sanPresetDropdown", "settings.help.mainSanPreset", "SAN theme used for standard unlocks when 'Use SAN notification presets' is active."],
+      ["settings-rarePresetDropdown", "settings.help.rarePreset", "Popup layout used when an achievement's global rarity falls below the rare threshold."],
+      ["settings-rareSanPresetDropdown", "settings.help.rareSanPreset", "SAN theme used for rare unlocks (and Trophy Mode tiers) when SAN presets are enabled."],
+      ["settings-platinumPresetDropdown", "settings.help.platinumPreset", "Popup layout shown when reaching 100% achievement completion in a game."],
+      ["settings-platinumSanPresetDropdown", "settings.help.platinumSanPreset", "SAN theme used for 100% completion celebrations when SAN presets are enabled."],
+      ["settings-progressNotificationMethodDropdown", "settings.help.progressMethod", "Chooses between the dedicated compact progress pill or the active HTML/SAN preset."],
+      ["settings-enableLumaPlayWatcherCheckbox", "settings.help.lumaplay", "Detects LumaPlay save folders alongside standard Steam, Epic, GOG, and emulator paths."],
+      ["settings-compactModeCheckbox", "settings.help.compactMode", "Keeps secondary sections collapsed until opened; uncheck to expand every section."],
+      ["settings-showCreateManualConfigCheckbox", "settings.help.createManualConfig", "Shows the manual config creation shortcut on the main dashboard toolbar."],
+      ["settings-disableHardwareAccelerationCheckbox", "settings.help.disableHwAccel", "Switches to software rendering to fix GPU driver flicker or crashes (requires restart)."],
+      ["settings-enableHdrScreenshotsCheckbox", "settings.help.hdrScreenshots", "Applies HDR-to-SDR tone mapping so captures on HDR monitors keep natural colors."],
+      ["settings-enableHdrRecordsCheckbox", "settings.help.hdrRecords", "Converts HDR video capture streams to SDR for standard media players."],
+      ["settings-disableProcessNameWatcherCheckbox", "settings.help.disableProcessWatcher", "Replaces native game-process hooks with lightweight polling if detection conflicts occur."],
+      ["settings-forceGlobalOverlayShortcutsCheckbox", "settings.help.forceGlobalShortcuts", "Registers OS global hotkeys instead of keyboard hooks (fixes hotkey issues; disables hook drag)."],
+      ["settings-overlayControllerSupportCheckbox", "settings.help.overlayController", "Enables gamepad navigation and toggle combos for the in-game overlay."],
+      ["settings-overlayControllerBackendSelect", "settings.help.overlayControllerBackend", "Controller polling backend; Auto uses Windows GameInput and falls back to XInput."],
+      ["settings-showBlacklistedCheckbox", "settings.help.showBlacklisted", "Temporarily displays hidden/blacklisted games in your Dashboard library."],
+      ["settings-showHiddenDescription", "settings.help.showHiddenDesc", "Reveals hidden/secret achievement descriptions without needing to hover or unlock them."],
+      ["settings-ignoreLeadingArticlesSortCheckbox", "settings.help.ignoreArticles", "Alphabetizes titles ignoring leading 'A', 'An', or 'The' (e.g. 'The Witcher' -> 'Witcher')."],
+      ["settings-hideZeroCompletionGamesCheckbox", "settings.help.hideZeroPct", "Hides unstarted 0% games from the Dashboard grid and lists."],
+    ];
+
+    for (const [id, key, fallback] of hints) {
+      const control = document.getElementById(id);
+      if (!control) continue;
+      const row = control.closest(".checkbox-control, .settings-control, .settings-slider");
+      if (!row || row.dataset.dsHintAttached === "1") continue;
+      row.dataset.dsHintAttached = "1";
+      const p = document.createElement("p");
+      p.className = "ds-setting-hint";
+      p.id = `ds-hint-${id}`;
+      p.dataset.i18n = key;
+      p.textContent = t(key, fallback);
+      row.append(p);
+      const existingDesc = control.getAttribute("aria-describedby");
+      control.setAttribute(
+        "aria-describedby",
+        existingDesc ? `${existingDesc} ${p.id}` : p.id,
+      );
+    }
+  }
+
+  function installNotificationCrossNav() {
+    const notifStack = document.querySelector("#notificationTab > .settings-tab-stack");
+    if (notifStack && !document.getElementById("dsNotificationStudioJumpBanner")) {
+      const banner = document.createElement("div");
+      banner.id = "dsNotificationStudioJumpBanner";
+      banner.className = "ds-crossnav-banner";
+      const copy = document.createElement("div");
+      copy.className = "ds-crossnav-copy";
+      const title = document.createElement("span");
+      title.className = "ds-crossnav-title";
+      title.dataset.i18n = "settings.crossnav.toStudioTitle";
+      title.textContent = t("settings.crossnav.toStudioTitle", "Looking to edit popup colors, fonts, badges or SAN themes?");
+      const desc = document.createElement("span");
+      desc.className = "ds-crossnav-desc";
+      desc.dataset.i18n = "settings.crossnav.toStudioDesc";
+      desc.textContent = t(
+        "settings.crossnav.toStudioDesc",
+        "Pick which preset fires below, or open Customisation → Notification Studio to preview & design custom presets.",
+      );
+      copy.append(title, desc);
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = "dsJumpToNotifStudioBtn";
+      btn.className = "ds-crossnav-btn";
+      btn.dataset.i18n = "settings.crossnav.toStudioBtn";
+      btn.textContent = t("settings.crossnav.toStudioBtn", "Open Notification Studio →");
+      btn.addEventListener(
+        "click",
+        () => {
+          document.getElementById("tab-customisation")?.click();
+          addRaf(() => {
+            document.querySelector("#customisationTab .ds-seg-btn[data-seg='notifStudio']")?.click();
+          });
+        },
+        { signal },
+      );
+      banner.append(copy, btn);
+      const segBar = notifStack.querySelector(":scope > .ds-segmented-bar");
+      if (segBar) segBar.after(banner);
+      else notifStack.prepend(banner);
+    }
+
+    const studioSection = document.getElementById("notificationCustomisationSection");
+    if (studioSection && !document.getElementById("dsNotificationSettingsBackBanner")) {
+      const guide = document.createElement("div");
+      guide.id = "dsNotificationSettingsBackBanner";
+      guide.className = "ds-studio-guide";
+      if (studioSection.classList.contains("ds-seg-hidden")) {
+        guide.classList.add("ds-seg-hidden");
+      }
+      const copy = document.createElement("div");
+      copy.className = "ds-crossnav-copy";
+      const title = document.createElement("span");
+      title.className = "ds-crossnav-title";
+      title.dataset.i18n = "settings.crossnav.studioTitle";
+      title.textContent = t("settings.crossnav.studioTitle", "Notification Studio — Live Editor & Preset Tester");
+      const desc = document.createElement("span");
+      desc.className = "ds-crossnav-desc";
+      desc.dataset.i18n = "settings.crossnav.studioDesc";
+      desc.textContent = t(
+        "settings.crossnav.studioDesc",
+        "Customize Achievements (HTML/CSS) or SAN presets here, Save Preset, then choose when each triggers under Notification.",
+      );
+      copy.append(title, desc);
+
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.id = "dsBackToNotifSettingsBtn";
+      backBtn.className = "ds-crossnav-btn";
+      backBtn.dataset.i18n = "settings.crossnav.backToNotifBtn";
+      backBtn.textContent = t("settings.crossnav.backToNotifBtn", "← Notification Presets & Triggers");
+      backBtn.addEventListener(
+        "click",
+        () => {
+          document.getElementById("tab-notification")?.click();
+          addRaf(() => {
+            document.querySelector("#notificationTab .ds-seg-btn[data-seg='core']")?.click();
+          });
+        },
+        { signal },
+      );
+      guide.append(copy, backBtn);
+      studioSection.before(guide);
+    }
   }
 
   function installTabAndSectionMotion() {
@@ -948,10 +1128,12 @@
           .filter((d) => !d.parentElement?.closest("details.settings-disclosure"))
           .slice(0, 8);
         items.forEach((el, idx) => el.style.setProperty("--ds-stagger", String(idx)));
+        clearAnimClass(panel, "ds-tab-animating", 500);
         addRaf(() => panel.classList.add("ds-tab-animating"));
         const titleEl = document.getElementById("settingsPaneTitle");
         if (titleEl) {
           titleEl.classList.remove("ds-title-enter");
+          clearAnimClass(titleEl, "ds-title-enter", 400);
           addRaf(() => titleEl.classList.add("ds-title-enter"));
         }
       }
@@ -980,11 +1162,9 @@
         triggerPanelCascade(cur);
       }
     });
-    obs.observe(tabsContent, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["class"],
-    });
+    for (const panel of tabsContent.querySelectorAll(":scope > .tab-content")) {
+      obs.observe(panel, { attributes: true, attributeFilter: ["class"] });
+    }
     observers.push(obs);
 
     const settingsMenu = document.getElementById("settingsMenu");
@@ -1001,6 +1181,7 @@
             navTabs.forEach((el, idx) => {
               el.style.setProperty("--ds-nav-i", String(idx));
               el.classList.remove("ds-nav-enter");
+              clearAnimClass(el, "ds-nav-enter", 500);
             });
             addRaf(() => navTabs.forEach((el) => el.classList.add("ds-nav-enter")));
           }
@@ -1018,6 +1199,7 @@
       const bootObs = new MutationObserver(() => {
         if (!document.body.classList.contains("booting")) {
           window.__dsSyncSettingsIndicator?.();
+          bootObs.disconnect();
         }
       });
       bootObs.observe(document.body, { attributes: true, attributeFilter: ["class"] });
@@ -1160,6 +1342,8 @@
     declutterNotificationTab();
     declutterAdvancedTab();
     declutterCustomisationTab();
+    installNotificationCrossNav();
+    addSettingExplanations();
     installTabAndSectionMotion();
     installDashboardAndMainMotion();
     upgradeToastNotifications();

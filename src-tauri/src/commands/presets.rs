@@ -308,6 +308,14 @@ fn detect_border_state(manifest: Option<&Value>, authored_css: &str) -> bool {
     lowered.contains("border:") && !lowered.contains("border: none") && !lowered.contains("border: 0")
 }
 
+fn normalize_relative_preset_path(raw: &str) -> &str {
+    let mut s = raw.trim();
+    while let Some(rest) = s.strip_prefix("./").or_else(|| s.strip_prefix(".\\")) {
+        s = rest.trim_start_matches(['/', '\\']);
+    }
+    s
+}
+
 fn rewrite_css_urls(folder: &Path, css: &str) -> String {
     let mut result = String::with_capacity(css.len());
     let lower = css.to_ascii_lowercase();
@@ -321,7 +329,8 @@ fn rewrite_css_urls(folder: &Path, css: &str) -> String {
             let unquoted = raw_arg
                 .trim_matches(|c| c == '"' || c == '\'')
                 .trim();
-            let clean = unquoted.split(['?', '#']).next().unwrap_or("");
+            let raw_clean = unquoted.split(['?', '#']).next().unwrap_or("");
+            let clean = normalize_relative_preset_path(raw_clean);
             if !clean.is_empty()
                 && !clean.starts_with("http://")
                 && !clean.starts_with("https://")
@@ -332,7 +341,7 @@ fn rewrite_css_urls(folder: &Path, css: &str) -> String {
             {
                 let target = folder.join(clean.replace('/', "\\"));
                 if target.is_file() && is_allowed_media_extension(&target) {
-                    let suffix = &unquoted[clean.len()..];
+                    let suffix = &unquoted[raw_clean.len()..];
                     result.push_str("url(\"");
                     result.push_str(&path_to_achmedia_url(&target));
                     result.push_str(suffix);
@@ -404,7 +413,8 @@ fn rewrite_native_preset_html(
                 .unwrap_or(false);
             if is_stylesheet {
                 if let Some(href) = extract_attr_value(tag, "href") {
-                    let clean_href = href.split(['?', '#']).next().unwrap_or("").trim();
+                    let raw_href = href.split(['?', '#']).next().unwrap_or("").trim();
+                    let clean_href = normalize_relative_preset_path(raw_href);
                     if !clean_href.is_empty()
                         && !clean_href.contains("://")
                         && !has_path_traversal(clean_href)
@@ -456,7 +466,8 @@ fn rewrite_native_preset_html(
                     .filter(|c| *c == '"' || *c == '\'')
                     .map(|_| val.len() + 2)
                     .unwrap_or(val.len());
-                let clean = val.split(['?', '#']).next().unwrap_or("").trim();
+                let raw_clean = val.split(['?', '#']).next().unwrap_or("").trim();
+                let clean = normalize_relative_preset_path(raw_clean);
                 let end_attr = pos + 4 + quote_len;
                 if !clean.is_empty()
                     && !clean.contains("://")
@@ -472,7 +483,7 @@ fn rewrite_native_preset_html(
                             continue;
                         }
                         if is_allowed_media_extension(&candidate) {
-                            let suffix = &val[clean.len()..];
+                            let suffix = &val[raw_clean.len()..];
                             out.push_str(&format!(
                                 "src=\"{}{}\"",
                                 path_to_achmedia_url(&candidate),
@@ -573,6 +584,7 @@ fn san_builtin_default_customisation(key: &str) -> Value {
         "steamdeck" | "xbox360" => json!(["unlockmsg", "title"]),
         _ => json!(["unlockmsg", "title", "desc"]),
     };
+    let (roundness, icon_roundness) = if key == "xbox360" { (100, 100) } else { (25, 20) };
     json!({
         "preset": key,
         "elems": elems,
@@ -586,13 +598,15 @@ fn san_builtin_default_customisation(key: &str) -> Value {
         "descfontcolor": "#ffffff",
         "fontsize": 100,
         "scale": 100,
-        "roundness": 25,
-        "iconroundness": 0,
+        "roundness": roundness,
+        "iconroundness": icon_roundness,
         "displaytime": 8,
         "showpercent": "rare",
         "percentbadgecolor": "#203e7a",
         "percentbadgefontcolor": "#ffffff",
         "percentbadgepos": "bottomcenter",
+        "logo": "http://tauri.localhost/assets/san-runtime/img/sanlogo.svg",
+        "defaultAchIcon": "http://tauri.localhost/assets/san-runtime/img/achicon.png",
         "useoutline": false,
         "usecustomfontsizes": false,
         "usecustomfontcolors": false,
@@ -1245,6 +1259,42 @@ pub fn pick_sample_icon_url(paths: &AppPaths, sample_state: &str) -> String {
     }
 }
 
+fn load_san_preset_markup(paths: &AppPaths, preset_key: &str) -> (String, (u32, u32)) {
+    let presets_root = san_runtime_dir(paths).join("notify").join("presets");
+    let candidate = presets_root.join(preset_key).join("index.html");
+    let fallback = presets_root.join("default").join("index.html");
+    let raw = fs::read_to_string(&candidate)
+        .or_else(|_| fs::read_to_string(&fallback))
+        .unwrap_or_default();
+
+    let (mw, mh) = parse_preset_dimensions(&raw);
+    let dims = if raw.to_ascii_lowercase().contains("<meta") && (mw != 400 || mh != 200) {
+        (mw, mh)
+    } else {
+        san_preset_dimensions(preset_key)
+    };
+
+    // Strip leading <meta ...> layout declaration tags and rewrite ../img/ to runtime origin
+    let mut stripped = raw.as_str();
+    loop {
+        let trimmed = stripped.trim_start();
+        if trimmed.to_ascii_lowercase().starts_with("<meta") {
+            if let Some(gt) = trimmed.find('>') {
+                stripped = &trimmed[gt + 1..];
+                continue;
+            }
+        }
+        stripped = trimmed;
+        break;
+    }
+
+    let html = stripped
+        .replace("src=\"../img/", "src=\"http://tauri.localhost/assets/san-runtime/img/")
+        .replace("src='../img/", "src='http://tauri.localhost/assets/san-runtime/img/");
+
+    (html, dims)
+}
+
 pub fn build_san_theme_payload(paths: &AppPaths, san_id: &str) -> Result<Value, String> {
     let (cache_dir, theme) = if let Some(key) = san_id.strip_prefix(SAN_BUILTIN_PRESET_ID_PREFIX) {
         (san_runtime_dir(paths), json!({ "label": key, "customisation": san_builtin_default_customisation(key) }))
@@ -1266,20 +1316,30 @@ pub fn build_san_theme_payload(paths: &AppPaths, san_id: &str) -> Result<Value, 
         .and_then(Value::as_str)
         .unwrap_or("default")
         .to_ascii_lowercase();
-    let (w, h) = san_preset_dimensions(&preset_key);
+    let (preset_html, (w, h)) = load_san_preset_markup(paths, &preset_key);
     let scale = cust
         .get("scale")
         .and_then(Value::as_f64)
         .filter(|n| *n > 0.0)
         .map(|s| s / 100.0)
         .unwrap_or(1.0);
-    let width = ((w as f64 + 40.0) * scale).ceil().max(260.0) as u32;
-    let height = ((h as f64 + 40.0) * scale).ceil().max(90.0) as u32;
+    let layout_w = ((w as f64) * scale).ceil().max(1.0) as u32;
+    let layout_h = ((h as f64) * scale).ceil().max(1.0) as u32;
+    let runtime_font_size = (0.8 + 0.03 * (layout_w.max(layout_h) as f64)).clamp(0.8, 200.0);
+    let gutter = ((20.0 * scale).round() as u32).max(16);
+    let width = (layout_w + gutter * 2).max(260);
+    let height = (layout_h + gutter * 2).max(90);
 
-    for key in ["bgimg", "customfont", "hiddenicon", "customimgicon", "maskimg"] {
+    for key in ["bgimg", "customfont", "hiddenicon", "customimgicon", "maskimg", "logo", "defaultAchIcon"] {
         if let Some(val) = cust.get(key).cloned() {
             cust.insert(key.to_string(), rewrite_san_asset_value(&cache_dir, &val));
         }
+    }
+    if cust.get("defaultAchIcon").and_then(Value::as_str).unwrap_or("").trim().is_empty() {
+        cust.insert(
+            "defaultAchIcon".to_string(),
+            json!("http://tauri.localhost/assets/san-runtime/img/achicon.png"),
+        );
     }
 
     Ok(json!({
@@ -1287,6 +1347,15 @@ pub fn build_san_theme_payload(paths: &AppPaths, san_id: &str) -> Result<Value, 
         "presetKey": preset_key,
         "width": width,
         "height": height,
+        "layoutWidth": layout_w,
+        "layoutHeight": layout_h,
+        "windowGutter": gutter,
+        "runtimeFontSize": runtime_font_size,
+        "presetDimensions": {
+            "width": w,
+            "height": h,
+        },
+        "presetHtml": preset_html,
         "customisation": Value::Object(cust),
         "runtime": {
             "globalCssUrl": "http://tauri.localhost/assets/san-runtime/dist/app/global.css",
@@ -1508,9 +1577,10 @@ mod tests {
         fs::write(ui.join("assets/san-runtime/img/sanlogotrophy.svg"), "<svg/>").unwrap();
         fs::write(
             ui.join("presets/Default Presets/Clean/index.html"),
-            r#"<!doctype html><html><head><meta width="500" height="125" /><meta name="duration" content="5000" /><link rel="stylesheet" href="style.css" /></head><body><div class="ach"><img class="icon"></div></body></html>"#,
+            r#"<!doctype html><html><head><meta width="500" height="125" /><meta name="duration" content="5000" /><link rel="stylesheet" href="style.css" /></head><body><div class="ach"><img class="icon"><img class="badge" src="./psicon.png"></div></body></html>"#,
         )
         .unwrap();
+        fs::write(ui.join("presets/Default Presets/Clean/psicon.png"), b"PNG").unwrap();
         fs::write(
             ui.join("presets/Default Presets/Clean/style.css"),
             ".ach { border: 1px solid #fff; }",
@@ -1523,7 +1593,7 @@ mod tests {
         .unwrap();
         fs::write(
             ui.join("assets/san-runtime/notify/presets/default/index.html"),
-            "<html></html>",
+            r#"<meta width="300" height="50"><div class="wrapper" id="outerwrapper"><img src="../img/achicon.png" id="achicon"></div>"#,
         )
         .unwrap();
 
@@ -1552,6 +1622,22 @@ mod tests {
         assert!(html.contains("__achievementsBridgeInstalled"));
         assert!(html.contains("color-scheme"));
         assert!(html.contains(".ach { border: 1px solid #fff; }"));
+        assert!(!html.contains("./psicon.png"), "relative ./ asset should be rewritten: {html}");
+        assert!(html.contains("http://achmedia.localhost/"));
+
+        let san_bundle = prepare_preset_bundle_from(
+            &paths,
+            &json!({ "sanPreset": "san-builtin:default", "preview": true, "sampleState": "normal" }),
+        );
+        assert_eq!(san_bundle["ok"], true);
+        let san_theme = &san_bundle["payload"]["sanTheme"];
+        let preset_html = san_theme["presetHtml"].as_str().unwrap();
+        assert!(preset_html.contains("outerwrapper"));
+        assert!(preset_html.contains("http://tauri.localhost/assets/san-runtime/img/achicon.png"));
+        assert_eq!(san_theme["presetDimensions"]["width"], 300);
+        assert_eq!(san_theme["presetDimensions"]["height"], 50);
+        let rt_font = san_theme["runtimeFontSize"].as_f64().unwrap();
+        assert!((rt_font - 9.8).abs() < 0.05, "expected ~9.8px root rem, got {rt_font}");
     }
 
     #[test]

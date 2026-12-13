@@ -1127,6 +1127,7 @@ body {
 
 .dashboard-details-progress > span {
   background: var(--app-success, #22c55e);
+  transform-origin: left center;
 }
 
 .dashboard-details-actions button {
@@ -1456,13 +1457,7 @@ body {
   border-radius: var(--app-radius-md, 8px);
   border: 1px solid var(--ds-border-hairline);
   object-fit: cover;
-  transition:
-    transform var(--ds-dur-freq) var(--ds-ease-out),
-    opacity var(--ds-dur-freq) ease;
-}
-
-#mainScroll .ms-ach-card table.achievements tr:hover td.image img {
-  transform: scale(1.06);
+  transition: opacity 110ms ease;
 }
 
 #mainScroll .ms-ach-card #achievementsTableBody tr:not(:has(.locked)) td:first-child {
@@ -1479,12 +1474,10 @@ body {
 
 #mainScroll .ms-ach-card #achievementsTableBody tr:has(.locked) td.image img {
   opacity: 0.56;
-  filter: grayscale(0.45);
 }
 
 #mainScroll .ms-ach-card #achievementsTableBody tr:has(.locked):hover td.image img {
-  opacity: 0.94;
-  filter: grayscale(0.1);
+  opacity: 0.92;
 }
 
 #generationProgressRail {
@@ -1588,16 +1581,14 @@ body {
   interpolate-size: allow-keywords;
 }
 
-/* Smooth <details> accordions across Settings & Dashboard Shelves */
+/* Smooth <details> accordions across Settings & Dashboard Shelves (compositor opacity + allow-discrete) */
 #settingsMenu details.settings-disclosure::details-content,
 .dashboard-home-section::details-content,
 #settingsMenu .platform-guide-item::details-content {
-  block-size: 0;
   opacity: 0;
-  overflow: hidden;
   content-visibility: allow-discrete;
-  transition-property: block-size, opacity, content-visibility;
-  transition-duration: 240ms, 200ms, 240ms;
+  transition-property: opacity, content-visibility;
+  transition-duration: 180ms, 180ms;
   transition-timing-function: var(--ds-ease-out);
   transition-behavior: allow-discrete;
 }
@@ -1605,8 +1596,6 @@ body {
 #settingsMenu details.settings-disclosure[open]::details-content,
 .dashboard-home-section[open]::details-content,
 #settingsMenu .platform-guide-item[open]::details-content {
-  block-size: auto;
-  block-size: calc-size(auto, size);
   opacity: 1;
 }
 
@@ -2064,7 +2053,7 @@ body {
   align-self: flex-start;
   gap: 4px;
   padding: 4px;
-  margin-bottom: 10px;
+  margin-bottom: 0;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -2308,7 +2297,14 @@ body {
   margin-right: 0 !important;
 }
 
+#settingsMenu .ds-flat-pair > details.ds-flat-panel {
+  display: flex;
+  flex-direction: column;
+}
+
 #settingsMenu .ds-flat-pair .settings-control {
+  flex: 1 1 auto;
+  align-items: center;
   padding: 6px 8px;
   gap: 12px;
   min-width: 0;
@@ -2374,7 +2370,7 @@ body {
 }
 
 #settingsMenu .ds-two-col-controls .settings-control button {
-  min-width: 120px;
+  min-width: 132px;
   width: auto;
   padding-inline: 14px;
 }
@@ -2613,6 +2609,194 @@ body {
   transform: scale(1.18);
 }
 
+/* ---------- 13b. Setting Helper Hints & Notification Studio Bridge ---------- */
+#settingsMenu .ds-switch-grid > .checkbox-control {
+  align-content: start;
+}
+
+#settingsMenu .checkbox-control:has(> .ds-setting-hint) {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) 40px !important;
+  column-gap: 14px !important;
+  row-gap: 3px !important;
+  align-items: center !important;
+}
+
+#settingsMenu .checkbox-control:has(> .ds-setting-hint) > label {
+  grid-column: 1;
+  grid-row: 1;
+  order: initial !important;
+  margin: 0 !important;
+  text-align: left !important;
+}
+
+#settingsMenu .checkbox-control:has(> .ds-setting-hint) > input[type="checkbox"] {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  align-self: start;
+}
+
+#settingsMenu .settings-control:has(> .ds-setting-hint) {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 260px) !important;
+  column-gap: 12px !important;
+  row-gap: 4px !important;
+  align-items: center !important;
+}
+
+#settingsMenu .ds-two-col-controls .settings-control:has(> .ds-setting-hint) {
+  grid-template-columns: minmax(0, 1fr) auto !important;
+}
+
+#settingsMenu .settings-control:has(> .ds-setting-hint) > label {
+  grid-column: 1;
+  grid-row: 1;
+  order: initial !important;
+  margin: 0 !important;
+  text-align: left !important;
+  justify-self: start;
+}
+
+#settingsMenu .settings-control:has(> .ds-setting-hint) > :is(select, button) {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  width: 100%;
+  min-width: 0;
+  max-width: 260px;
+}
+
+#settingsMenu .ds-two-col-controls .settings-control:has(> .ds-setting-hint) > :is(select, button) {
+  width: auto;
+  min-width: 132px;
+  max-width: none;
+}
+
+#settingsMenu .settings-control.notification-monitor-control:has(> .ds-setting-hint) {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+#settingsMenu .settings-control.notification-monitor-control:has(> .ds-setting-hint) > select {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-self: stretch;
+  width: 100%;
+  max-width: 100%;
+}
+
+#settingsMenu .settings-control.notification-monitor-control:has(> .ds-setting-hint) > .ds-setting-hint {
+  grid-row: 3;
+}
+
+#settingsMenu .settings-control.notification-monitor-control:has(> .ds-setting-hint) > small {
+  grid-column: 1 / -1;
+  grid-row: 4;
+}
+
+#settingsMenu .settings-control:has(> .ds-setting-hint) > small {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+
+#settingsMenu .ds-setting-hint {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  margin: 0;
+  padding-right: 0;
+  font-size: 11.5px;
+  line-height: 1.42;
+  font-weight: 400;
+  color: color-mix(in oklab, var(--app-text) 74%, transparent);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+#settingsMenu .checkbox-control:has(> .ds-setting-hint) > .ds-setting-hint {
+  grid-column: 1;
+}
+
+#settingsMenu .settings-slider > .ds-setting-hint {
+  margin-top: 4px;
+}
+
+#settingsMenu .ds-crossnav-banner,
+#settingsMenu .ds-studio-guide {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 14px;
+  margin: 0 !important;
+  border-radius: var(--app-radius-lg, 10px);
+  border: 1px solid var(--ds-accent-border);
+  background: color-mix(in oklab, var(--ds-accent) 9%, var(--ds-surface-recessed));
+}
+
+#settingsMenu .ds-crossnav-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+#settingsMenu .ds-crossnav-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--app-text);
+  line-height: 1.3;
+}
+
+#settingsMenu .ds-crossnav-desc {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: color-mix(in oklab, var(--app-text) 76%, transparent);
+}
+
+#settingsMenu .ds-crossnav-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 7px 14px;
+  border-radius: var(--app-radius-pill, 999px);
+  border: 1px solid var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+  color: var(--app-text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--ds-ease-out),
+    border-color 140ms var(--ds-ease-out),
+    transform 140ms var(--ds-ease-out);
+}
+
+#settingsMenu .ds-crossnav-btn:hover {
+  background: color-mix(in oklab, var(--ds-accent) 26%, transparent);
+  border-color: var(--ds-accent);
+}
+
+#settingsMenu .ds-crossnav-btn:active {
+  transform: scale(0.97);
+}
+
+#settingsMenu .ds-crossnav-btn:focus-visible {
+  outline: 2px solid var(--ds-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #settingsMenu .ds-crossnav-btn {
+    transition: background-color 0.1s ease, border-color 0.1s ease !important;
+    transform: none !important;
+  }
+}
+
+#settingsMenu .settings-tabs-content.settings-search-active .ds-crossnav-banner,
+#settingsMenu .settings-tabs-content.settings-search-active .ds-studio-guide {
+  display: none !important;
+}
+
 /* ---------- 14. Additional Keyframes & Reduced Motion Override ---------- */
 @keyframes dsTabPanelIn {
   from {
@@ -2742,6 +2926,7 @@ body {
     transition: none !important;
   }
 
+  .dashboard-game-details,
   .dashboard-game-details[data-ds-closing="1"],
   .ds-emu-chip:hover:not(:disabled) {
     animation: none !important;

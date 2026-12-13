@@ -193,9 +193,20 @@ body:not([alldetails]) #unlockmsg {
     font-family: "customfont", "Source Sans Pro Light", "Roboto", sans-serif;
 }
 
+body[alldetails] .wrapper#achcontent > #unlockmsg {
+    font-size: calc(0.76rem * var(--fontsize));
+    opacity: 0.78;
+}
+
+body[alldetails] .wrapper#achcontent > #title {
+    font-size: calc(0.96rem * var(--fontsize));
+    font-weight: 600;
+}
+
 #desc {
     font-family: "customfont", "Source Sans Pro ExtraLight", "Roboto", sans-serif;
-    font-size: calc(0.9rem * var(--fontsize));
+    font-size: calc(0.82rem * var(--fontsize));
+    opacity: 0.86;
 }
 
 body[ss] .wrapper#achcont,

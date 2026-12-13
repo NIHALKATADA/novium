@@ -55,8 +55,12 @@ window.DashboardDetailView = {
       if (!library || !position) return;
       const anchor = position.anchor?.isConnected ? position.anchor : [...library.querySelectorAll(".dash-card")]
         .find(el => el.dataset.name === position.name && el.closest(".dashboard-home-section")?.dataset.section === position.section);
-      library.scrollTop = position.top;
-      if (anchor?.getClientRects().length) library.scrollTop += anchor.getBoundingClientRect().top - library.getBoundingClientRect().top - position.offset;
+      if (anchor?.getClientRects().length) {
+        const delta = anchor.getBoundingClientRect().top - library.getBoundingClientRect().top - position.offset;
+        library.scrollTop = library.scrollTop + delta;
+      } else {
+        library.scrollTop = position.top;
+      }
     }
     function toggleExpanded(ticket) {
       resize.finish();
@@ -94,6 +98,8 @@ window.DashboardDetailView = {
     }
     function close(options = {}) {
       resize.finish(false);
+      cancelAnimationFrame(tabFrame);
+      tabFrame = 0;
       clearTimeout(artworkTimer);
       clearTimeout(closeTimer);
       closeTimer = 0;
@@ -160,7 +166,7 @@ window.DashboardDetailView = {
             if (!result?.success) el.title = text("achievementMedia.unavailable", "Saved file unavailable.");
           }, "dashboard-gallery-item");
           el.title = title; el.dataset.filename = file.filename; el.dataset.kind = kind;
-          if (kind === "screenshot") { const img = element("img"); img.loading = "lazy"; img.src = file.url; img.alt = ""; el.append(img); }
+          if (kind === "screenshot") { const img = element("img"); img.loading = "lazy"; img.decoding = "async"; img.src = file.url; img.alt = ""; el.append(img); }
           else el.append(element("span", "dashboard-gallery-video", "▶"));
           el.append(element("strong", "", title), element("small", "", date(file.modifiedAt))); fragment.append(el);
         }
@@ -180,6 +186,9 @@ window.DashboardDetailView = {
       if (activePane && !reducedMotionQuery?.matches) {
         cancelAnimationFrame(tabFrame);
         activePane.classList.remove("ds-drawer-tab-enter");
+        activePane.addEventListener("animationend", () => {
+          activePane.classList.remove("ds-drawer-tab-enter");
+        }, { once: true, signal: ac.signal });
         tabFrame = requestAnimationFrame(() => {
           tabFrame = 0;
           activePane.classList.add("ds-drawer-tab-enter");
@@ -273,7 +282,7 @@ window.DashboardDetailView = {
       if (metadata?.description) {
         const about = element("details", "dashboard-details-about"); about.open = aboutOpen;
         about.append(element("summary", "", text("dashboard.ui.about", "About the game")), element("p", "", metadata.description));
-        about.addEventListener("toggle", () => { if (about.isConnected) aboutOpen = about.open; }); overview.append(about);
+        about.addEventListener("toggle", () => { if (about.isConnected) aboutOpen = about.open; }, { signal: ac.signal }); overview.append(about);
       }
       const properties = element("dl", "dashboard-details-properties");
       for (const [key, fallback, value] of [["developer", "Developer", metadata?.developers?.join(", ")], ["publisher", "Publisher", metadata?.publishers?.join(", ")],
@@ -286,7 +295,7 @@ window.DashboardDetailView = {
       if (!rows.length) latest.append(element("p", "hint", text("dashboard.ui.noUnlocks", "No unlocked achievements yet.")));
       for (const entry of rows) {
         const row = element("article", "dashboard-details-achievement");
-        if (entry.icon) { const img = element("img"); img.loading = "lazy"; img.src = imageURL(data.schemaRoot, entry.icon); img.alt = ""; img.addEventListener("error", () => { img.hidden = true; }, { once: true }); row.append(img); }
+        if (entry.icon) { const img = element("img"); img.loading = "lazy"; img.decoding = "async"; img.src = imageURL(data.schemaRoot, entry.icon); img.alt = ""; img.addEventListener("error", () => { img.hidden = true; }, { once: true }); row.append(img); }
         const body = element("div"); body.append(element("strong", "", label(entry.displayName) || entry.name), element("p", "", label(entry.description)));
         if (window.AchievementOrder?.isPlatinum(entry)) body.append(element("span", "trophy-tier-label trophy-tier-platinum", text("settings.notificationCustomisation.state.platinum", "Platinum")));
         row.append(body); latest.append(row);
