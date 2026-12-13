@@ -140,7 +140,14 @@
       tablist.className = "ds-sidebar-tablist";
       tablist.setAttribute("role", "tablist");
       tablist.setAttribute("aria-orientation", "vertical");
+      tablist.setAttribute("aria-label", tabsRail.getAttribute("aria-label") || t("settings.tabsLabel", "Settings tabs"));
       tabGeneral.before(tablist);
+
+      const changelogsBtn = document.getElementById("tab-changelogs");
+      if (changelogsBtn && changelogsBtn.getAttribute("role") === "tab") {
+        changelogsBtn.removeAttribute("role");
+        changelogsBtn.removeAttribute("aria-selected");
+      }
 
       const prefLabel = makeGroupHeading("Preferences", "ds-sidebar-group-label", "settings.navGroup.preferences");
       prefLabel.setAttribute("role", "presentation");
@@ -249,7 +256,8 @@
         (d) =>
           !d.hidden &&
           !d.classList.contains("settings-search-hidden") &&
-          !d.classList.contains("ds-seg-hidden"),
+          !d.classList.contains("ds-seg-hidden") &&
+          !d.classList.contains("ds-flat-panel"),
       );
     };
 
@@ -411,6 +419,7 @@
             return;
           }
           event.preventDefault();
+          event.stopPropagation();
           const idx = orderedIds.indexOf(seg.id);
           let nextIdx = idx;
           if (event.key === "ArrowLeft") nextIdx = (idx - 1 + orderedIds.length) % orderedIds.length;
@@ -438,6 +447,51 @@
     return { bar, activate, syncPill, getActive: () => activeId };
   }
 
+  function markFlatPanel(el) {
+    if (!el) return;
+    el.classList.add("ds-flat-panel");
+    el.open = true;
+    const summary = el.querySelector(":scope > summary");
+    if (summary && el.dataset.dsFlatBound !== "1") {
+      el.dataset.dsFlatBound = "1";
+      summary.tabIndex = -1;
+      el.addEventListener(
+        "toggle",
+        () => {
+          if (el.classList.contains("ds-flat-panel") && !el.open && !el.classList.contains("settings-search-hidden")) {
+            el.open = true;
+          }
+        },
+        { signal },
+      );
+    }
+  }
+
+  function groupSwitchesIntoTwoColumns(container) {
+    if (!container || container.dataset.dsSwitchGrouped === "1") return;
+    container.dataset.dsSwitchGrouped = "1";
+    const children = [...container.children];
+    let run = [];
+    const flush = () => {
+      if (run.length >= 2) {
+        const grid = document.createElement("div");
+        grid.className = "ds-switch-grid";
+        run[0].before(grid);
+        grid.append(...run);
+      }
+      run = [];
+    };
+    for (const child of children) {
+      if (child.tagName === "SUMMARY") continue;
+      if (child.classList.contains("checkbox-control")) {
+        run.push(child);
+      } else {
+        flush();
+      }
+    }
+    flush();
+  }
+
   function declutterGeneralTab() {
     const tab = document.getElementById("generalTab");
     const stack = tab?.querySelector(":scope > .settings-tab-stack") || tab;
@@ -446,19 +500,37 @@
 
     const appLang = document.getElementById("settings-appLanguageControls");
     const achLang = document.getElementById("settings-globalAchievementsLanguageControls");
+    const flatIds = [
+      "settings-appLanguageControls",
+      "settings-globalAchievementsLanguageControls",
+      "settings-overlayShortcutControls",
+      "settings-startupControls",
+    ];
+    for (const id of flatIds) {
+      markFlatPanel(document.getElementById(id));
+    }
+
     if (appLang && achLang && !stack.querySelector(".ds-settings-two-up")) {
       const heading = makeGroupHeading("Language & Region", "settings-group-heading", "settings.group.languageRegion");
       const pair = document.createElement("div");
-      pair.className = "ds-settings-two-up";
+      pair.className = "ds-settings-two-up ds-flat-pair";
       appLang.before(heading, pair);
       pair.append(appLang, achLang);
     }
 
     const shortcuts = document.getElementById("settings-overlayShortcutControls");
-    if (shortcuts && !stack.querySelector("[data-ds-group='general-controls']")) {
-      const h = makeGroupHeading("Shortcuts & Behavior", "settings-group-heading", "settings.group.shortcutsBehavior");
-      h.dataset.dsGroup = "general-controls";
-      shortcuts.before(h);
+    if (shortcuts) {
+      shortcuts.classList.add("ds-two-col-controls");
+      if (!stack.querySelector("[data-ds-group='general-controls']")) {
+        const h = makeGroupHeading("Shortcuts & Behavior", "settings-group-heading", "settings.group.shortcutsBehavior");
+        h.dataset.dsGroup = "general-controls";
+        shortcuts.before(h);
+      }
+    }
+
+    const startup = document.getElementById("settings-startupControls");
+    if (startup) {
+      groupSwitchesIntoTwoColumns(startup);
     }
 
     const shots = document.getElementById("settings-screenshotsControls");
@@ -470,12 +542,7 @@
 
     const applyDefaultOpenGeneral = () => {
       if (!isCompactModeEnabled()) return;
-      for (const id of [
-        "settings-appLanguageControls",
-        "settings-globalAchievementsLanguageControls",
-        "settings-overlayShortcutControls",
-        "settings-startupControls",
-      ]) {
+      for (const id of flatIds) {
         const d = document.getElementById(id);
         if (d) d.open = true;
       }
@@ -553,6 +620,18 @@
           { signal },
         );
         emuChipRow.append(chip);
+      }
+    }
+
+    // Flatten notification cards inside segmented panels (tabs already act as sections)
+    for (const s of segmentDefs) {
+      for (const id of s.ids) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        markFlatPanel(el);
+        if (id === "settings-notificationTogglesControls") {
+          groupSwitchesIntoTwoColumns(el);
+        }
       }
     }
 
@@ -647,6 +726,21 @@
         ids: ["settings-blacklistControls", "settings-schemaLanguagesControls"],
       },
     ];
+
+    // Flatten Tweaks & Library segments into clean open sections
+    for (const id of [
+      "settings-steamApiControls",
+      "settings-advancedRenderingControls",
+      "settings-blacklistControls",
+      "settings-schemaLanguagesControls",
+    ]) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      markFlatPanel(el);
+      if (id === "settings-advancedRenderingControls") {
+        groupSwitchesIntoTwoColumns(el);
+      }
+    }
 
     const applyAdvSegState = (segId, animate) => {
       for (const s of segmentDefs) {
@@ -804,6 +898,7 @@
         for (const id of s.ids) {
           const el = document.getElementById(id);
           if (!el) continue;
+          markFlatPanel(el);
           el.classList.toggle("ds-seg-hidden", !isCurrent);
           if (isCurrent) {
             el.open = true;
@@ -848,7 +943,7 @@
       if (!panel) return;
       if (!prefersReducedMotion()) {
         panel.classList.remove("ds-tab-animating");
-        // Scope strictly to visible leaf disclosure cards to avoid double-animating wrapper sections
+        // Scope strictly to visible leaf sections for staggered cascade
         const items = [...panel.querySelectorAll("details.settings-disclosure:not(.settings-search-hidden):not(.ds-seg-hidden)")]
           .filter((d) => !d.parentElement?.closest("details.settings-disclosure"))
           .slice(0, 8);
@@ -900,6 +995,15 @@
         const isHidden = settingsMenu.classList.contains("hidden");
         if (wasHidden && !isHidden) {
           runOpenDefaults();
+          // Stagger sidebar navigation links when Settings opens
+          if (!prefersReducedMotion()) {
+            const navTabs = [...document.querySelectorAll(".ds-sidebar-tablist > .settings-tab")];
+            navTabs.forEach((el, idx) => {
+              el.style.setProperty("--ds-nav-i", String(idx));
+              el.classList.remove("ds-nav-enter");
+            });
+            addRaf(() => navTabs.forEach((el) => el.classList.add("ds-nav-enter")));
+          }
           const active = tabsContent.querySelector(":scope > .tab-content.active");
           if (active) triggerPanelCascade(active);
           window.__dsSyncSettingsIndicator?.();
@@ -934,7 +1038,11 @@
         timers.delete(staggerTimer);
         staggerTimer = 0;
       }
-      const cards = [...grid.querySelectorAll(".dash-card:not([hidden]):not(.hidden)")].slice(0, 16);
+      const cards = [
+        ...document.querySelectorAll(
+          "#dashboardBody .dash-card:not([hidden]):not(.hidden)",
+        ),
+      ].slice(0, 18);
       cards.forEach((card, i) => {
         card.style.setProperty("--ds-i", String(i));
         card.classList.remove("ds-card-enter");
@@ -949,7 +1057,7 @@
         staggerTimer = addTimer(() => {
           staggerTimer = 0;
           cards.forEach((card) => card.classList.remove("ds-card-enter"));
-        }, 520);
+        }, 700);
       });
     };
 
@@ -982,14 +1090,16 @@
             gameEnterTimer = 0;
           }
           mainScroll.classList.remove("ds-game-enter");
-          const rows = [...mainScroll.querySelectorAll("#achievementsTableBody tr")].slice(0, 12);
+          const stats = [...mainScroll.querySelectorAll(".ms-stat")];
+          stats.forEach((s, i) => s.style.setProperty("--ds-i", String(i)));
+          const rows = [...mainScroll.querySelectorAll("#achievementsTableBody tr")].slice(0, 14);
           rows.forEach((row, i) => row.style.setProperty("--ds-i", String(i)));
           addRaf(() => {
             mainScroll.classList.add("ds-game-enter");
             gameEnterTimer = addTimer(() => {
               gameEnterTimer = 0;
               mainScroll.classList.remove("ds-game-enter");
-            }, 360);
+            }, 600);
           });
         }
         prevSelected = selected;

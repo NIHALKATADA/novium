@@ -8,7 +8,8 @@ window.DashboardDetailView = {
     const surface = document.createElement("div"); surface.className = "dashboard-details-surface"; view.append(surface);
     let revision = 0, name = "", data = null, focusBack = null, expanded = false, tab = "overview", mediaLoaded = false;
     let refreshing = false, artworkPending = false, statusKey = "", aboutOpen = true;
-    let artworkTimer = 0, restoreFrame = 0, restoreTimer = 0, closeTimer = 0;
+    let artworkTimer = 0, restoreFrame = 0, restoreTimer = 0, closeTimer = 0, tabFrame = 0;
+    const ac = new AbortController();
     const reducedMotionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     const library = panel.querySelector("#dashboardBody");
     let libraryPosition = null;
@@ -16,7 +17,7 @@ window.DashboardDetailView = {
       isExpanded: () => expanded, isVisible: () => !view.hidden,
       onLayout: () => window.DashboardExperience?.refreshLayout() });
     const element = (tag, cls, value) => { const el = document.createElement(tag); if (cls) el.className = cls; if (value != null) el.textContent = value; return el; };
-    const button = (value, handler, cls = "") => { const el = element("button", cls, value); el.type = "button"; el.addEventListener("click", handler); return el; };
+    const button = (value, handler, cls = "") => { const el = element("button", cls, value); el.type = "button"; el.addEventListener("click", handler, { signal: ac.signal }); return el; };
     const label = value => {
       if (typeof value === "string") return value;
       const language = String(data?.config?.language || window.__preferencesCache?.language || "english").toLowerCase();
@@ -177,8 +178,12 @@ window.DashboardDetailView = {
       md.hidden = tab !== "captures";
       const activePane = tab === "overview" ? ov : md;
       if (activePane && !reducedMotionQuery?.matches) {
+        cancelAnimationFrame(tabFrame);
         activePane.classList.remove("ds-drawer-tab-enter");
-        requestAnimationFrame(() => activePane.classList.add("ds-drawer-tab-enter"));
+        tabFrame = requestAnimationFrame(() => {
+          tabFrame = 0;
+          activePane.classList.add("ds-drawer-tab-enter");
+        });
       }
       view.querySelectorAll("[data-detail-tab]").forEach(el => {
         const isCurrent = el.dataset.detailTab === tab;
@@ -242,11 +247,12 @@ window.DashboardDetailView = {
         else if (event.key === "End") nextIdx = detailTabs.length - 1;
         if (nextIdx >= 0) {
           event.preventDefault();
+          event.stopPropagation();
           const nextTab = detailTabs[nextIdx];
           switchTab(nextTab.dataset.detailTab, ticket);
           nextTab.focus({ preventScroll: true });
         }
-      });
+      }, { signal: ac.signal });
       const overview = element("section", "dashboard-details-overview"), media = element("section", "dashboard-details-media");
       overview.id = "dashboardDetailsOverview"; media.id = "dashboardDetailsCaptures";
       overview.setAttribute("role", "tabpanel"); media.setAttribute("role", "tabpanel");
@@ -331,6 +337,8 @@ window.DashboardDetailView = {
       clearTimeout(closeTimer);
       closeTimer = 0;
       delete view.dataset.dsClosing;
+      cancelAnimationFrame(tabFrame);
+      tabFrame = 0;
       cancelAnimationFrame(restoreFrame);
       clearTimeout(restoreTimer);
       const ticket = ++revision, previousScroll = view.querySelector(".dashboard-details-scroll")?.scrollTop || 0;
@@ -390,7 +398,6 @@ window.DashboardDetailView = {
       }
       return false;
     }
-    const ac = new AbortController();
     document.addEventListener("keydown", event => {
       if (view.hidden || !window.__dashboardOpen || document.documentElement.classList.contains("settings-open") || window.GameArtworkControls?.isOpen() || window.AchievementMediaViewer?.isOpen() || window.__dashboardContextMenuOpen || panel.querySelector("#dashboardViewMode[open],#dashboardSortMenu[open],select[data-sel-open='1']") || view.closest("[inert]")) return;
       if (event.key === "Escape" && action("BACK")) { event.preventDefault(); event.stopImmediatePropagation(); }
@@ -401,6 +408,7 @@ window.DashboardDetailView = {
     visibilityObserver.observe(panel.parentElement, { attributes: true, attributeFilter: ["class", "aria-hidden"] });
     window.addEventListener("pagehide", () => {
       ac.abort();
+      cancelAnimationFrame(tabFrame);
       cancelAnimationFrame(restoreFrame);
       clearTimeout(restoreTimer);
       clearTimeout(artworkTimer);
