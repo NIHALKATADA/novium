@@ -110,16 +110,26 @@
                   data.payload,
                 );
               } else {
-                frame.contentWindow?.postMessage(
-                  {
-                    type: "achievements-preview:payload",
-                    channel: data.channel || "show-notification",
-                    payload: data.payload,
-                  },
-                  "*",
-                );
+                  frame.contentWindow?.postMessage(
+                    {
+                      type: "achievements-preview:payload",
+                      channel: data.channel || "show-notification",
+                      payload: data.payload,
+                    },
+                    "*",
+                  );
+                }
+              } catch {}
+              if (
+                data.payload?.captureUnlock === true &&
+                data.payload?.testPreset !== true &&
+                typeof invoke === "function"
+              ) {
+                setTimeout(() => {
+                  void invoke("notification_screenshot_ready", { payload: data.payload }).catch(() => {});
+                  void invoke("notification_record_visible", { payload: data.payload }).catch(() => {});
+                }, 420);
               }
-            } catch {}
           },
           { once: true },
         );

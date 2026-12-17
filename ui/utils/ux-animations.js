@@ -111,16 +111,6 @@
       tabsRail.removeAttribute("role");
     }
 
-    const docsLink = document.getElementById("settingsDocsLink");
-    const enablerBtn = document.getElementById("settingsAchievementEnabler");
-    if (docsLink && enablerBtn && !tabsRail.querySelector(".ds-sidebar-quick-row")) {
-      const quickRow = document.createElement("div");
-      quickRow.className = "ds-sidebar-quick-row";
-      quickRow.setAttribute("role", "presentation");
-      docsLink.before(quickRow);
-      quickRow.append(docsLink, enablerBtn);
-    }
-
     const searchWrap = tabsRail.querySelector(".settings-search-wrap");
     if (searchWrap && !searchWrap.querySelector(".ds-search-kbd")) {
       const kbd = document.createElement("kbd");
@@ -149,12 +139,6 @@
       tablist.setAttribute("aria-orientation", "vertical");
       tablist.setAttribute("aria-label", tabsRail.getAttribute("aria-label") || t("settings.tabsLabel", "Settings tabs"));
       tabGeneral.before(tablist);
-
-      const changelogsBtn = document.getElementById("tab-changelogs");
-      if (changelogsBtn && changelogsBtn.getAttribute("role") === "tab") {
-        changelogsBtn.removeAttribute("role");
-        changelogsBtn.removeAttribute("aria-selected");
-      }
 
       const prefLabel = makeGroupHeading("Preferences", "ds-sidebar-group-label", "settings.navGroup.preferences");
       prefLabel.setAttribute("role", "presentation");
@@ -187,7 +171,7 @@
       }
       indicatorRaf = addRaf(() => {
         indicatorRaf = 0;
-        const activeTab = tabsRail.querySelector(".settings-tab.active:not(.settings-changelogs-link-btn)");
+        const activeTab = tabsRail.querySelector(".settings-tab.active");
         const searching = document
           .querySelector(".settings-tabs-content")
           ?.classList.contains("settings-search-active");
@@ -966,7 +950,8 @@
       ["overlay-controller-shortcut-btn", "settings.help.overlayControllerShortcut", "Gamepad button combo to toggle the in-game achievement overlay."],
       ["overlay-controller-control-mode-shortcut-btn", "settings.help.overlayControlMode", "Switches controller input between playing the game and scrolling the open overlay."],
       ["overlay-interact-shortcut-btn", "settings.help.overlayInteract", "Toggles mouse drag/scroll interaction versus click-through transparency in the overlay."],
-      ["settings-startWindowsCheckbox", "settings.help.startWindows", "Launches Achievements automatically when signing into Windows."],
+      ["settings-startWindowsCheckbox", "settings.help.startWindows", "Launches Novium automatically when signing into Windows."],
+      ["settings-launchOnGameStartCheckbox", "settings.help.launchOnGameStart", "Runs a tiny background watcher (~1-2 MB RAM, no UI) that launches Novium in the tray as soon as a tracked game starts."],
       ["settings-startMaximizedCheckbox", "settings.help.startMaximized", "Opens the main window maximized to fill the screen."],
       ["settings-startInTrayCheckbox", "settings.help.startInTray", "Starts hidden in the Windows system tray without popping up a window."],
       ["settings-closeToTrayCheckbox", "settings.help.closeToTray", "Minimizes to the system tray on close so unlock notifications keep running."],
@@ -979,11 +964,12 @@
       ["settings-notificationMonitorSelect", "settings.help.notificationMonitor", "Display used to show popups and capture achievement screenshots or clips."],
       ["settings-disableProgressCheckbox", "settings.help.disableProgress", "Hides mid-game toast reminders showing partial achievement progress (e.g. 12/50)."],
       ["settings-disablePlaytimeCheckbox", "settings.help.disablePlaytime", "Disables playtime reminder popups shown when starting or playing a game."],
+      ["settings-autoSaveBackupCheckbox", "settings.saveBackup.autoOnExitHint", "Runs Ludusavi save backup and cloud sync in the background right after a tracked game closes."],
       ["settings-disablePlatinumCheckbox", "settings.help.disablePlatinum", "Disables the celebratory 100% completion popup when all achievements unlock."],
       ["settings-showNotificationRarityPercentageCheckbox", "settings.help.showRarityPct", "Shows global unlock rarity percentages inside achievement notifications."],
       ["settings-enableTrophyModeCheckbox", "settings.help.enableTrophyMode", "Groups unlocks into Bronze/Silver/Gold tiers using the Rare profile instead of Main."],
       ["settings-useSanPresetCheckbox", "settings.help.useSanPreset", "Switches notifications from classic HTML presets to rich SAN themes (customized in Notification Studio)."],
-      ["settings-notificationClickRedirectCheckbox", "settings.help.notificationClickRedirect", "Clicking an on-screen popup opens the unlocked game or achievement inside Achievements."],
+      ["settings-notificationClickRedirectCheckbox", "settings.help.notificationClickRedirect", "Clicking an on-screen popup opens the unlocked game or achievement inside Novium."],
       ["settings-soundVolumeSlider", "settings.help.soundVolume", "Master playback level for unlock chimes (values above 100% boost quiet files)."],
       ["settings-presetDropdown", "settings.help.mainPreset", "Standard HTML/CSS popup layout used when SAN presets are turned off."],
       ["settings-sanPresetDropdown", "settings.help.mainSanPreset", "SAN theme used for standard unlocks when 'Use SAN notification presets' is active."],

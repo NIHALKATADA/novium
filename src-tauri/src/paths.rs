@@ -5,15 +5,24 @@ pub struct AppPaths {
     pub read_user_data_dir: PathBuf,
     pub write_user_data_dir: PathBuf,
     pub configs_dir: PathBuf,
+    pub write_configs_dir: PathBuf,
     pub ach_cache_dir: PathBuf,
+    pub write_ach_cache_dir: PathBuf,
+    pub write_schema_dir: PathBuf,
+    pub write_images_dir: PathBuf,
+    pub epic_tokens_read_path: PathBuf,
+    pub epic_tokens_write_path: PathBuf,
     pub preferences_read_path: PathBuf,
     pub preferences_write_path: PathBuf,
     pub ui_state_write_path: PathBuf,
     pub themes_user_dir: PathBuf,
+    pub write_themes_dir: PathBuf,
     pub themes_default_dir: PathBuf,
     pub presets_default_dir: PathBuf,
     pub sounds_default_dir: PathBuf,
     pub collections_path: PathBuf,
+    pub write_collections_path: PathBuf,
+    pub logs_dir: PathBuf,
 }
 
 fn resolve_bundled_dir(
@@ -61,12 +70,21 @@ pub fn resolve_app_paths(
     };
 
     let configs_dir = read_user_data_dir.join("configs");
+    let write_configs_dir = write_user_data_dir.join("configs");
     let ach_cache_dir = read_user_data_dir.join("ach_cache");
+    let write_ach_cache_dir = write_user_data_dir.join("ach_cache");
+    let write_schema_dir = write_user_data_dir.join("schema");
+    let write_images_dir = write_user_data_dir.join("images");
+    let epic_tokens_read_path = read_user_data_dir.join("epic_tokens.enc");
+    let epic_tokens_write_path = write_user_data_dir.join("epic_tokens.enc");
     let preferences_read_path = read_user_data_dir.join("preferences.json");
     let preferences_write_path = write_user_data_dir.join("preferences.json");
     let ui_state_write_path = write_user_data_dir.join("dashboard-ui-state.json");
     let themes_user_dir = read_user_data_dir.join("Themes");
+    let write_themes_dir = write_user_data_dir.join("Themes");
     let collections_path = read_user_data_dir.join("collections.json");
+    let write_collections_path = write_user_data_dir.join("collections.json");
+    let logs_dir = write_user_data_dir.join("logs");
 
     let themes_default_dir = resolve_bundled_dir(
         &resource_dir,
@@ -82,15 +100,24 @@ pub fn resolve_app_paths(
         read_user_data_dir,
         write_user_data_dir,
         configs_dir,
+        write_configs_dir,
         ach_cache_dir,
+        write_ach_cache_dir,
+        write_schema_dir,
+        write_images_dir,
+        epic_tokens_read_path,
+        epic_tokens_write_path,
         preferences_read_path,
         preferences_write_path,
         ui_state_write_path,
         themes_user_dir,
+        write_themes_dir,
         themes_default_dir,
         presets_default_dir,
         sounds_default_dir,
         collections_path,
+        write_collections_path,
+        logs_dir,
     }
 }
 

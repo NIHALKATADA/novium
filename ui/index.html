@@ -120,7 +120,7 @@
       })();
     </script>
 
-    <title>Achievements</title>
+    <title>Novium</title>
     <style>
       html,
       body {
@@ -362,133 +362,6 @@
       .achievement-progress {
         font-size: 0.85em;
         color: #888;
-      }
-
-      .settings-links {
-        display: flex;
-        flex-direction: column;
-        align-items: stretch;
-        gap: 8px;
-        margin: auto 0 0;
-        padding: 8px 0 0;
-        border-top: 1px solid var(--app-border-subtle);
-      }
-
-      .settings-link-btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 32px;
-        height: 32px;
-        padding: 0;
-        border: 1px solid var(--app-border-subtle);
-        border-radius: var(--app-radius-md);
-        background: var(--app-card-bg);
-        color: var(--app-text);
-        cursor: pointer;
-        transition:
-          border-color 120ms ease-out,
-          background-color 120ms ease-out,
-          color 120ms ease-out,
-          transform 100ms ease-out;
-      }
-
-      .settings-link-btn:hover:not(:disabled) {
-        border-color: color-mix(in srgb, var(--app-accent) 55%, var(--app-border-subtle));
-        background: var(--app-hover-bg);
-        color: var(--app-accent);
-      }
-
-      .settings-link-btn:active:not(:disabled) {
-        transform: scale(0.985);
-      }
-
-      .settings-link-btn:focus-visible {
-        outline: 2px solid var(--app-accent);
-        outline-offset: 2px;
-      }
-
-      .settings-link-btn svg {
-        width: 16px;
-        height: 16px;
-        flex: 0 0 auto;
-        fill: currentColor;
-      }
-
-      .settings-link-btn img {
-        width: 16px;
-        height: 16px;
-        display: block;
-      }
-
-      .settings-project-link-row {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-      }
-
-      .settings-changelogs-link-btn {
-        flex: 1;
-        width: auto;
-        min-width: 0;
-        height: 32px;
-        margin: 0;
-        padding: 0 12px;
-        font-size: 12px;
-        border: 1px solid var(--app-border-subtle);
-        background: var(--app-card-bg);
-        color: var(--settings-muted-text, var(--app-text));
-        text-align: center;
-      }
-
-      .settings-changelogs-link-btn.active {
-        color: var(--app-text);
-      }
-
-      .settings-changelogs-link-btn.active::after {
-        display: none;
-      }
-
-      .settings-store-link-btn {
-        width: 100%;
-        height: 32px;
-        padding: 0 12px;
-        border: 1px solid var(--app-border-subtle);
-        border-radius: var(--app-radius-md);
-        background: var(--app-card-bg);
-        overflow: hidden;
-        flex-direction: row;
-        align-items: center;
-        justify-content: flex-start;
-        gap: 8px;
-        margin-bottom: 0;
-      }
-
-      .settings-store-link-btn:hover:not(:disabled) {
-        border-color: color-mix(in srgb, var(--app-accent) 55%, var(--app-border-subtle));
-        background: var(--app-hover-bg);
-      }
-
-      .settings-store-link-btn img {
-        display: block;
-        width: 16px;
-        height: 16px;
-        flex: 0 0 16px;
-        object-fit: contain;
-        order: -1;
-      }
-
-      .settings-store-link-label {
-        flex: 1;
-        min-width: 0;
-        color: var(--app-text);
-        font-size: 12px;
-        font-weight: 500;
-        line-height: 1.2;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        text-align: left;
       }
 
       .settings-guide-link {
@@ -767,7 +640,7 @@
     <div id="titlebar" class="titlebar">
       <div class="titlebar-logo">
         <img id="appIcon" alt="App Icon" />
-        <span id="appTitle" class="titlebar-title">Achievements</span>
+        <span id="appTitle" class="titlebar-title">Novium</span>
       </div>
       <div class="titlebar-controls">
         <button id="settingsBtn" type="button" class="titlebar-button" aria-label="Settings">
@@ -840,16 +713,6 @@
           <h3 id="settingsTitle" class="settings-rail-title">
             Settings
           </h3>
-          <button
-            id="settingsDocsLink"
-            class="settings-guide-link"
-            type="button"
-            aria-label="Open Game Setup Guide"
-            title="Open Game Setup Guide"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm0 3.15a1.35 1.35 0 1 1-1.35 1.35A1.35 1.35 0 0 1 12 5.15Zm1.85 13.2h-3.7a.85.85 0 0 1 0-1.7h.6v-5h-.6a.85.85 0 0 1 0-1.7h2.45a.85.85 0 0 1 .85.85v5.85h.4a.85.85 0 1 1 0 1.7Z"/></svg>
-            <span data-i18n="settings.helpLink">Help</span>
-          </button>
           <button
             id="settingsAchievementEnabler"
             class="settings-guide-link"
@@ -959,56 +822,6 @@
             Logs
           </button>
           <div
-            class="settings-links"
-            role="group"
-            aria-label="Project links"
-            id="settingsProjectLinks"
-          >
-            <button
-              id="settingsGameBarStoreLink"
-              class="settings-link-btn settings-store-link-btn"
-              type="button"
-              aria-label="Open Achievements Overlay for Xbox Game Bar in Microsoft Store"
-              title="Open Achievements Overlay for Xbox Game Bar in Microsoft Store"
-            >
-              <span
-                id="settingsGameBarStoreLabel"
-                class="settings-store-link-label"
-                data-i18n="settings.gameBarStoreLabel"
-              >
-                Overlay for Xbox Game Bar
-              </span>
-              <img
-                src="assets/icons/store-link.svg"
-                alt=""
-                aria-hidden="true"
-              />
-            </button>
-            <div class="settings-project-link-row">
-              <button
-                id="settingsGithubLink"
-                class="settings-link-btn"
-                type="button"
-                aria-label="Open GitHub project page"
-                title="Open GitHub project page"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.19-.02-2.16-3.2.69-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.69.08-.69 1.15.08 1.75 1.18 1.75 1.18 1.02 1.76 2.68 1.25 3.33.96.1-.74.4-1.25.72-1.54-2.55-.29-5.22-1.28-5.22-5.69 0-1.26.45-2.29 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .96-.31 3.14 1.18a10.83 10.83 0 0 1 5.72 0c2.18-1.49 3.14-1.18 3.14-1.18.62 1.59.23 2.76.11 3.05.73.8 1.18 1.83 1.18 3.09 0 4.42-2.68 5.39-5.24 5.67.41.35.78 1.05.78 2.12 0 1.53-.01 2.76-.01 3.14 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
-              </button>
-              <button
-                id="tab-changelogs"
-                class="settings-tab settings-link-btn settings-changelogs-link-btn"
-                data-tab="changelogs"
-                data-i18n="settings.changelogs.tab"
-                type="button"
-                role="tab"
-                aria-selected="false"
-                aria-controls="changelogsTab"
-              >
-                Changelogs
-              </button>
-            </div>
-          </div>
-          <div
             id="settingsVersion"
             class="settings-version"
             aria-live="polite"
@@ -1117,6 +930,14 @@
                   >
                 </div>
                 <div class="checkbox-control">
+                  <input type="checkbox" id="settings-launchOnGameStartCheckbox" />
+                  <label
+                    for="settings-launchOnGameStartCheckbox"
+                    data-i18n="settings.launchOnGameStart"
+                    >Launch automatically when a game starts</label
+                  >
+                </div>
+                <div class="checkbox-control">
                   <input type="checkbox" id="settings-startMaximizedCheckbox" />
                   <label for="settings-startMaximizedCheckbox"
                     >Start maximized</label
@@ -1204,7 +1025,7 @@
                   </select>
                 </div>
                 <div id="settings-replayControls" hidden>
-                  <p class="settings-description" data-i18n="recordReplay.instructions">Enable the GPU overlay, Desktop Capture and Instant Replay yourself. For full clips, a buffer longer than before + after + 5 seconds is recommended. If less history is available, Achievements saves a shorter clip and may reduce the time after the notification to preserve the action before it. Settings are read automatically and are not changed.</p>
+                  <p class="settings-description" data-i18n="recordReplay.instructions">Enable the GPU overlay, Desktop Capture and Instant Replay yourself. For full clips, a buffer longer than before + after + 5 seconds is recommended. If less history is available, Novium saves a shorter clip and may reduce the time after the notification to preserve the action before it. Settings are read automatically and are not changed.</p>
                   <div class="settings-control">
                     <label for="settings-replayBefore" data-i18n="recordReplay.before">Seconds before the notification:</label>
                     <input id="settings-replayBefore" type="number" min="1" max="120" step="1" value="10">
@@ -1497,7 +1318,7 @@
                   data-i18n="settings.notificationClickNavigation.nativeWindowsAdminHint"
                 >
                   Native Windows notifications have limitations when
-                  Achievements runs as administrator.
+                  Novium runs as administrator.
                 </div>
               </details>
               <div class="settings-group-heading">Core Notifications</div>
@@ -3334,12 +3155,78 @@
           >
             <div class="settings-data-tab-inner settings-backup-layout">
               <div>
+                <h4 data-i18n="settings.saveBackup.title">Game Saves &amp; Cloud Sync</h4>
+                <p
+                  class="hint settings-data-tab-description"
+                  data-i18n="settings.saveBackup.description"
+                >
+                  Automatically back up game saves and sync with your cloud remote via Ludusavi.
+                </p>
+              </div>
+              <section class="settings-backup-card settings-save-backup-card">
+                <div class="settings-backup-card-copy">
+                  <h4 data-i18n="settings.saveBackup.cardTitle">Save Backup &amp; Cloud Sync</h4>
+                  <p id="settingsSaveBackupSummary" class="settings-save-backup-meta">
+                    Checking Ludusavi configuration…
+                  </p>
+                </div>
+                <div class="checkbox-control">
+                  <input
+                    type="checkbox"
+                    id="settings-autoSaveBackupCheckbox"
+                    checked
+                  />
+                  <label
+                    for="settings-autoSaveBackupCheckbox"
+                    data-i18n="settings.saveBackup.autoOnExit"
+                  >
+                    Back up saves automatically when a game closes
+                  </label>
+                </div>
+                <div class="settings-save-backup-actions">
+                  <button
+                    id="settingsSaveBackupAllBtn"
+                    type="button"
+                    data-i18n="settings.saveBackup.backupAll"
+                  >
+                    Back Up All Saves
+                  </button>
+                  <button
+                    id="settingsSaveCloudUploadBtn"
+                    type="button"
+                    data-i18n="settings.saveBackup.cloudUpload"
+                  >
+                    Upload to Cloud
+                  </button>
+                  <button
+                    id="settingsSaveCloudDownloadBtn"
+                    type="button"
+                    data-i18n="settings.saveBackup.cloudDownload"
+                  >
+                    Download from Cloud
+                  </button>
+                  <button
+                    id="settingsSaveBackupOpenFolderBtn"
+                    type="button"
+                    data-i18n="settings.saveBackup.openFolder"
+                  >
+                    Open Backups Folder
+                  </button>
+                </div>
+              </section>
+              <p
+                id="settingsSaveBackupStatus"
+                class="settings-data-status"
+                role="status"
+                aria-live="polite"
+              ></p>
+              <div>
                 <h4 data-i18n="settings.backup.title">Backup &amp; Restore</h4>
                 <p
                   class="hint settings-data-tab-description"
                   data-i18n="settings.backup.description"
                 >
-                  Move your complete Achievements profile to another
+                  Move your complete Novium profile to another
                   installation.
                 </p>
               </div>
@@ -3381,7 +3268,7 @@
                     class="hint"
                     data-i18n="settings.backup.restoreDescription"
                   >
-                    Replaces the current profile and restarts Achievements.
+                    Replaces the current profile and restarts Novium.
                     Missing save paths do not prevent restored cache data from
                     being shown.
                   </p>
@@ -4802,7 +4689,7 @@
             <div class="settings-tab-stack">
               <div class="settings-section">
                 <h4 id="platformGuideTitle">Setup, Platforms &amp; Features</h4>
-                <p id="platformGuideIntro" class="platform-guide-note">Quick reference for the current application. Open Help for the full setup guide; use the GitHub icon to open the project and read its README.</p>
+                <p id="platformGuideIntro" class="platform-guide-note">Quick reference for Novium setup, supported platforms, and features.</p>
                 <ul class="platform-guide-list">
                   <li id="platformGuideQuickTip1">Add folders containing local achievement state, launcher caches or installed ports in Settings → Folders. The achievement location may differ from the normal game-save folder.</li>
                   <li id="platformGuideQuickTip2">
@@ -5329,13 +5216,13 @@
                 <details class="platform-guide-item">
                   <summary id="platformGuideEnablerSummary">Achievement Enabler</summary>
                   <ul class="platform-guide-list">
-                    <li id="platformGuideEnablerInfo">Open Achievement Enabler below Help. Approve the download into AppData, install the required adapters there, then select the game folder and follow the script prompts.</li>
+                    <li id="platformGuideEnablerInfo">Open Achievement Enabler from the Settings sidebar. Approve the download into AppData, install the required adapters there, then select the game folder and follow the script prompts.</li>
                     <li id="platformGuideEnablerAccount">Steam and Ubisoft require a throwaway Steam username on the first line and its password on the second line of dummy_account.txt. EA, Epic and GOG do not require this file.</li>
                     <li><code>%SystemDrive%\steamcmd\_AchievementEnabler\dummy_account.txt</code></li>
                     <li id="platformGuideEnablerRune">For RUNE releases, restore the original Steam DLL before setup, in this order:</li>
                     <li><code>steam_api64.dll → steam_api64.rune</code></li>
                     <li><code>steam_api64.rne → steam_api64.dll</code></li>
-                    <li id="platformGuideEnablerSupport">Achievement Enabler remains an external project. Report script or adapter issues to its own GitHub repository, not to Achievements.</li>
+                    <li id="platformGuideEnablerSupport">Achievement Enabler remains an external project. Report script or adapter issues to its own GitHub repository, not to Novium.</li>
                     <li><button type="button" class="documentation-external-link" onclick="openSettingsExternalUrl('https://github.com/Roschach96/Achievement-Enabler/issues')">Achievement Enabler · GitHub</button></li>
                   </ul>
                 </details>
@@ -5573,7 +5460,7 @@
                     <li id="platformGuideNotificationsInfo">Notifications supports animated presets, Native Windows and optional Xbox Game Bar delivery. Progress can use the default style or Achievements/SAN presets. Global and per-game progress mute apply to every delivery method.</li>
                     <li id="platformGuideMonitorInfo">Choose the monitor in Notifications → Notification Toggles for animated notifications, screenshots and recordings. If disconnected, the first available monitor is used until the chosen one returns. Native Windows placement is controlled by Windows.</li>
                     <li id="platformGuideCaptureInfo">Achievements Recorder supports 30 FPS, 60 FPS or Unlocked and 10–30 second clips, split before and after the unlock. Notification scale, timing and position offsets are configured per notification profile.</li>
-                    <li><strong>NVIDIA Instant Replay / AMD Instant Replay:</strong> <span data-i18n="recordReplay.instructions">Enable the GPU overlay, Desktop Capture and Instant Replay yourself. For full clips, a buffer longer than before + after + 5 seconds is recommended. If less history is available, Achievements saves a shorter clip and may reduce the time after the notification to preserve the action before it. Settings are read automatically and are not changed.</span></li>
+                    <li><strong>NVIDIA Instant Replay / AMD Instant Replay:</strong> <span data-i18n="recordReplay.instructions">Enable the GPU overlay, Desktop Capture and Instant Replay yourself. For full clips, a buffer longer than before + after + 5 seconds is recommended. If less history is available, Novium saves a shorter clip and may reduce the time after the notification to preserve the action before it. Settings are read automatically and are not changed.</span></li>
                     <li data-i18n="recordReplay.format">Resolution, FPS, audio and HDR follow the GPU recorder settings. Clips are trimmed without re-encoding; the exact cut depends on keyframes. The GPU recorder must capture the same monitor as notifications.</li>
                     <li id="platformGuideCustomisationInfo">Customisation edits application themes and Achievements/SAN notification presets with live previews. Disable Compact Mode in Advanced → Tweaks to expand Settings sections.</li>
                   </ul>
@@ -5776,43 +5663,6 @@
                   No platform statistics are available.
                 </p>
               </section>
-            </div>
-          </div>
-          <div
-            id="changelogsTab"
-            class="tab-content settings-data-tab"
-            role="tabpanel"
-            aria-labelledby="tab-changelogs"
-            hidden
-          >
-            <div class="settings-data-tab-inner">
-              <div class="settings-data-tab-header">
-                <div>
-                  <h4 data-i18n="settings.changelogs.title">
-                    Release Changelogs
-                  </h4>
-                  <p
-                    class="hint settings-data-tab-description"
-                    data-i18n="settings.changelogs.description"
-                  >
-                    Release notes published for this project on GitHub.
-                  </p>
-                </div>
-                <button
-                  id="settingsChangelogsRefreshBtn"
-                  type="button"
-                  data-i18n="settings.changelogs.refresh"
-                >
-                  Refresh
-                </button>
-              </div>
-              <div
-                id="settingsChangelogsStatus"
-                class="settings-data-status"
-                role="status"
-                aria-live="polite"
-              ></div>
-              <div id="settingsChangelogsList" class="changelog-list"></div>
             </div>
           </div>
           <div
@@ -6533,7 +6383,7 @@
               class="fa-solid fa-trophy ms-card-title-ico"
               aria-hidden="true"
             ></i>
-            <h2 class="ms-card-title" data-i18n="appTitle">Achievements</h2>
+            <h2 class="ms-card-title">Achievements</h2>
           </div>
         </div>
         <div id="achievementsHeader" class="ach-header" style="display: none">
@@ -6737,7 +6587,7 @@
         id="dashboardPanel"
         role="dialog"
         aria-modal="true"
-        aria-label="Achievements"
+        aria-label="Novium"
         data-i18n-aria-label="appTitle"
       >
         <div id="dashboardHeader">
@@ -6768,7 +6618,11 @@
                 >
               </span>
             </span>
-            <span class="dashboard-stat">
+            <span
+              class="dashboard-stat"
+              id="dashboardAverageStat"
+              title="Avg. achievement completion across played games (excludes untouched games)"
+            >
               <span class="dashboard-stat-icon" aria-hidden="true">
                 <i class="fa-solid fa-chart-simple fa-icon"></i>
                 <span class="fa-fallback">▥</span>
@@ -6777,8 +6631,26 @@
                 <strong id="dashboardAverageTotal">—</strong>
                 <span
                   id="dashboardAverageLabel"
-                  data-i18n="dashboard.stats.averageCompletion"
-                  >Avg. Completion</span
+                  data-i18n="dashboard.stats.playedAchievementCompletion"
+                  >Played Ach.</span
+                >
+              </span>
+            </span>
+            <span
+              class="dashboard-stat"
+              id="dashboardGameCompletionStat"
+              title="Played games with story marked finished (excludes untouched 0m games)"
+            >
+              <span class="dashboard-stat-icon" aria-hidden="true">
+                <i class="fa-solid fa-check fa-icon"></i>
+                <span class="fa-fallback">✓</span>
+              </span>
+              <span class="dashboard-stat-copy">
+                <strong id="dashboardGameCompletionTotal">—</strong>
+                <span
+                  id="dashboardGameCompletionLabel"
+                  data-i18n="dashboard.stats.playedGamesFinished"
+                  >Finished</span
                 >
               </span>
             </span>
@@ -6974,13 +6846,44 @@
               </details>
 
               <div class="dashboard-platform-control">
-                <i class="fa-solid fa-desktop fa-icon" aria-hidden="true"></i>
-                <span class="fa-fallback" aria-hidden="true">▣</span>
+                <details
+                  id="dashboardPlatformMenu"
+                  class="dashboard-sort-menu dashboard-platform-menu"
+                >
+                  <summary
+                    aria-label="Platform"
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                    title="Platform: All"
+                  >
+                    <i class="fa-solid fa-desktop fa-icon" aria-hidden="true"></i>
+                    <span class="fa-fallback" aria-hidden="true">▣</span>
+                    <span id="dashboardPlatformSummaryText">Platform: All</span>
+                    <i
+                      class="fa-solid fa-chevron-down fa-icon dashboard-sort-chevron"
+                      aria-hidden="true"
+                    ></i>
+                    <span
+                      class="fa-fallback dashboard-sort-chevron"
+                      aria-hidden="true"
+                      >⌄</span
+                    >
+                  </summary>
+                  <div
+                    id="dashboardPlatformOptions"
+                    role="menu"
+                    aria-label="Platform"
+                  ></div>
+                </details>
                 <select
                   id="dashboardPlatformFilter"
-                  class="dashboard-platform-filter"
+                  class="dashboard-platform-filter dashboard-platform-filter-native"
                   aria-label="Platform"
                   title="Platform"
+                  tabindex="-1"
+                  aria-hidden="true"
+                  hidden
+                  disabled
                 >
                   <option value="all">Platform: All</option>
                 </select>
@@ -7166,7 +7069,18 @@
         >
           Edit
         </button>
+        <button
+          id="dashboardMenuMarkFinished"
+          class="dash-menu-item"
+          type="button"
+          role="menuitem"
+          data-action="toggle-finished"
+        >
+          Mark as Finished
+        </button>
         <button id="dashboardMenuFindExecutable" class="dash-menu-item" type="button" data-action="find-executable" data-i18n="executableFinder.menu">Find Executable</button>
+        <button id="dashboardMenuBackupSaves" class="dash-menu-item" type="button" data-action="backup-saves" data-i18n="saveBackup.menuBackup">Back Up Saves</button>
+        <button id="dashboardMenuRestoreSaves" class="dash-menu-item" type="button" data-action="restore-saves" data-i18n="saveBackup.menuRestore">Restore Saves</button>
         <button
           id="dashboardMenuLanguages"
           class="dash-menu-item"
@@ -7607,10 +7521,10 @@
     >
       <div class="modal-content profile-restore-onboarding-modal">
         <h3 data-i18n="profileRestore.onboarding.title">
-          Welcome to Achievements
+          Welcome to Novium
         </h3>
         <p data-i18n="profileRestore.onboarding.message">
-          Restore an existing Achievements profile or continue setting up this
+          Restore an existing Novium profile or continue setting up this
           installation as a new device.
         </p>
         <p
@@ -7634,16 +7548,6 @@
             data-i18n="profileRestore.onboarding.newDevice"
           >
             Set Up as New Device
-          </button>
-          <button
-            id="profileRestoreOnboardingHelpBtn"
-            class="profile-restore-help-button"
-            type="button"
-            aria-label="Configs Setup Guide"
-            title="Configs Setup Guide"
-          >
-            <img src="assets/icons/docs-info.svg" alt="" aria-hidden="true" />
-            <span data-i18n="settings.helpLink">Help</span>
           </button>
         </div>
         <p
@@ -8031,6 +7935,7 @@
             applyDashboard3dEffects(prefs?.dashboard3dEffects);
             hydrateOverlayOpacity(prefs?.overlayOpacity);
             hydrateOverlayBackgroundTransparency(prefs?.overlayBackgroundTransparency);
+            window.__syncFinishedGameBadges?.();
             return window.__preferencesCache;
           } catch (err) {
             console.error(
@@ -8325,7 +8230,7 @@
         );
         const fallbackBox = document.getElementById("embeddedCoverEditor");
         const fallbackIcon = new URL(
-          "./assets/achievements-logo.png",
+          "./assets/novium-logo.png",
           window.location.href,
         ).toString();
         const steamGridUrlCache = new Map();
@@ -9441,7 +9346,7 @@
         const stillSelected = () =>
           requestSeq === mainHeroHeaderRequestSeq && !isStaleSelection();
         const fallback = new URL(
-          "./assets/achievements-logo.png",
+          "./assets/novium-wallpaper.png",
           window.location.href,
         ).toString();
         heroImg.onerror = null;
@@ -13142,11 +13047,6 @@
       }
 
       let cachedAppVersion = "";
-      const SETTINGS_GITHUB_URL = "https://github.com/PSerban93/Achievements";
-      const SETTINGS_GAME_BAR_STORE_URL =
-        "https://apps.microsoft.com/detail/9P78L5ZXH06D";
-      const SETTINGS_DOCS_URL =
-        "https://pserban93.github.io/Achievements-Docs/";
 
       async function openSettingsExternalUrl(url) {
         if (!url) return;
@@ -13171,52 +13071,6 @@
         }
       }
 
-      function refreshSettingsProjectLinksText() {
-        const linksGroup = document.getElementById("settingsProjectLinks");
-        if (linksGroup) {
-          const groupLabel = tUi("settings.projectLinks", "Project links");
-          linksGroup.setAttribute("aria-label", groupLabel);
-        }
-
-        const githubBtn = document.getElementById("settingsGithubLink");
-        if (githubBtn) {
-          const githubLabel = tUi(
-            "settings.githubLink",
-            "Open GitHub project page",
-          );
-          githubBtn.title = githubLabel;
-          githubBtn.setAttribute("aria-label", githubLabel);
-        }
-
-        const gameBarStoreBtn = document.getElementById(
-          "settingsGameBarStoreLink",
-        );
-        if (gameBarStoreBtn) {
-          const gameBarStoreLabel = tUi(
-            "settings.gameBarStoreLink",
-            "Open Achievements Overlay for Xbox Game Bar in Microsoft Store",
-          );
-          gameBarStoreBtn.title = gameBarStoreLabel;
-          gameBarStoreBtn.setAttribute("aria-label", gameBarStoreLabel);
-          const visibleLabel = document.getElementById(
-            "settingsGameBarStoreLabel",
-          );
-          if (visibleLabel) {
-            visibleLabel.textContent = tUi(
-              "settings.gameBarStoreLabel",
-              "Overlay for Xbox Game Bar",
-            );
-          }
-        }
-
-        const docsBtn = document.getElementById("settingsDocsLink");
-        if (docsBtn) {
-          const docsLabel = tUi("settings.docsLink", "Configs Setup Guide");
-          docsBtn.title = docsLabel;
-          docsBtn.setAttribute("aria-label", docsLabel);
-        }
-      }
-
       function bindSettingsProjectLinks() {
         const enablerBtn = document.getElementById("settingsAchievementEnabler");
         if (enablerBtn && enablerBtn.dataset.bound !== "1") {
@@ -13229,33 +13083,6 @@
             }
           });
         }
-        const githubBtn = document.getElementById("settingsGithubLink");
-        if (githubBtn && githubBtn.dataset.bound !== "1") {
-          githubBtn.dataset.bound = "1";
-          githubBtn.addEventListener("click", () => {
-            void openSettingsExternalUrl(SETTINGS_GITHUB_URL);
-          });
-        }
-
-        const gameBarStoreBtn = document.getElementById(
-          "settingsGameBarStoreLink",
-        );
-        if (gameBarStoreBtn && gameBarStoreBtn.dataset.bound !== "1") {
-          gameBarStoreBtn.dataset.bound = "1";
-          gameBarStoreBtn.addEventListener("click", () => {
-            void openSettingsExternalUrl(SETTINGS_GAME_BAR_STORE_URL);
-          });
-        }
-
-        const docsBtn = document.getElementById("settingsDocsLink");
-        if (docsBtn && docsBtn.dataset.bound !== "1") {
-          docsBtn.dataset.bound = "1";
-          docsBtn.addEventListener("click", () => {
-            void openSettingsExternalUrl(SETTINGS_DOCS_URL);
-          });
-        }
-
-        refreshSettingsProjectLinksText();
       }
 
       function refreshSettingsVersionText() {
@@ -13332,7 +13159,6 @@
         renderSchemaLanguageSelection(getCachedPreferences());
         bindSchemaLanguageSelectionEvents();
         bindSettingsProjectLinks();
-        renderSettingsChangelogs();
         refreshSettingsLogsText();
         refreshSettingsStatsText();
         window.refreshDashboardCollectionLabels?.();
@@ -15204,10 +15030,12 @@
 
       window.addEventListener("DOMContentLoaded", async () => {
         try {
-          const prefs = await loadPreferencesFromDisk();
+          const [prefs, , configsRaw] = await Promise.all([
+            loadPreferencesFromDisk(),
+            syncBlacklistList(),
+            window.api.loadConfigs(),
+          ]);
           applyShowBlacklistPreference(prefs?.showBlacklistedGames);
-          await syncBlacklistList();
-          const configsRaw = await window.api.loadConfigs();
           const configs = normalizeConfigList(configsRaw);
           cacheConfigMeta(configs);
           rememberCoverNamesFromList(configs);
@@ -17067,72 +16895,78 @@
         }
       }
 
-      let __epicStatusSyncActive = false;
+      let __epicStatusSyncPromise = null;
 
       async function syncEpicOfficialAccountStatus() {
-        if (__epicStatusSyncActive) return null;
-        __epicStatusSyncActive = true;
-        let status = { connected: false, configured: false };
-        try {
-          const statusEl = document.getElementById(
-            "settings-epicOfficialAccountStatus",
-          );
-          const connectBtn = document.getElementById(
-            "settings-epicOfficialConnectBtn",
-          );
-          const disconnectBtn = document.getElementById(
-            "settings-epicOfficialDisconnectBtn",
-          );
-          const importLibraryBtn = document.getElementById(
-            "settings-epicOfficialImportLibraryBtn",
-          );
-          if (!statusEl || !window.api?.getEpicOfficialStatus) return null;
-
-          status = await window.api.getEpicOfficialStatus();
-
-          if (status.connected) {
-            const label =
-              String(status.displayName || "").trim() ||
-              String(status.accountId || "").trim();
-            statusEl.textContent = tUiFmt(
-              "settings.epicOfficialAccount.connected",
-              { account: label },
-              `Connected: ${label}`,
+        if (__epicStatusSyncPromise) return __epicStatusSyncPromise;
+        const statusEl = document.getElementById(
+          "settings-epicOfficialAccountStatus",
+        );
+        if (!statusEl || !window.api?.getEpicOfficialStatus) return null;
+        const pending = (async () => {
+          let status = { connected: false, configured: false };
+          try {
+            const connectBtn = document.getElementById(
+              "settings-epicOfficialConnectBtn",
             );
-          } else if (status.configured === false) {
-            statusEl.textContent = tUi(
-              "settings.epicOfficialAccount.notConfigured",
-              "Epic OAuth client is not configured.",
+            const disconnectBtn = document.getElementById(
+              "settings-epicOfficialDisconnectBtn",
             );
-          } else {
-            statusEl.textContent = tUi(
-              "settings.epicOfficialAccount.notConnected",
-              "Not connected.",
+            const importLibraryBtn = document.getElementById(
+              "settings-epicOfficialImportLibraryBtn",
             );
-          }
-          statusEl.dataset.dsConnected = status.connected ? "1" : "0";
 
-          if (connectBtn) {
-            connectBtn.disabled =
-              status.connected || status.configured === false;
+            status = await window.api.getEpicOfficialStatus();
+
+            if (status.connected) {
+              const label =
+                String(status.displayName || "").trim() ||
+                String(status.accountId || "").trim();
+              statusEl.textContent = tUiFmt(
+                "settings.epicOfficialAccount.connected",
+                { account: label },
+                `Connected: ${label}`,
+              );
+            } else if (status.configured === false) {
+              statusEl.textContent = tUi(
+                "settings.epicOfficialAccount.notConfigured",
+                "Epic OAuth client is not configured.",
+              );
+            } else {
+              statusEl.textContent = tUi(
+                "settings.epicOfficialAccount.notConnected",
+                "Not connected.",
+              );
+            }
+            statusEl.dataset.dsConnected = status.connected ? "1" : "0";
+
+            if (connectBtn) {
+              connectBtn.disabled =
+                status.connected || status.configured === false;
+            }
+            if (disconnectBtn) {
+              disconnectBtn.disabled = !status.connected;
+            }
+            if (importLibraryBtn) {
+              importLibraryBtn.disabled = !status.connected;
+            }
+            return status;
+          } catch (err) {
+            status = {
+              connected: false,
+              configured: false,
+              error: err?.message || String(err),
+            };
+            return status;
           }
-          if (disconnectBtn) {
-            disconnectBtn.disabled = !status.connected;
+        })();
+        __epicStatusSyncPromise = pending;
+        pending.finally(() => {
+          if (__epicStatusSyncPromise === pending) {
+            __epicStatusSyncPromise = null;
           }
-          if (importLibraryBtn) {
-            importLibraryBtn.disabled = !status.connected;
-          }
-          return status;
-        } catch (err) {
-          status = {
-            connected: false,
-            configured: false,
-            error: err?.message || String(err),
-          };
-          return status;
-        } finally {
-          __epicStatusSyncActive = false;
-        }
+        });
+        return pending;
       }
 
       function applyRareNotificationPreferences(prefs = {}) {
@@ -17535,6 +17369,10 @@
             "settings-disablePlaytimeCheckbox",
           );
           if (cb) cb.checked = prefs.disablePlaytime;
+        }
+        {
+          const cb = document.getElementById("settings-autoSaveBackupCheckbox");
+          if (cb) cb.checked = prefs?.autoSaveBackupOnExit !== false;
         }
         {
           const cb = document.getElementById("settings-disableUpdateCheckbox");
@@ -18133,6 +17971,7 @@
           if (epicOfficialConnectBtn && !epicOfficialConnectBtn.dataset.bound) {
             epicOfficialConnectBtn.dataset.bound = "1";
             epicOfficialConnectBtn.addEventListener("click", async () => {
+              epicOfficialConnectBtn.disabled = true;
               const statusEl = document.getElementById(
                 "settings-epicOfficialAccountStatus",
               );
@@ -18142,29 +17981,48 @@
                   "Connecting...",
                 );
               }
-              const result = await window.api.connectEpicOfficial();
-              if (!result?.success) {
-                showNotification(
-                  result?.error ||
-                    tUi(
-                      "settings.epicOfficialAccount.connectFailed",
-                      "Epic connection failed.",
-                    ),
-                  "#f44336",
-                );
-              } else if (window.api?.importEpicOfficialLibrary) {
-                try {
-                  const importResult =
-                    await window.api.importEpicOfficialLibrary();
-                  if (importResult?.success) {
-                    showNotification(
-                      getEpicOfficialImportMessage(importResult),
-                      importResult?.partial ? "#FFC107" : "#4CAF50",
+              try {
+                const result = await window.api.connectEpicOfficial();
+                if (!result?.success) {
+                  showNotification(
+                    result?.error ||
+                      tUi(
+                        "settings.epicOfficialAccount.connectFailed",
+                        "Epic connection failed.",
+                      ),
+                    "#f44336",
+                  );
+                } else if (window.api?.importEpicOfficialLibrary) {
+                  if (statusEl) {
+                    statusEl.textContent = tUi(
+                      "settings.epicOfficialAccount.importing",
+                      "Importing library...",
                     );
-                    if (typeof reloadConfigsDropdown === "function") {
-                      await reloadConfigsDropdown(true).catch(() => {});
+                  }
+                  try {
+                    const importResult =
+                      await window.api.importEpicOfficialLibrary();
+                    if (importResult?.success) {
+                      showNotification(
+                        getEpicOfficialImportMessage(importResult),
+                        importResult?.partial ? "#FFC107" : "#4CAF50",
+                      );
+                      if (typeof reloadConfigsDropdown === "function") {
+                        await reloadConfigsDropdown(true).catch(() => {});
+                      }
+                      if (typeof window.refreshFoldersList === "function") {
+                        window.refreshFoldersList();
+                      }
+                    } else {
+                      showNotification(
+                        tUi(
+                          "settings.epicOfficialAccount.importFailedAfterConnect",
+                          "Epic connected, but library import failed. Retry with Import Epic Library.",
+                        ),
+                        "#FFC107",
+                      );
                     }
-                  } else {
+                  } catch (err) {
                     showNotification(
                       tUi(
                         "settings.epicOfficialAccount.importFailedAfterConnect",
@@ -18173,17 +18031,11 @@
                       "#FFC107",
                     );
                   }
-                } catch (err) {
-                  showNotification(
-                    tUi(
-                      "settings.epicOfficialAccount.importFailedAfterConnect",
-                      "Epic connected, but library import failed. Retry with Import Epic Library.",
-                    ),
-                    "#FFC107",
-                  );
                 }
+              } finally {
+                epicOfficialConnectBtn.disabled = false;
+                await syncEpicOfficialAccountStatus();
               }
-              await syncEpicOfficialAccountStatus();
             });
           }
 
@@ -18247,8 +18099,10 @@
                   ),
                   "#f44336",
                 );
+              } finally {
+                epicOfficialImportLibraryBtn.disabled = false;
+                await syncEpicOfficialAccountStatus();
               }
-              await syncEpicOfficialAccountStatus();
             });
           }
 
@@ -18732,6 +18586,32 @@
           );
         }
 
+        const launchOnGameEl = document.getElementById(
+          "settings-launchOnGameStartCheckbox",
+        );
+        if (launchOnGameEl) {
+          let initialWatch = await window.api
+            .getLaunchOnGameStart?.()
+            .catch(() => null);
+          if (initialWatch === null || initialWatch === undefined) {
+            initialWatch = !!prefs.launchOnGameStart;
+          }
+          launchOnGameEl.checked = !!initialWatch;
+          launchOnGameEl.addEventListener("change", async (e) => {
+            const on = e.target.checked === true;
+            try {
+              const ok = await window.api.setLaunchOnGameStart?.(on);
+              if (!ok) throw new Error("setLaunchOnGameStart failed");
+            } catch {
+              launchOnGameEl.checked = !on;
+              showNotification(
+                tUi("alert.autoStartUpdateFailed", "Could not update game auto-launch setting."),
+                "#f44336",
+              );
+            }
+          });
+        }
+
         const showHiddenDescEl = document.getElementById(
           "settings-showHiddenDescription",
         );
@@ -18927,7 +18807,7 @@
               `Playtime: ${formatPlaytimeLabel(payload.totalMs)}`,
             );
           }
-          if (lastPlayedLabel) {
+          if (lastPlayedLabel && Number(payload.updatedAt) > 0) {
             lastPlayedLabel.textContent = tUiFmt(
               "achStatsLastPlayedFmt",
               { value: formatLastPlayed(payload.updatedAt) },
@@ -20069,9 +19949,6 @@
       }
 
       const SETTINGS_LOG_MAX_LINES = 2000;
-      let settingsChangelogsLoaded = false;
-      let settingsChangelogsLoading = false;
-      let settingsChangelogReleases = [];
       let settingsLogsSources = [];
       let settingsLogsLines = [];
       let settingsLogsActive = false;
@@ -20326,133 +20203,6 @@
         settingsStatsLoadSequence += 1;
       }
 
-      function formatChangelogDate(value) {
-        const parsed = new Date(value || "");
-        if (!Number.isFinite(parsed.getTime())) return "";
-        try {
-          return new Intl.DateTimeFormat(undefined, {
-            year: "numeric",
-            month: "long",
-            day: "numeric",
-          }).format(parsed);
-        } catch {
-          return parsed.toLocaleDateString();
-        }
-      }
-
-      function renderSettingsChangelogs() {
-        const list = document.getElementById("settingsChangelogsList");
-        if (!list) return;
-        const fragment = document.createDocumentFragment();
-        for (const release of settingsChangelogReleases) {
-          const article = document.createElement("article");
-          article.className = "changelog-release";
-
-          const header = document.createElement("div");
-          header.className = "changelog-release-header";
-          const headingWrap = document.createElement("div");
-          const title = document.createElement("h5");
-          title.className = "changelog-release-title";
-          title.textContent = release.name || release.tag || "";
-          const meta = document.createElement("div");
-          meta.className = "changelog-release-meta";
-          const kind = release.prerelease
-            ? tUi("settings.changelogs.prerelease", "Pre-release")
-            : tUi("settings.changelogs.stable", "Stable release");
-          const date = formatChangelogDate(release.publishedAt);
-          meta.textContent = [release.tag, kind, date]
-            .filter(Boolean)
-            .join(" · ");
-          headingWrap.append(title, meta);
-          header.appendChild(headingWrap);
-
-          if (release.url) {
-            const openButton = document.createElement("button");
-            openButton.type = "button";
-            openButton.textContent = tUi(
-              "settings.changelogs.openRelease",
-              "Open on GitHub",
-            );
-            openButton.addEventListener("click", () => {
-              void openSettingsExternalUrl(release.url);
-            });
-            header.appendChild(openButton);
-          }
-
-          const body = document.createElement("div");
-          body.className = "changelog-release-body";
-          body.textContent =
-            release.body ||
-            tUi("settings.changelogs.noNotes", "No release notes provided.");
-          article.append(header, body);
-          fragment.appendChild(article);
-        }
-        list.replaceChildren(fragment);
-      }
-
-      async function loadSettingsChangelogs(force = false) {
-        if (settingsChangelogsLoading) return;
-        if (settingsChangelogsLoaded && !force) {
-          renderSettingsChangelogs();
-          return;
-        }
-        const refreshButton = document.getElementById(
-          "settingsChangelogsRefreshBtn",
-        );
-        settingsChangelogsLoading = true;
-        if (refreshButton) refreshButton.disabled = true;
-        setSettingsDataStatus(
-          "settingsChangelogsStatus",
-          tUi("settings.changelogs.loading", "Loading release notes…"),
-        );
-        try {
-          const result = await window.api?.getChangelogs?.({ force });
-          if (!result?.ok) {
-            throw new Error(
-              result?.error ||
-                tUi(
-                  "settings.changelogs.loadFailed",
-                  "Could not load release notes.",
-                ),
-            );
-          }
-          settingsChangelogReleases = Array.isArray(result.releases)
-            ? result.releases
-            : [];
-          settingsChangelogsLoaded = true;
-          renderSettingsChangelogs();
-          if (!settingsChangelogReleases.length) {
-            setSettingsDataStatus(
-              "settingsChangelogsStatus",
-              tUi("settings.changelogs.empty", "No releases were found."),
-            );
-          } else if (result.stale) {
-            setSettingsDataStatus(
-              "settingsChangelogsStatus",
-              tUi(
-                "settings.changelogs.offline",
-                "GitHub is unavailable. Showing the last cached release notes.",
-              ),
-            );
-          } else {
-            setSettingsDataStatus("settingsChangelogsStatus", "");
-          }
-        } catch (error) {
-          setSettingsDataStatus(
-            "settingsChangelogsStatus",
-            error?.message ||
-              tUi(
-                "settings.changelogs.loadFailed",
-                "Could not load release notes.",
-              ),
-            true,
-          );
-        } finally {
-          settingsChangelogsLoading = false;
-          if (refreshButton) refreshButton.disabled = false;
-        }
-      }
-
       function getSettingsLogSourceLabel(sourceId) {
         const source = settingsLogsSources.find(
           (entry) => entry.id === sourceId,
@@ -20606,14 +20356,6 @@
       }
 
       function bindSettingsDataTabs() {
-        const refresh = document.getElementById("settingsChangelogsRefreshBtn");
-        if (refresh && refresh.dataset.bound !== "1") {
-          refresh.dataset.bound = "1";
-          refresh.addEventListener("click", () => {
-            void loadSettingsChangelogs(true);
-          });
-        }
-
         const sourceSelect = document.getElementById(
           "settingsLogsSourceSelect",
         );
@@ -21036,12 +20778,12 @@
         const activeSettingsTab = document
           .querySelector(".settings-tab.active")
           ?.getAttribute("data-tab");
-        if (activeSettingsTab === "changelogs") {
-          void loadSettingsChangelogs();
-        } else if (activeSettingsTab === "logs") {
+        if (activeSettingsTab === "logs") {
           void activateSettingsLogs();
         } else if (activeSettingsTab === "stats") {
           activateSettingsStats();
+        } else if (activeSettingsTab === "backupRestore") {
+          void refreshSaveBackupSettingsPanel();
         }
       }
 
@@ -21309,11 +21051,11 @@
           ),
           message: tUi(
             "settings.backup.restoreConfirmMessage",
-            "The current Achievements profile will be replaced by this backup.",
+            "The current Novium profile will be replaced by this backup.",
           ),
           detail: tUi(
             "settings.backup.restoreConfirmDetail",
-            "Achievements will restart. Notifications remain suppressed while the backup is applied.",
+            "Novium will restart. Notifications remain suppressed while the backup is applied.",
           ),
           notesTitle: tUi("settings.backup.previewTitle", "Backup contents"),
           notes: buildProfileBackupPreviewNotes(selected.preview),
@@ -21453,6 +21195,208 @@
         }
       });
 
+      const settingsSaveBackupSummary = document.getElementById("settingsSaveBackupSummary");
+      const settingsSaveBackupStatus = document.getElementById("settingsSaveBackupStatus");
+      const settingsAutoSaveBackupCheckbox = document.getElementById("settings-autoSaveBackupCheckbox");
+      const settingsSaveBackupAllBtn = document.getElementById("settingsSaveBackupAllBtn");
+      const settingsSaveCloudUploadBtn = document.getElementById("settingsSaveCloudUploadBtn");
+      const settingsSaveCloudDownloadBtn = document.getElementById("settingsSaveCloudDownloadBtn");
+      const settingsSaveBackupOpenFolderBtn = document.getElementById("settingsSaveBackupOpenFolderBtn");
+      let saveBackupActionBusy = false;
+      let saveBackupActiveBtn = null;
+
+      function setSaveBackupButtonsBusy(busy, installed = true, cloudReady = true, activeBtn = null) {
+        saveBackupActionBusy = busy;
+        saveBackupActiveBtn = busy ? (activeBtn || saveBackupActiveBtn) : null;
+        const buttons = [
+          [settingsSaveBackupAllBtn, !installed],
+          [settingsSaveCloudUploadBtn, !installed || !cloudReady],
+          [settingsSaveCloudDownloadBtn, !installed || !cloudReady],
+        ];
+        for (const [btn, disabledState] of buttons) {
+          if (!btn) continue;
+          btn.disabled = busy || disabledState;
+          if (busy && btn === saveBackupActiveBtn) {
+            btn.setAttribute("aria-busy", "true");
+          } else {
+            btn.removeAttribute("aria-busy");
+          }
+        }
+        if (settingsSaveBackupOpenFolderBtn) settingsSaveBackupOpenFolderBtn.disabled = !installed;
+      }
+
+      async function refreshSaveBackupSettingsPanel() {
+        if (!window.api?.getSaveBackupStatus) return;
+        try {
+          const st = await window.api.getSaveBackupStatus();
+          if (settingsAutoSaveBackupCheckbox) {
+            settingsAutoSaveBackupCheckbox.checked = st?.autoSaveBackupOnExit !== false;
+          }
+          if (!st?.installed) {
+            if (settingsSaveBackupSummary) {
+              settingsSaveBackupSummary.textContent = tUi(
+                "settings.saveBackup.notInstalled",
+                "Ludusavi was not detected on this PC.",
+              );
+            }
+            setSaveBackupButtonsBusy(false, false, false);
+            return;
+          }
+          const backedUpCount = st.localBackups && typeof st.localBackups === "object"
+            ? Object.keys(st.localBackups).length
+            : 0;
+          const cloudReady = !!(st.cloudSynchronize && st.cloudRemote);
+          const parts = [
+            st.version || "Ludusavi",
+            st.backupPath ? `Folder: ${st.backupPath}` : "",
+            cloudReady ? `Cloud: ${st.cloudRemote}` : "Cloud: Not configured",
+            `${backedUpCount} backed-up game${backedUpCount === 1 ? "" : "s"}`,
+          ].filter(Boolean);
+          if (settingsSaveBackupSummary) {
+            settingsSaveBackupSummary.textContent = parts.join(" · ");
+          }
+          setSaveBackupButtonsBusy(saveBackupActionBusy, true, cloudReady);
+        } catch (err) {
+          if (settingsSaveBackupSummary) {
+            settingsSaveBackupSummary.textContent = err?.message || "Failed to inspect Ludusavi status.";
+          }
+        }
+      }
+
+      settingsAutoSaveBackupCheckbox?.addEventListener("change", async (e) => {
+        const autoSaveBackupOnExit = e.target.checked === true;
+        await window.api?.savePreferences?.({ autoSaveBackupOnExit });
+      });
+
+      settingsSaveBackupAllBtn?.addEventListener("click", async () => {
+        if (saveBackupActionBusy) return;
+        setSaveBackupButtonsBusy(true, true, true, settingsSaveBackupAllBtn);
+        setSettingsDataStatus("settingsSaveBackupStatus", tUi("settings.saveBackup.runningAll", "Backing up all game saves…"));
+        try {
+          const res = await window.api?.runSaveBackup?.({ all: true });
+          if (res?.ok) {
+            const total = res.summary?.totalGames ?? 0;
+            const changed = (res.summary?.newGames ?? 0) + (res.summary?.differentGames ?? 0);
+            const cloudNote = res.cloudSynced ? " and synced to cloud" : "";
+            setSettingsDataStatus("settingsSaveBackupStatus", `Save backup complete (${total} games checked, ${changed} updated${cloudNote}).`);
+          } else {
+            setSettingsDataStatus("settingsSaveBackupStatus", res?.error || "Save backup failed.", true);
+          }
+        } catch (err) {
+          setSettingsDataStatus("settingsSaveBackupStatus", err?.message || "Save backup failed.", true);
+        } finally {
+          setSaveBackupButtonsBusy(false);
+          void refreshSaveBackupSettingsPanel();
+        }
+      });
+
+      settingsSaveCloudUploadBtn?.addEventListener("click", async () => {
+        if (saveBackupActionBusy) return;
+        setSaveBackupButtonsBusy(true, true, true, settingsSaveCloudUploadBtn);
+        setSettingsDataStatus("settingsSaveBackupStatus", tUi("settings.saveBackup.uploading", "Uploading local save backups to cloud…"));
+        try {
+          const res = await window.api?.syncSaveBackupsCloud?.({ direction: "upload" });
+          setSettingsDataStatus(
+            "settingsSaveBackupStatus",
+            res?.ok ? "Cloud upload complete." : (res?.error || "Cloud upload failed."),
+            !res?.ok,
+          );
+        } catch (err) {
+          setSettingsDataStatus("settingsSaveBackupStatus", err?.message || "Cloud upload failed.", true);
+        } finally {
+          setSaveBackupButtonsBusy(false);
+          void refreshSaveBackupSettingsPanel();
+        }
+      });
+
+      settingsSaveCloudDownloadBtn?.addEventListener("click", async () => {
+        if (saveBackupActionBusy) return;
+        const confirmed = await showAppConfirm({
+          title: tUi("settings.saveBackup.downloadConfirmTitle", "Download cloud backups?"),
+          message: tUi("settings.saveBackup.downloadConfirmMessage", "This downloads backups from your cloud remote and overwrites matching local Ludusavi backup files."),
+          okText: tUi("settings.saveBackup.cloudDownload", "Download from Cloud"),
+          cancelText: tUi("appConfirmCancelBtn", "Cancel"),
+        });
+        if (!confirmed) return;
+        setSaveBackupButtonsBusy(true, true, true, settingsSaveCloudDownloadBtn);
+        setSettingsDataStatus("settingsSaveBackupStatus", tUi("settings.saveBackup.downloading", "Downloading save backups from cloud…"));
+        try {
+          const res = await window.api?.syncSaveBackupsCloud?.({ direction: "download" });
+          setSettingsDataStatus(
+            "settingsSaveBackupStatus",
+            res?.ok ? "Cloud download complete." : (res?.error || "Cloud download failed."),
+            !res?.ok,
+          );
+        } catch (err) {
+          setSettingsDataStatus("settingsSaveBackupStatus", err?.message || "Cloud download failed.", true);
+        } finally {
+          setSaveBackupButtonsBusy(false);
+          void refreshSaveBackupSettingsPanel();
+        }
+      });
+
+      settingsSaveBackupOpenFolderBtn?.addEventListener("click", async () => {
+        const res = await window.api?.openSaveBackupFolder?.();
+        if (!res?.ok) {
+          setSettingsDataStatus("settingsSaveBackupStatus", res?.error || "Could not open backup folder.", true);
+        }
+      });
+
+      window.backupGameSavesForConfig = async (configName) => {
+        const name = String(configName || "").trim();
+        if (!name || !window.api?.runSaveBackup) return { ok: false };
+        showNotification(tUi("saveBackup.backingUp", `Backing up saves for ${name}…`), "#2196F3");
+        try {
+          const res = await window.api.runSaveBackup({ configName: name });
+          if (res?.ok) {
+            const title = res.entry?.ludusaviTitle || name;
+            const cloud = res.entry?.cloudSynced ? " (synced to cloud)" : "";
+            showNotification(`Saves backed up for ${title}${cloud}.`, "#4CAF50");
+          } else {
+            showNotification(res?.error || res?.entry?.error || "Save backup failed.", "#ff9800");
+          }
+          return res;
+        } catch (err) {
+          showNotification(err?.message || "Save backup failed.", "#f44336");
+          return { ok: false };
+        }
+      };
+
+      window.restoreGameSavesForConfig = async (configName) => {
+        const name = String(configName || "").trim();
+        if (!name || !window.api?.restoreSaveBackup) return { ok: false };
+        const confirmed = await showAppConfirm({
+          title: tUi("saveBackup.restoreConfirmTitle", "Restore game saves?"),
+          message: tUiFmt("saveBackup.restoreConfirmMessage", { name }, `Restore the latest Ludusavi save backup for ${name}?`),
+          detail: tUi("saveBackup.restoreConfirmDetail", "Existing save files on disk for this game will be overwritten by the backup."),
+          okText: tUi("saveBackup.menuRestore", "Restore Saves"),
+          cancelText: tUi("appConfirmCancelBtn", "Cancel"),
+        });
+        if (!confirmed) return { ok: false, canceled: true };
+        showNotification(tUi("saveBackup.restoring", `Restoring saves for ${name}…`), "#2196F3");
+        try {
+          const res = await window.api.restoreSaveBackup({ configName: name });
+          if (res?.ok) {
+            showNotification(`Saves restored for ${res.ludusaviTitle || name}.`, "#4CAF50");
+          } else {
+            showNotification(res?.error || "No matching save backup found.", "#ff9800");
+          }
+          return res;
+        } catch (err) {
+          showNotification(err?.message || "Save restore failed.", "#f44336");
+          return { ok: false };
+        }
+      };
+
+      window.api?.onSaveBackupUpdated?.((payload) => {
+        void refreshSaveBackupSettingsPanel();
+        if (payload?.source === "auto-exit" && payload?.entry?.ok) {
+          const title = payload.entry.ludusaviTitle || payload.entry.configName || "Game";
+          const cloud = payload.entry.cloudSynced ? " & synced to cloud" : "";
+          showNotification(`Auto-backed up saves for ${title}${cloud}.`, "#4CAF50");
+        }
+      });
+
       let profileRestoreOnboardingPromise = null;
       let profileRestoreOnboardingResolved = false;
       let profileRestoreOnboardingResolve = null;
@@ -21518,9 +21462,6 @@
         const newBtn = document.getElementById(
           "profileRestoreOnboardingNewBtn",
         );
-        const helpBtn = document.getElementById(
-          "profileRestoreOnboardingHelpBtn",
-        );
         const status = document.getElementById(
           "profileRestoreOnboardingStatus",
         );
@@ -21557,9 +21498,6 @@
             newBtn.disabled = false;
           }
         });
-        helpBtn?.addEventListener("click", () => {
-          void openSettingsExternalUrl(SETTINGS_DOCS_URL);
-        });
         profileRestoreOnboardingHandlersBound = true;
         return true;
       }
@@ -21571,9 +21509,6 @@
         const newBtn = document.getElementById(
           "profileRestoreOnboardingNewBtn",
         );
-        const helpBtn = document.getElementById(
-          "profileRestoreOnboardingHelpBtn",
-        );
         const status = document.getElementById(
           "profileRestoreOnboardingStatus",
         );
@@ -21583,11 +21518,6 @@
         if (status) status.textContent = "";
         if (importBtn) importBtn.disabled = false;
         if (newBtn) newBtn.disabled = false;
-        if (helpBtn) {
-          const helpLabel = tUi("settings.docsLink", "Configs Setup Guide");
-          helpBtn.title = helpLabel;
-          helpBtn.setAttribute("aria-label", helpLabel);
-        }
         setProfileRestoreOnboardingVisible(true);
         setTimeout(() => importBtn?.focus(), 0);
         return true;
@@ -21989,7 +21919,7 @@
         const preview = document.createElement("div");
         preview.className = "theme-editor-preview";
         preview.innerHTML = `
-          <div class="theme-preview-titlebar"><strong>Achievements</strong><span>− □ ×</span></div>
+          <div class="theme-preview-titlebar"><strong>Novium</strong><span>− □ ×</span></div>
           <div class="theme-preview-workspace">
             <nav class="theme-preview-sidebar" aria-hidden="true"><span class="is-active"></span><span></span><span></span></nav>
             <div class="theme-preview-main">
@@ -25741,12 +25671,12 @@
             setTimeout(() => {
               void syncEpicOfficialAccountStatus();
             }, 0);
-          } else if (tabId === "changelogs") {
-            void loadSettingsChangelogs();
           } else if (tabId === "logs") {
             void activateSettingsLogs();
           } else if (tabId === "stats") {
             activateSettingsStats();
+          } else if (tabId === "backupRestore") {
+            void refreshSaveBackupSettingsPanel();
           }
         });
       });
@@ -28446,7 +28376,7 @@
           return "";
         };
         const fallbackIcon = new URL(
-          "./assets/achievements-logo.png",
+          "./assets/novium-logo.png",
           window.location.href,
         ).toString();
 
@@ -31774,6 +31704,16 @@
         let dashboardPlaytime = new Map(), dashboardPlaytimeLoad = null;
         const dashboardPlaytimeRevisions = new Map();
         let dashboardPlaytimeRevision = 0;
+        function getDashboardCardPlaytimeMs(configName) {
+          const raw = String(configName || "").trim();
+          const safe = sanitizeOptionalConfigName(raw);
+          const val =
+            (safe && dashboardPlaytime.get(safe)) ||
+            (raw && dashboardPlaytime.get(raw)) ||
+            0;
+          const ms = Number(val);
+          return Number.isFinite(ms) && ms > 0 ? ms : 0;
+        }
         function applyDashboardCardPlaytime(card, totalMs) {
           const value = card?.querySelector(".dash-stats-playtime");
           if (value) value.textContent = PlaytimeDuration.formatMinutes(totalMs);
@@ -31785,6 +31725,7 @@
           dashboardPlaytimeRevisions.set(name, ++dashboardPlaytimeRevision);
           const card = gridEl?.querySelector(`.dash-card[data-name="${CSS.escape(name)}"]`);
           applyDashboardCardPlaytime(card, value);
+          refreshDashboardHeaderCountsFromGrid();
         };
         function refreshDashboardPlaytime() {
           if (dashboardPlaytimeLoad) return dashboardPlaytimeLoad;
@@ -31804,6 +31745,7 @@
               for (const card of gridEl?.querySelectorAll(".dash-card") || []) {
                 applyDashboardCardPlaytime(card, next.get(sanitizeOptionalConfigName(card.dataset.name)) || 0);
               }
+              refreshDashboardHeaderCountsFromGrid();
             } catch (error) {
               console.warn("Failed to load Dashboard playtime:", error);
             } finally { dashboardPlaytimeLoad = null; }
@@ -31857,7 +31799,13 @@
         window.api.onLastPlayedUpdate?.((payload = {}) => {
           const name = sanitizeOptionalConfigName(payload.configName);
           if (!name) return;
-          dashboardLastPlayed.set(name, validLastPlayedTime(payload.lastPlayedAt));
+          const rawTs =
+            payload.lastPlayedAt ??
+            payload.updatedAt ??
+            (payload.lastPlayed && typeof payload.lastPlayed === "object"
+              ? payload.lastPlayed[name] ?? payload.lastPlayed[payload.configName]
+              : payload.lastPlayed);
+          dashboardLastPlayed.set(name, validLastPlayedTime(rawTs));
           dashboardLastPlayedRevisions.set(name, ++dashboardLastPlayedRevision);
           if (window.__dashboardOpen && getMultiSortState().lastPlayed !== "off") {
             requestDashboardSortAndFilter({ preserveScroll: true, reason: "last-played-update" });
@@ -31915,7 +31863,9 @@
           }
           window.__closeDashboardFloatingSelect?.();
           const sortMenu = document.getElementById("dashboardSortMenu");
+          const platformMenu = document.getElementById("dashboardPlatformMenu");
           if (sortMenu) sortMenu.open = false;
+          if (platformMenu) platformMenu.open = false;
           if (dashboardViewModeSelect) dashboardViewModeSelect.open = false;
           if (dashboardBody) dashboardScrollTop = dashboardBody.scrollTop;
           dashboard.classList.remove("open");
@@ -31966,7 +31916,7 @@
           startupDashboardAutoOpenPending = true;
         }
 
-        function maybeOpenDashboardAfterStartupPrepare() {
+        async function maybeOpenDashboardAfterStartupPrepare() {
           if (!startupDashboardAutoOpenPending) return;
           if (!shouldAutoOpenDashboardOnStartup()) {
             startupDashboardAutoOpenPending = false;
@@ -31984,9 +31934,9 @@
           if (startupDashboardOpenTriggered) return;
           startupDashboardOpenTriggered = true;
           startupDashboardAutoOpenPending = false;
-          setTimeout(() => {
-            window.openDashboard?.();
-          }, 0);
+          try {
+            await window.openDashboard?.();
+          } catch {}
         }
 
         window.__prepareDashboardForStartup = maybePrepareDashboardForStartup;
@@ -32432,6 +32382,16 @@
             platform === "markerpatch" ||
             platform === "madnesspatch";
 
+          if (platform === "epic-official") {
+            const configSteamAppId = String(
+              target.steamAppId ||
+                cfg?.steamAppId ||
+                configMetaIndex.get(target.name)?.steamAppId ||
+                "",
+            ).trim();
+            return /^\d+$/.test(configSteamAppId) ? configSteamAppId : "";
+          }
+
           if (platform === "uplay" || platform === "ubisoft-official") {
             const configSteamAppId = String(cfg?.steamAppId || "").trim();
             if (/^\d+$/.test(configSteamAppId)) {
@@ -32863,6 +32823,12 @@
             target.platform || configMetaIndex.get(target.name)?.platform || "",
           );
           const hasSteamAppId = /^\d+$/.test(String(target.appid || "").trim());
+          const resolvedSteamAppId = String(
+            target.steamAppId ||
+              configMetaIndex.get(target.name)?.steamAppId ||
+              "",
+          ).trim();
+          const hasResolvedSteamAppId = /^\d+$/.test(resolvedSteamAppId);
           const supportsDirectSteamLink =
             !normalizedPlatform ||
             normalizedPlatform === "steam" ||
@@ -32872,7 +32838,8 @@
           const supportsSteamMetadata =
             supportsDirectSteamLink ||
             normalizedPlatform === "uplay" ||
-            normalizedPlatform === "ubisoft-official";
+            normalizedPlatform === "ubisoft-official" ||
+            (normalizedPlatform === "epic-official" && hasResolvedSteamAppId);
           const supportsEpicStoreMetadata =
             normalizedPlatform === "epic" ||
             normalizedPlatform === "epic-official";
@@ -32887,9 +32854,9 @@
           const supportsEaAppMetadata = normalizedPlatform === "ea-official";
           const hasResolvedSteamTarget =
             normalizedPlatform === "uplay" ||
-            normalizedPlatform === "ubisoft-official"
-              ? /^\d+$/.test(String(target.steamAppId || "").trim()) ||
-                hasSteamAppId
+            normalizedPlatform === "ubisoft-official" ||
+            normalizedPlatform === "epic-official"
+              ? hasResolvedSteamAppId || hasSteamAppId
               : supportsDirectSteamLink && hasSteamAppId;
           const hasEpicStoreTarget = supportsEpicStoreMetadata;
           const hasGogStoreTarget = supportsGogStoreMetadata;
@@ -33157,6 +33124,9 @@
               setMenuItemDisabled(item, false);
             }
           }
+          const finishedBtn = dashboardContextMenu.querySelector(
+            '.dash-menu-item[data-action="toggle-finished"]',
+          );
           const ignoreBtn = dashboardContextMenu.querySelector(
             '.dash-menu-item[data-action="ignore"]',
           );
@@ -33206,6 +33176,13 @@
             '.dash-menu-item[data-action="ea-app"]',
           );
           const scope = getDashboardSelectionScope(target);
+          if (finishedBtn) {
+            const isFin = window.isDashboardGameFinished?.(target.name) === true;
+            finishedBtn.textContent = isFin
+              ? tUi("dashboardMenuUnmarkFinished", "Unmark Finished")
+              : tUi("dashboardMenuMarkFinished", "Mark as Finished");
+            finishedBtn.title = finishedBtn.textContent;
+          }
           const selectedEntries = getDashboardSelectedEntriesFromCards();
           const selectionHasActionableAppId = selectedEntries.some(
             (entry) => !!String(entry?.appid || "").trim(),
@@ -33551,13 +33528,20 @@
         function positionDashboardContextMenu(x, y) {
           if (!dashboardContextMenu) return;
           const pad = 8;
+          dashboardContextMenu.dataset.anchorX = String(x);
+          dashboardContextMenu.dataset.anchorY = String(y);
           dashboardContextMenu.style.left = "0px";
           dashboardContextMenu.style.top = "0px";
           const rect = dashboardContextMenu.getBoundingClientRect();
-          const maxLeft = Math.max(pad, window.innerWidth - rect.width - pad);
-          const maxTop = Math.max(pad, window.innerHeight - rect.height - pad);
+          const menuW = dashboardContextMenu.offsetWidth || rect.width;
+          const menuH = dashboardContextMenu.offsetHeight || rect.height;
+          const maxLeft = Math.max(pad, window.innerWidth - menuW - pad);
+          const maxTop = Math.max(pad, window.innerHeight - menuH - pad);
           const left = Math.min(Math.max(pad, x), maxLeft);
           const top = Math.min(Math.max(pad, y), maxTop);
+          const originX = left + 2 < x ? "right" : "left";
+          const originY = top + 2 < y ? "bottom" : "top";
+          dashboardContextMenu.style.transformOrigin = `${originX} ${originY}`;
           dashboardContextMenu.style.left = `${Math.round(left)}px`;
           dashboardContextMenu.style.top = `${Math.round(top)}px`;
         }
@@ -33636,6 +33620,11 @@
               ? isAppIdInBlacklist(String(cfg.appid), cfg.platform || "")
               : target.blacklisted;
             updateDashboardContextMenuLabels(dashboardContextTarget);
+            const ax = Number(dashboardContextMenu.dataset.anchorX);
+            const ay = Number(dashboardContextMenu.dataset.anchorY);
+            if (Number.isFinite(ax) && Number.isFinite(ay)) {
+              positionDashboardContextMenu(ax, ay);
+            }
           });
           dashboardContextMenu.classList.remove("hidden");
           dashboardContextMenu.setAttribute("aria-hidden", "false");
@@ -33710,9 +33699,16 @@
           const gamesEl = document.getElementById("gamesTotal");
           const perfectEl = document.getElementById("perfectTotal");
           const averageEl = document.getElementById("dashboardAverageTotal");
+          const averageStatEl = document.getElementById("dashboardAverageStat");
+          const gameCompletionEl = document.getElementById(
+            "dashboardGameCompletionTotal",
+          );
+          const gameCompletionStatEl = document.getElementById(
+            "dashboardGameCompletionStat",
+          );
           const list = Array.isArray(items) ? items : [];
           if (gamesEl) gamesEl.textContent = String(list.length);
-          if (!perfectEl && !averageEl) return;
+          if (!perfectEl && !averageEl && !gameCompletionEl) return;
 
           const isPerfect = (p) => {
             const total = Number(p?.total) || 0;
@@ -33737,8 +33733,10 @@
           const stats = Array.isArray(softStats) ? softStats : [];
           const namesSeen = new Set();
           let perfectCount = 0;
-          let completionSum = 0;
-          let trackedCount = 0;
+          let playedCompletionSum = 0;
+          let playedTrackedCount = 0;
+          let playedFinishedDenominator = 0;
+          let playedFinishedCount = 0;
 
           for (const stat of stats) {
             const name = String(stat?.name || "").trim();
@@ -33747,23 +33745,82 @@
             if (p && isPerfect(p)) perfectCount += 1;
             const total = Number(p?.total);
             const unlocked = Number(p?.unlocked);
+            const fallbackPlaytime = Number(stat?.playtimeMs);
+            const playtimeMs =
+              getDashboardCardPlaytimeMs(name) ||
+              (Number.isFinite(fallbackPlaytime) && fallbackPlaytime > 0
+                ? fallbackPlaytime
+                : 0);
+            const hasPlaytime = playtimeMs > 0;
+            const isMarkedFinished =
+              typeof window.isDashboardGameFinished === "function" &&
+              window.isDashboardGameFinished(name);
+            const isFinished = isMarkedFinished;
+
             if (
+              hasPlaytime &&
               Number.isFinite(total) &&
               total > 0 &&
               Number.isFinite(unlocked)
             ) {
-              completionSum += Math.min(
+              playedCompletionSum += Math.min(
                 100,
                 Math.max(0, (unlocked / total) * 100),
               );
-              trackedCount += 1;
+              playedTrackedCount += 1;
+            }
+            if (hasPlaytime || isFinished) {
+              playedFinishedDenominator += 1;
+              if (isFinished) {
+                playedFinishedCount += 1;
+              }
             }
           }
 
           if (averageEl) {
-            averageEl.textContent = trackedCount
-              ? `${Math.round(completionSum / trackedCount)}%`
+            const avgText = playedTrackedCount
+              ? `${Math.round(playedCompletionSum / playedTrackedCount)}%`
               : "—";
+            averageEl.textContent = avgText;
+            if (averageStatEl) {
+              const tip = playedTrackedCount
+                ? tUiFmt(
+                    "dashboard.stats.playedAchievementCompletionTip",
+                    { count: playedTrackedCount },
+                    `Avg. achievement completion across ${playedTrackedCount} played game${playedTrackedCount === 1 ? "" : "s"} (excludes untouched 0m games)`,
+                  )
+                : tUiFmt(
+                    "dashboard.stats.playedAchievementCompletionEmptyTip",
+                    {},
+                    "Avg. achievement completion across played games (no played games yet)",
+                  );
+              averageStatEl.title = tip;
+              averageStatEl.setAttribute("aria-description", tip);
+            }
+          }
+          if (gameCompletionEl) {
+            const finishText = playedFinishedDenominator
+              ? `${Math.round((playedFinishedCount / playedFinishedDenominator) * 100)}%`
+              : "—";
+            gameCompletionEl.textContent = finishText;
+            if (gameCompletionStatEl) {
+              const tip = playedFinishedDenominator
+                ? tUiFmt(
+                    "dashboard.stats.playedGamesFinishedTip",
+                    {
+                      perfect: playedFinishedCount,
+                      count: playedFinishedDenominator,
+                    },
+                    `${playedFinishedCount} of ${playedFinishedDenominator} played game${playedFinishedDenominator === 1 ? "" : "s"} ${playedFinishedCount === 1 ? "has its" : "have their"} story marked finished (excludes untouched 0m games)`,
+                  )
+                : tUiFmt(
+                    "dashboard.stats.playedGamesFinishedEmptyTip",
+                    {},
+                    "Played games with story marked finished (no played games yet)",
+                  );
+              gameCompletionStatEl.title = tip;
+              gameCompletionStatEl.setAttribute("aria-description", tip);
+            }
           }
           if (!perfectEl) return;
 
@@ -33789,12 +33846,144 @@
           return;
         }
 
+        function getFinishedGamesSet() {
+          if (window.__finishedGamesOverride instanceof Set) {
+            return new Set(window.__finishedGamesOverride);
+          }
+          const raw = getCachedPreferences()?.finishedGames;
+          return new Set(
+            (Array.isArray(raw) ? raw : [])
+              .map((v) => String(v || "").trim())
+              .filter(Boolean),
+          );
+        }
+
+        function isDashboardGameFinished(configName) {
+          const name = String(configName || "").trim();
+          return name ? getFinishedGamesSet().has(name) : false;
+        }
+
+        function applyCardFinishedBadge(card, isFin) {
+          if (!card) return;
+          card.dataset.finished = isFin ? "1" : "0";
+          const finishBtn = card.querySelector(".dash-finish");
+          if (finishBtn) {
+            const actionLabel = isFin
+              ? tUi("dashboardMenuUnmarkFinished", "Unmark Finished")
+              : tUi("dashboard.ui.markFinished", "Mark as Finished");
+            finishBtn.classList.toggle("is-finished", isFin);
+            finishBtn.setAttribute("aria-pressed", isFin ? "true" : "false");
+            finishBtn.setAttribute("aria-label", actionLabel);
+            finishBtn.title = actionLabel;
+          }
+          let badge = card.querySelector(".dash-finished-badge");
+          if (isFin && !badge) {
+            badge = document.createElement("span");
+            badge.className = "dash-finished-badge";
+            const finishedText = tUi("dashboard.ui.finished", "Finished");
+            badge.title = finishedText;
+            badge.innerHTML = faWithFallback("fa-solid fa-check", "✓");
+            const badgeLabel = document.createElement("span");
+            badgeLabel.className = "label";
+            badgeLabel.textContent = finishedText;
+            badge.appendChild(badgeLabel);
+            card.appendChild(badge);
+          } else if (!isFin && badge) {
+            badge.remove();
+          }
+        }
+
+        function syncFinishedGameBadges() {
+          const finishedSet = getFinishedGamesSet();
+          for (const card of dashboard?.querySelectorAll(".dash-card") || []) {
+            const name = String(card.dataset.name || "").trim();
+            applyCardFinishedBadge(card, name ? finishedSet.has(name) : false);
+          }
+          const detailBtn = document.querySelector("#dashboardGameDetails .dashboard-details-finish");
+          if (detailBtn) {
+            detailBtn.dispatchEvent(new CustomEvent("sync-finished-state"));
+          }
+          refreshDashboardHeaderCountsFromGrid();
+        }
+
+        async function toggleDashboardGameFinished(configName, explicitValue) {
+          const name = String(configName || "").trim();
+          if (!name) return false;
+          const next = getFinishedGamesSet();
+          const targetState =
+            typeof explicitValue === "boolean" ? explicitValue : !next.has(name);
+          if (targetState) next.add(name);
+          else next.delete(name);
+          const finishedGames = Array.from(next);
+          window.__finishedGamesOverride = next;
+          syncFinishedGameBadges();
+          try {
+            const saved = await window.api.savePreferences({ finishedGames });
+            window.__finishedGamesOverride = null;
+            if (!saved || typeof saved !== "object" || !Array.isArray(saved.finishedGames)) {
+              window.__preferencesCache = {
+                ...(window.__preferencesCache || {}),
+                finishedGames,
+              };
+            }
+          } catch (err) {
+            window.__finishedGamesOverride = null;
+            console.error("Failed to save finishedGames preference:", err);
+            syncFinishedGameBadges();
+            return !targetState;
+          }
+          syncFinishedGameBadges();
+          return targetState;
+        }
+
+        window.isDashboardGameFinished = isDashboardGameFinished;
+        window.toggleDashboardGameFinished = toggleDashboardGameFinished;
+        window.__syncFinishedGameBadges = syncFinishedGameBadges;
+
+        function isEntryBlacklistedInDashboard(entry) {
+          if (!entry) return false;
+          if (entry instanceof Element) {
+            return entry.dataset?.blacklisted === "1";
+          }
+          if (entry.blacklisted === true) return true;
+          return Boolean(
+            typeof isAppIdInBlacklist === "function" &&
+              isAppIdInBlacklist(entry.appid, entry.platform),
+          );
+        }
+
+        function filterDashboardStatsByPlatform(entries = []) {
+          const list = Array.isArray(entries) ? entries : [];
+          const platformFilter = getDashboardPlatformFilter();
+          const hideBlacklisted = !blacklistState?.showBlacklisted;
+          return list.filter((entry) => {
+            if (!entry) return false;
+            if (hideBlacklisted && isEntryBlacklistedInDashboard(entry)) {
+              return false;
+            }
+            if (platformFilter !== "all") {
+              const rawPlatform =
+                entry instanceof Element
+                  ? entry.dataset?.platform
+                  : entry.platform;
+              if (
+                normalizeDashboardPlatformValue(rawPlatform) !== platformFilter
+              ) {
+                return false;
+              }
+            }
+            return true;
+          });
+        }
+
         function refreshDashboardHeaderCountsFromGrid() {
-          const cards = Array.from(
-            gridEl?.querySelectorAll(".dash-card") || [],
+          const cards = filterDashboardStatsByPlatform(
+            Array.from(gridEl?.querySelectorAll(".dash-card") || []),
           );
           const stats = cards.map((card) => ({
             name: card.dataset.name,
+            platform: card.dataset.platform,
+            blacklisted: card.dataset.blacklisted === "1",
             total: Number(card.dataset.total) || 0,
             unlocked: Number(card.dataset.unlocked) || 0,
           }));
@@ -33905,7 +34094,14 @@
         }
 
         function updateDashboardPlatformFilterUi() {
-          if (!dashboardPlatformFilterSelect) return;
+          const platformMenu = document.getElementById("dashboardPlatformMenu");
+          const platformOptionsHost = document.getElementById(
+            "dashboardPlatformOptions",
+          );
+          const platformSummaryText = document.getElementById(
+            "dashboardPlatformSummaryText",
+          );
+          if (!dashboardPlatformFilterSelect && !platformMenu) return;
           const current = getDashboardPlatformFilter();
           if (
             current !== "all" &&
@@ -33936,23 +34132,67 @@
                 )
               : platformLabel;
           };
-          const options = dashboardPlatformFilterOptions.map((platform) => {
-            const option = document.createElement("option");
-            option.value = platform;
-            option.textContent = getOptionLabel(platform);
-            return option;
-          });
-          dashboardPlatformFilterSelect.replaceChildren(...options);
-          dashboardPlatformFilterSelect.value = normalized;
-          dashboardPlatformFilterSelect.classList.toggle(
-            "active",
-            normalized !== "all",
-          );
-          dashboardPlatformFilterSelect.setAttribute(
-            "aria-label",
-            tUi("settings.stats.platform", "Platform"),
-          );
-          dashboardPlatformFilterSelect.title = getOptionLabel(normalized);
+          const platformTitle = tUi("settings.stats.platform", "Platform");
+          const activeLabel = getOptionLabel(normalized);
+          if (dashboardPlatformFilterSelect) {
+            const options = dashboardPlatformFilterOptions.map((platform) => {
+              const option = document.createElement("option");
+              option.value = platform;
+              option.textContent = getOptionLabel(platform);
+              return option;
+            });
+            dashboardPlatformFilterSelect.replaceChildren(...options);
+            dashboardPlatformFilterSelect.value = normalized;
+            dashboardPlatformFilterSelect.classList.toggle(
+              "active",
+              normalized !== "all",
+            );
+            dashboardPlatformFilterSelect.setAttribute(
+              "aria-label",
+              platformTitle,
+            );
+            dashboardPlatformFilterSelect.title = activeLabel;
+          }
+          if (platformSummaryText) {
+            platformSummaryText.textContent = activeLabel;
+            platformSummaryText.title = activeLabel;
+          }
+          if (platformMenu) {
+            platformMenu.dataset.active = normalized !== "all" ? "true" : "false";
+            const summaryEl = platformMenu.querySelector("summary");
+            if (summaryEl) {
+              summaryEl.setAttribute(
+                "aria-label",
+                `${platformTitle}: ${activeLabel}`,
+              );
+              summaryEl.setAttribute(
+                "aria-expanded",
+                platformMenu.open ? "true" : "false",
+              );
+              summaryEl.title = activeLabel;
+            }
+          }
+          if (platformOptionsHost) {
+            const buttons = dashboardPlatformFilterOptions.map((platform) => {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.setAttribute("role", "menuitemradio");
+              btn.setAttribute(
+                "aria-checked",
+                platform === normalized ? "true" : "false",
+              );
+              btn.dataset.platform = platform;
+              const labelSpan = document.createElement("span");
+              labelSpan.textContent = getOptionLabel(platform);
+              const checkSpan = document.createElement("span");
+              checkSpan.className = "dashboard-view-check";
+              checkSpan.setAttribute("aria-hidden", "true");
+              checkSpan.textContent = "✓";
+              btn.append(labelSpan, checkSpan);
+              return btn;
+            });
+            platformOptionsHost.replaceChildren(...buttons);
+          }
         }
 
         function setDashboardPlatformFilterOptions(items = []) {
@@ -34225,8 +34465,10 @@
             gridEl.innerHTML = "";
             const cardMeta = new Map();
             const shouldChunkDashboard = () =>
-              document.body.classList.contains("booting") ||
-              window.__bootDone !== true;
+              !document.hidden &&
+              window.__mainBootRevealed === true &&
+              (document.body.classList.contains("booting") ||
+                window.__bootDone !== true);
             const bootChunkMode = shouldChunkDashboard();
 
             const buildDashCard = (cardData, container) => {
@@ -34247,6 +34489,7 @@
               card.dataset.updated = String(cardData.progress.updated);
               card.dataset.added = String(cardData.addedAt || 0);
               card.dataset.blacklisted = cardData.blacklisted ? "1" : "0";
+              card.dataset.finished = window.isDashboardGameFinished?.(cardData.name) ? "1" : "0";
               if (cardData.appid) {
                 card.dataset.appid = String(cardData.appid);
               }
@@ -34342,9 +34585,30 @@
               stats.append(count, playtime);
               nameWrap.appendChild(stats);
 
+              const finishBtn = document.createElement("button");
+              finishBtn.type = "button";
+              finishBtn.className = "dash-finish";
+              finishBtn.innerHTML = faWithFallback("fa-solid fa-check", "✓");
+              finishBtn.addEventListener("click", async (ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                if (ev.detail > 0) finishBtn.blur();
+                await window.toggleDashboardGameFinished?.(cardData.name);
+              });
+              finishBtn.addEventListener("keydown", (ev) => {
+                if (ev.key === "Enter" || ev.key === " ") {
+                  ev.stopPropagation();
+                }
+              });
+
               card.appendChild(pill);
+              card.appendChild(finishBtn);
               card.appendChild(img);
               card.appendChild(nameWrap);
+              applyCardFinishedBadge(
+                card,
+                window.isDashboardGameFinished?.(cardData.name) === true,
+              );
               updateDashboardCardProgressCount(card, cardData.progress.unlocked, cardData.progress.total);
               if (isDashboardSelected(cardData.name)) {
                 setDashboardCardSelected(card, true);
@@ -34361,10 +34625,12 @@
             };
 
             if (!bootChunkMode) {
+              const frag = document.createDocumentFragment();
               quickCards.forEach((cardData) => {
-                const meta = buildDashCard(cardData);
+                const meta = buildDashCard(cardData, frag);
                 cardMeta.set(cardData.name, meta);
               });
+              gridEl.appendChild(frag);
             } else {
               const chunkSize = 20;
               for (let i = 0; i < quickCards.length; i += chunkSize) {
@@ -34384,7 +34650,10 @@
 
             setDashboardPlatformFilterOptions(items);
             setupDashboardSearch(gridEl);
-            updateDashboardCounts(items, quickCards);
+            updateDashboardCounts(
+              filterDashboardStatsByPlatform(items),
+              filterDashboardStatsByPlatform(quickCards),
+            );
             updateSortIconsUI();
             applyDashboardSortAndFilter();
             reconcileDashboardSelection();
@@ -34945,8 +35214,20 @@
                 await window.openEditConfigModalByName?.(target.name);
                 return;
               }
+              if (action === "toggle-finished") {
+                await window.toggleDashboardGameFinished?.(target.name);
+                return;
+              }
               if (action === "find-executable") {
                 await window.findExecutableForConfig?.(target.name);
+                return;
+              }
+              if (action === "backup-saves") {
+                await window.backupGameSavesForConfig?.(target.name);
+                return;
+              }
+              if (action === "restore-saves") {
+                await window.restoreGameSavesForConfig?.(target.name);
                 return;
               }
               if (action === "edit-collections") {
@@ -35879,10 +36160,10 @@
         }
         window.__dashboardCycleSort = setSort;
 
-        dashboardPlatformFilterSelect?.addEventListener("change", () => {
-          const selected = normalizeDashboardPlatformValue(
-            dashboardPlatformFilterSelect.value,
-          );
+        const dashboardPlatformMenu = document.getElementById("dashboardPlatformMenu");
+        const dashboardPlatformOptionsHost = document.getElementById("dashboardPlatformOptions");
+        const applyPlatformFilterSelection = (rawPlatform) => {
+          const selected = normalizeDashboardPlatformValue(rawPlatform);
           if (!dashboardPlatformFilterOptions.includes(selected)) return;
           saveDashboardSetting(
             "platformFilter",
@@ -35891,6 +36172,20 @@
           );
           updateDashboardPlatformFilterUi();
           applyDashboardSortAndFilter();
+        };
+        dashboardPlatformFilterSelect?.addEventListener("change", () => {
+          applyPlatformFilterSelection(dashboardPlatformFilterSelect.value);
+        });
+        dashboardPlatformOptionsHost?.addEventListener("click", (event) => {
+          const btn = event.target.closest("button[data-platform]");
+          if (!btn) return;
+          applyPlatformFilterSelection(btn.dataset.platform);
+          if (dashboardPlatformMenu) {
+            dashboardPlatformMenu.open = false;
+            dashboardPlatformMenu
+              .querySelector("summary")
+              ?.focus({ preventScroll: true });
+          }
         });
         dashboardClearFiltersBtn?.addEventListener("click", () => {
           saveDashboardSetting(
@@ -36004,10 +36299,28 @@
         updateSortIconsUI();
         const dashboardSortMenu = document.getElementById("dashboardSortMenu");
         dashboardViewModeSelect?.addEventListener("toggle", () => {
-          if (dashboardViewModeSelect.open && dashboardSortMenu) dashboardSortMenu.open = false;
+          if (dashboardViewModeSelect.open) {
+            if (dashboardSortMenu) dashboardSortMenu.open = false;
+            if (dashboardPlatformMenu) dashboardPlatformMenu.open = false;
+          }
         });
         dashboardSortMenu?.addEventListener("toggle", () => {
-          if (dashboardSortMenu.open && dashboardViewModeSelect) dashboardViewModeSelect.open = false;
+          if (dashboardSortMenu.open) {
+            if (dashboardViewModeSelect) dashboardViewModeSelect.open = false;
+            if (dashboardPlatformMenu) dashboardPlatformMenu.open = false;
+          }
+        });
+        dashboardPlatformMenu?.addEventListener("toggle", () => {
+          dashboardPlatformMenu
+            .querySelector("summary")
+            ?.setAttribute(
+              "aria-expanded",
+              dashboardPlatformMenu.open ? "true" : "false",
+            );
+          if (dashboardPlatformMenu.open) {
+            if (dashboardViewModeSelect) dashboardViewModeSelect.open = false;
+            if (dashboardSortMenu) dashboardSortMenu.open = false;
+          }
         });
         document.addEventListener("pointerdown", (event) => {
           if (dashboardViewModeSelect?.open && !dashboardViewModeSelect.contains(event.target)) dashboardViewModeSelect.open = false;
@@ -36017,6 +36330,12 @@
           ) {
             dashboardSortMenu.open = false;
           }
+          if (
+            dashboardPlatformMenu?.open &&
+            !dashboardPlatformMenu.contains(event.target)
+          ) {
+            dashboardPlatformMenu.open = false;
+          }
         });
         document.addEventListener(
           "keydown",
@@ -36025,6 +36344,12 @@
               event.preventDefault(); event.stopImmediatePropagation();
               dashboardViewModeSelect.open = false;
               dashboardViewModeSelect.querySelector("summary")?.focus({ preventScroll: true });
+              return;
+            }
+            if (event.key === "Escape" && dashboardPlatformMenu?.open && window.__dashboardOpen && !dashboard?.inert) {
+              event.preventDefault(); event.stopImmediatePropagation();
+              dashboardPlatformMenu.open = false;
+              dashboardPlatformMenu.querySelector("summary")?.focus({ preventScroll: true });
               return;
             }
             if (
@@ -36243,6 +36568,7 @@
           if (!preserveControlFocus && !restoredFocus) {
             window.focusFirstVisibleDashCard?.();
           }
+          refreshDashboardHeaderCountsFromGrid();
           updateDashboardSelectionUI();
           restoreDashboardScrollAnchor(scrollAnchor);
         }
@@ -37057,7 +37383,14 @@
             window.api?.bootOverlayHidden?.();
           } catch {}
           maybeStartBootOnboarding();
-          window.__maybeOpenStartupDashboard?.();
+          Promise.resolve(window.__maybeOpenStartupDashboard?.())
+            .catch(() => {})
+            .finally(() => {
+              window.__mainBootRevealed = true;
+              try {
+                void window.api?.bootRevealMainWindow?.();
+              } catch {}
+            });
         };
         window.__maybeHideBootLoading = maybeHideBootLoading;
         window.__markUiDataReady = () => {
@@ -37441,6 +37774,24 @@
           dashboardCoverEnsureState.clear();
           dashboardSchemaCache.clear();
           dashboardSavedCache.clear();
+          if (window.__dashboardOpen && gridEl) {
+            const seenPairs = new Set();
+            for (const card of gridEl.querySelectorAll(".dash-card")) {
+              const img = card.querySelector(".dash-thumb");
+              const curSrc = String(img?.src || img?.getAttribute("src") || "");
+              const appid = String(card.dataset?.appid || "").trim();
+              const plat = String(card.dataset?.platform || "").trim();
+              const pairKey = `${plat}:${appid}`;
+              if (
+                appid &&
+                (!curSrc || curSrc === fallbackIcon) &&
+                !seenPairs.has(pairKey)
+              ) {
+                seenPairs.add(pairKey);
+                void refreshDashboardImageByAppId(appid, plat || null);
+              }
+            }
+          }
         });
         window.api?.on?.("dashboard:refresh", (payload = {}) => {
           const requestedMode = String(payload?.mode || "full")
@@ -39006,7 +39357,7 @@
         };
         window.settingsTabsSelect = function () {
           const t = document.activeElement;
-          if (t?.id === "settingsDocsLink" || t?.id === "settingsAchievementEnabler") {
+          if (t?.id === "settingsAchievementEnabler") {
             t.click();
             return;
           }
@@ -39243,11 +39594,15 @@
             return;
           }
           if (overlay === "dashboard") {
+            const viewMenu = byId("dashboardViewMode");
             const sortMenu = byId("dashboardSortMenu");
-            if (sortMenu?.open) {
-              sortMenu.open = false;
-              sortMenu.querySelector("summary")?.focus({ preventScroll: true });
-              return;
+            const platformMenu = byId("dashboardPlatformMenu");
+            for (const menu of [platformMenu, sortMenu, viewMenu]) {
+              if (menu?.open) {
+                menu.open = false;
+                menu.querySelector("summary")?.focus({ preventScroll: true });
+                return;
+              }
             }
             const collectionBack = byId("dashboardCollectionBack");
             if (window.DashboardNavigation?.visible(collectionBack)) { collectionBack.click(); return; }

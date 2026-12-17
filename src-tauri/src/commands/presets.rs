@@ -1231,7 +1231,7 @@ pub fn save_san_custom_preset_from(paths: &AppPaths, draft: &Value) -> Value {
 pub fn pick_sample_header_url(paths: &AppPaths) -> String {
     let ui_root = ui_root_dir(paths);
     let candidates = [
-        ui_root.join("assets").join("achievements-wallpaper.png"),
+        ui_root.join("assets").join("novium-wallpaper.png"),
         ui_root.join("assets").join("san-runtime").join("img").join("gameart").join("gameart0.jpg"),
     ];
     for c in candidates {
@@ -1366,6 +1366,30 @@ pub fn build_san_theme_payload(paths: &AppPaths, san_id: &str) -> Result<Value, 
     }))
 }
 
+fn resolve_request_media_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("data:")
+        || lower.starts_with("blob:")
+        || lower.starts_with("achmedia:")
+    {
+        return Some(trimmed.to_string());
+    }
+    let p = Path::new(trimmed);
+    if !has_path_traversal(trimmed) && is_allowed_media_extension(p) && p.is_file() {
+        let u = path_to_achmedia_url(p);
+        if !u.is_empty() {
+            return Some(u);
+        }
+    }
+    None
+}
+
 pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
     let preview_mode = request.get("preview").and_then(Value::as_bool).unwrap_or(true);
     let sample_state = request
@@ -1376,10 +1400,77 @@ pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
     let header_path = request
         .get("headerPath")
         .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(ToString::to_string)
+        .and_then(resolve_request_media_url)
         .unwrap_or_else(|| pick_sample_header_url(paths));
-    let icon_path = pick_sample_icon_url(paths, sample_state);
+    let explicit_icon = request
+        .get("iconPath")
+        .or_else(|| request.get("icon"))
+        .and_then(Value::as_str)
+        .and_then(resolve_request_media_url);
+    let icon_path = explicit_icon.unwrap_or_else(|| pick_sample_icon_url(paths, sample_state));
+
+    let is_platinum = request
+        .get("isPlatinum")
+        .and_then(Value::as_bool)
+        .unwrap_or(sample_state == "platinum");
+    let is_rare = request
+        .get("isRare")
+        .and_then(Value::as_bool)
+        .unwrap_or(sample_state == "rare");
+    let explicit_display_name = request
+        .get("displayName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let explicit_description = request
+        .get("description")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let has_explicit_copy = explicit_display_name.is_some();
+    let test_preset = request
+        .get("testPreset")
+        .and_then(Value::as_bool)
+        .unwrap_or(!has_explicit_copy || preview_mode);
+    let ach_name = request
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("ACHIEVEMENTS_PREVIEW")
+        .to_string();
+    let display_name = explicit_display_name.unwrap_or_else(|| {
+        if is_platinum {
+            "100% Completed".to_string()
+        } else {
+            "Test Achievement Notification".to_string()
+        }
+    });
+    let description = explicit_description.unwrap_or_else(|| {
+        if is_platinum {
+            "You've unlocked all achievements!".to_string()
+        } else {
+            "This is a test achievement notification for this app.".to_string()
+        }
+    });
+    let rarity_pct = request
+        .get("rarityPct")
+        .filter(|v| v.is_number() || v.is_null())
+        .cloned()
+        .unwrap_or_else(|| if is_rare { json!(4.2) } else { Value::Null });
+    let rarity_tier = request
+        .get("rarityTier")
+        .and_then(Value::as_str)
+        .map(ToString::to_string)
+        .unwrap_or_else(|| {
+            if is_rare {
+                "silver".to_string()
+            } else {
+                String::new()
+            }
+        });
 
     let san_id = request
         .get("sanPreset")
@@ -1424,15 +1515,20 @@ pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
         };
         let width = san_theme.get("width").and_then(Value::as_u64).unwrap_or(360);
         let height = san_theme.get("height").and_then(Value::as_u64).unwrap_or(110);
-        let duration_ms = san_theme
-            .get("customisation")
-            .and_then(|c| c.get("displaytime"))
+        let req_duration_ms = request
+            .get("notificationDuration")
             .and_then(Value::as_f64)
             .filter(|n| *n > 0.0)
-            .map(|s| (s * 1000.0).round() as u64)
-            .unwrap_or(8000);
-        let is_platinum = sample_state == "platinum";
-        let is_rare = sample_state == "rare";
+            .map(|s| (s * 1000.0).round() as u64);
+        let duration_ms = req_duration_ms.unwrap_or_else(|| {
+            san_theme
+                .get("customisation")
+                .and_then(|c| c.get("displaytime"))
+                .and_then(Value::as_f64)
+                .filter(|n| *n > 0.0)
+                .map(|s| (s * 1000.0).round() as u64)
+                .unwrap_or(8000)
+        });
         return json!({
             "ok": true,
             "isSan": true,
@@ -1443,22 +1539,22 @@ pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
             "headerPath": header_path,
             "gameIconPath": icon_path,
             "payload": {
-                "name": "ACHIEVEMENTS_PREVIEW",
-                "displayName": if is_platinum { "100% Completed" } else { "Test Achievement Notification" },
-                "description": if is_platinum { "You've unlocked all achievements!" } else { "This is a test achievement notification for this app." },
+                "name": ach_name,
+                "displayName": display_name,
+                "description": description,
                 "iconPath": icon_path,
                 "headerPath": header_path,
                 "gameIconPath": icon_path,
                 "sanTheme": san_theme,
                 "isPlatinum": is_platinum,
                 "isRare": is_rare,
-                "rarityPct": if is_rare { json!(4.2) } else { Value::Null },
-                "rarityTier": if is_rare { "silver" } else { "" },
+                "rarityPct": rarity_pct,
+                "rarityTier": rarity_tier,
                 "preset": "default",
                 "position": request.get("position").and_then(Value::as_str).unwrap_or("center-bottom"),
                 "scale": request.get("scale").and_then(Value::as_f64).unwrap_or(1.0),
                 "durationMs": duration_ms,
-                "testPreset": true,
+                "testPreset": test_preset,
             }
         });
     }
@@ -1492,8 +1588,6 @@ pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
         .filter(|n| *n > 0.0)
         .map(|s| (s * 1000.0).round() as u32)
         .unwrap_or_else(|| parse_preset_duration_ms(&raw_idx));
-    let is_platinum = sample_state == "platinum";
-    let is_rare = sample_state == "rare";
     json!({
         "ok": true,
         "isSan": false,
@@ -1504,20 +1598,20 @@ pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
         "headerPath": header_path,
         "gameIconPath": "",
         "payload": {
-            "name": "ACHIEVEMENTS_PREVIEW",
-            "displayName": if is_platinum { "100% Completed" } else { "Test Achievement Notification" },
-            "description": if is_platinum { "You've unlocked all achievements!" } else { "This is a test achievement notification for this app." },
+            "name": ach_name,
+            "displayName": display_name,
+            "description": description,
             "iconPath": icon_path,
             "headerPath": header_path,
             "isPlatinum": is_platinum,
             "isRare": is_rare,
-            "rarityPct": if is_rare { json!(4.2) } else { Value::Null },
-            "rarityTier": if is_rare { "silver" } else { "" },
+            "rarityPct": rarity_pct,
+            "rarityTier": rarity_tier,
             "preset": lookup_name,
             "position": request.get("position").and_then(Value::as_str).unwrap_or("center-bottom"),
             "scale": request.get("scale").and_then(Value::as_f64).unwrap_or(1.0),
             "durationMs": duration_ms,
-            "testPreset": true,
+            "testPreset": test_preset,
         }
     })
 }

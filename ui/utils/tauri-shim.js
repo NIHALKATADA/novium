@@ -51,6 +51,13 @@
     return null;
   }
 
+  function getTauriEmit() {
+    if (typeof root?.__TAURI__?.event?.emit === "function") {
+      return root.__TAURI__.event.emit;
+    }
+    return null;
+  }
+
   function tauriInvoke(cmd, args = {}) {
     const invokeFn = getTauriInvoke();
     if (typeof invokeFn !== "function") {
@@ -464,6 +471,7 @@
     host.className = "exact-preset-preview-frame-host";
     const iframe = document.createElement("iframe");
     iframe.className = "exact-preset-preview-iframe";
+    iframe.title = "Notification preset live preview";
     iframe.style.colorScheme = "inherit";
     iframe.style.background = "transparent";
     iframe.setAttribute("allowtransparency", "true");
@@ -582,7 +590,8 @@
     // Themes (M1)
     listAppThemes: () => safeInvoke("themes_list", {}, { folder: "", themes: [] }),
     reloadAppThemes: () => safeInvoke("themes_reload", {}, { folder: "", themes: [] }),
-    saveCustomTheme: unportedAsync("themes:save-custom", { success: false, code: "not-migrated" }),
+    saveCustomTheme: (draft) =>
+      safeInvoke("themes_save_custom", { draft: draft ?? {} }, { ok: false, error: "Could not save theme." }),
 
     // Configs & blacklist (M1)
     loadConfigs: () => safeInvoke("load_configs", {}, []),
@@ -789,57 +798,94 @@
       };
     },
     getBootOnboardingState: () => Promise.resolve({ required: false, completed: true }),
+    bootRevealMainWindow: () => safeInvoke("boot_reveal_main_window", {}, true),
     getDisplayWorkArea: () =>
-      Promise.resolve({
-        x: 0,
-        y: 0,
-        width: root.innerWidth || 1200,
-        height: root.innerHeight || 760,
-      }),
-    getWindowPosition: () => Promise.resolve({ x: 0, y: 0 }),
+      safeInvoke(
+        "get_display_workarea",
+        {},
+        {
+          x: 0,
+          y: 0,
+          width: root.innerWidth || 1200,
+          height: root.innerHeight || 760,
+        },
+      ),
+    getWindowPosition: () => safeInvoke("get_window_position", {}, { x: 0, y: 0 }),
 
     // Generic channel invoke bridge
     invoke: (channel, ...args) => ipcRendererInvoke(channel, ...args),
     on: (channel, callback) => subscribeEvent(channel, callback),
     once: (channel, callback) => {
-      if (typeof callback !== "function") return;
+      if (typeof callback !== "function") return () => {};
       let off = () => {};
       off = subscribeEvent(channel, (data) => {
         off();
         callback(data);
       });
+      return off;
     },
 
-    // M2-M6 unported config / schema / collections / artwork / platform / preset stubs
-    saveConfig: unportedAsync("saveConfig", { success: false, code: "not-migrated" }),
-    setConfigAchievementLanguage: unportedAsync("config:set-achievement-language", { success: false, code: "not-migrated" }),
-    regenerateSchema: unportedAsync("schema:regenerate", { success: false, code: "not-migrated" }),
-    getActiveGenerationProgress: unportedAsync("generation:progress:get-active", null),
-    createCollection: unportedAsync("collections:create", { success: false, code: "not-migrated" }),
-    pickCollectionImage: unportedAsync("collections:pick-image", null),
-    updateCollection: unportedAsync("collections:update", { success: false, code: "not-migrated" }),
-    deleteCollection: unportedAsync("collections:delete", { success: false, code: "not-migrated" }),
-    chooseCollectionImage: unportedAsync("collections:choose-image", { success: false, code: "not-migrated" }),
-    removeCollectionImage: unportedAsync("collections:remove-image", { success: false, code: "not-migrated" }),
-    addGamesToCollection: unportedAsync("collections:add-games", { success: false, code: "not-migrated" }),
-    removeGamesFromCollection: unportedAsync("collections:remove-games", { success: false, code: "not-migrated" }),
-    saveDashboardSummaryEntries: unportedAsync("dashboard:summary:upsert-many", { ok: true }),
-    invalidateDashboardSummaryPlatform: unportedAsync("dashboard:summary:invalidate-platform", { ok: true }),
-    selectFolder: unportedAsync("selectFolder", null),
-    selectScreenshotFolder: unportedAsync("selectScreenshotFolder", null),
-    getDefaultScreenshotFolder: unportedAsync("getDefaultScreenshotFolder", ""),
-    selectRecordFolder: unportedAsync("selectRecordFolder", null),
-    getDefaultRecordFolder: unportedAsync("getDefaultRecordFolder", ""),
-    deleteConfig: unportedAsync("delete-config", { success: false, code: "not-migrated" }),
-    blacklistConfig: unportedAsync("config:blacklist", { success: false, code: "not-migrated" }),
-    addManualBlacklistedAppIds: unportedAsync("blacklist:add-manual", { success: false, code: "not-migrated" }),
-    resetBlacklist: unportedAsync("blacklist:reset", { success: false, code: "not-migrated" }),
-    isAppIdBlacklisted: unportedAsync("blacklist:check", false),
-    getConfigByAppId: unportedAsync("config:get-by-appid", null),
-    setAchievementManualState: unportedAsync("achievement:manual-state", { success: false, supported: false, restorable: false, code: "not-migrated" }),
-    setAchievementPins: unportedAsync("achievement-pins:set", { success: false, code: "not-migrated" }),
-    refreshSelectedConfigRarity: unportedAsync("rarity:refresh-selected-config", { success: false, code: "not-migrated" }),
-    findSelectedConfigPlatinum: unportedAsync("platinum:find-selected-config", { success: false, code: "not-migrated" }),
+    // Library, config, schema, blacklist, pins, manual state (M5/M2 parity)
+    saveConfig: (config) =>
+      safeInvoke("save_config", { config: config ?? {} }, { success: false, message: "Save failed." }),
+    setConfigAchievementLanguage: (payload) =>
+      safeInvoke("config_set_achievement_language", { payload: payload ?? {} }, { success: false }),
+    regenerateSchema: (payload) =>
+      safeInvoke("schema_regenerate", { payload: payload ?? {} }, { success: false, message: "Schema refresh failed." }),
+    getActiveGenerationProgress: () =>
+      safeInvoke("generation_progress_get_active", {}, null),
+    createCollection: (payload) =>
+      safeInvoke("collections_create", { payload: payload ?? {} }, { success: false }),
+    pickCollectionImage: (title) =>
+      safeInvoke("collections_pick_image", { title: title != null ? String(title) : null }, { success: false, canceled: true }),
+    updateCollection: (payload) =>
+      safeInvoke("collections_update", { payload: payload ?? {} }, { success: false }),
+    deleteCollection: (payload) =>
+      safeInvoke("collections_delete", { payload: payload ?? {} }, { success: false }),
+    chooseCollectionImage: (id, title = null) =>
+      safeInvoke("collections_choose_image", { id: id ?? "", title: title != null ? String(title) : null }, { success: false, canceled: true }),
+    removeCollectionImage: (payload) =>
+      safeInvoke("collections_remove_image", { payload: payload ?? {} }, { success: false }),
+    addGamesToCollection: (payload) =>
+      safeInvoke("collections_add_games", { payload: payload ?? {} }, { success: false }),
+    removeGamesFromCollection: (payload) =>
+      safeInvoke("collections_remove_games", { payload: payload ?? {} }, { success: false }),
+    saveDashboardSummaryEntries: (entries) =>
+      safeInvoke("dashboard_summary_upsert_many", { entries: entries ?? {} }, { ok: false }),
+    invalidateDashboardSummaryPlatform: (platform) =>
+      safeInvoke("dashboard_summary_invalidate_platform", { platform: String(platform || "") }, { ok: true }),
+    selectFolder: () => safeInvoke("select_folder", {}, null),
+    selectScreenshotFolder: () => safeInvoke("select_screenshot_folder", {}, null),
+    getDefaultScreenshotFolder: () => safeInvoke("get_default_screenshot_folder", {}, ""),
+    selectRecordFolder: () => safeInvoke("select_record_folder", {}, null),
+    getDefaultRecordFolder: () => safeInvoke("get_default_record_folder", {}, ""),
+    deleteConfig: (configName, options = {}) => {
+      const payload =
+        configName && typeof configName === "object"
+          ? configName
+          : { configName: String(configName || ""), ...(options || {}) };
+      return safeInvoke("delete_config", { payload }, { success: false, error: "Delete failed." });
+    },
+    blacklistConfig: (payload) =>
+      safeInvoke("config_blacklist", { payload: payload ?? {} }, { success: false }),
+    addManualBlacklistedAppIds: (payload) =>
+      safeInvoke("blacklist_add_manual", { payload: payload ?? {} }, { success: false }),
+    resetBlacklist: () =>
+      safeInvoke("blacklist_reset", {}, { success: false }),
+    isAppIdBlacklisted: (appid, platform = null) =>
+      safeInvoke("blacklist_check", { appid: String(appid || ""), platform: platform != null ? String(platform) : null }, false),
+    getConfigByAppId: (appid, platform = null) =>
+      safeInvoke("config_get_by_appid", { appid: String(appid || ""), platform: platform != null ? String(platform) : null }, null),
+    setAchievementManualState: (payload) =>
+      safeInvoke("achievement_manual_state", { payload: payload ?? {} }, { success: false, supported: false, restorable: false }),
+    setAchievementPins: (payload) =>
+      safeInvoke("achievement_pins_set", { payload: payload ?? {} }, { success: false }),
+    refreshSelectedConfigRarity: (payload) => {
+      const norm = typeof payload === "string" ? { configName: payload } : payload ?? {};
+      return safeInvoke("rarity_refresh_selected_config", { payload: norm }, { success: false });
+    },
+    findSelectedConfigPlatinum: (configName) =>
+      safeInvoke("platinum_find_selected_config", { configName: String(configName || "") }, { success: false }),
     loadSanDesignerTemplates: () =>
       safeInvoke("list_san_designer_templates", {}, []),
     saveCustomPreset: (draft) =>
@@ -886,7 +932,8 @@
     },
     saveSanCustomPreset: (draft) =>
       safeInvoke("save_san_custom_preset", { draft: draft ?? {} }, { ok: false, error: "Save failed." }),
-    chooseSanPresetAsset: () => Promise.resolve(null),
+    chooseSanPresetAsset: (assetField) =>
+      safeInvoke("choose_san_preset_asset", { assetField: String(assetField || "") }, { ok: false, canceled: true }),
     renderPresetPreview: async (request = {}) => {
       const bundle = await safeInvoke("prepare_preset_bundle", { request: { ...request, preview: true } }, null);
       if (!bundle?.ok) return { ok: false, error: bundle?.error || "Preview failed." };
@@ -982,6 +1029,7 @@
       void safeInvoke("show_notification_popup", { kind: "progress", request: options ?? {} }, { ok: false });
     },
     showTestPlaytimeNotification: (options = {}) => {
+      void playNotificationAudio(options?.sound);
       void safeInvoke("show_notification_popup", { kind: "playtime", request: options ?? {} }, { ok: false });
     },
     queueAchievementNotification: (payload = {}) => {
@@ -992,112 +1040,314 @@
       void safeInvoke("show_notification_popup", { kind: "progress", request: payload ?? {} }, { ok: false });
     },
     getLastNotification: () => lastNotificationPayload,
-    notifyMain: unportedSync("notify-from-child"),
-    disableProgress: unportedSync("set-disable-progress"),
-    updateConfig: unportedSync("update-config"),
-    toggleOverlay: unportedSync("toggle-overlay"),
-    previewOverlayOpacity: unportedSync("overlay:preview-opacity"),
-    previewOverlayBackgroundTransparency: unportedSync("overlay:preview-background-transparency"),
-    syncAchievementTableViewState: unportedSync("ach-table:view-state"),
-    getAchievementTableViewState: unportedAsync("ach-table:get-view-state", null),
-    openAchievementEnabler: unportedAsync("achievement-enabler:open", { success: false, code: "not-migrated" }),
-    achievementEnablerCommand: unportedAsync("achievement-enabler:command", null),
-    listNotificationDisplays: () => safeInvoke("list_notification_displays", {}, []),
-    listSteamOfficialAccounts: unportedAsync("steam-official:list-accounts", []),
-    getEpicOfficialStatus: unportedAsync("epic-official:status", { connected: false }),
-    connectEpicOfficial: unportedAsync("epic-official:connect", { success: false, code: "not-migrated" }),
-    disconnectEpicOfficial: unportedAsync("epic-official:disconnect", { success: false, code: "not-migrated" }),
-    importEpicOfficialLibrary: unportedAsync("epic-official:import-library", { success: false, code: "not-migrated" }),
-    getXboxPcStatus: unportedAsync("xbox-pc:status", { connected: false }),
-    connectXboxPc: unportedAsync("xbox-pc:connect", { success: false, code: "not-migrated" }),
-    disconnectXboxPc: unportedAsync("xbox-pc:disconnect", { success: false, code: "not-migrated" }),
-    importXboxPcLibrary: unportedAsync("xbox-pc:import-library", { success: false, code: "not-migrated" }),
-    getRetroAchievementsStatus: unportedAsync("retroachievements:status", { connected: false }),
-    connectRetroAchievements: unportedAsync("retroachievements:connect", { success: false, code: "not-migrated" }),
-    disconnectRetroAchievements: unportedAsync("retroachievements:disconnect", { success: false, code: "not-migrated" }),
-    importRetroAchievementsLibrary: unportedAsync("retroachievements:import-library", { success: false, code: "not-migrated" }),
-    closeNotificationWindow: unportedSync("close-notification-window"),
-    notificationRenderReady: unportedSync("notification-render-ready"),
-    notificationScreenshotReady: unportedSync("notification-screenshot-ready"),
-    notificationRecordVisible: unportedSync("notification-record-visible"),
-    getReplayStatus: unportedAsync("record-replay:status", { available: false, recording: false }),
-    parseStatsBin: unportedAsync("parse-stats-bin", null),
-    selectFile: unportedAsync("select-file", null),
-    selectImageFile: unportedAsync("select-image-file", null),
-    readLocalImageDataUrl: unportedAsync("read-local-image-data-url", { success: false, code: "not-migrated" }),
+    notifyMain: (payload) => {
+      const emitFn = getTauriEmit();
+      if (typeof emitFn === "function") void emitFn("notify-from-child", payload ?? null);
+    },
+    disableProgress: (value) => {
+      void api.savePreferences({ disableProgress: Boolean(value) });
+    },
+    updateConfig: (config) => {
+      if (config && typeof config === "object") void api.saveConfig(config);
+    },
+    toggleOverlay: (selectedConfig) => {
+      void safeInvoke("toggle_overlay", { selectedConfig: selectedConfig != null ? String(selectedConfig) : null }, null);
+    },
+    previewOverlayOpacity: (value) => {
+      void safeInvoke("overlay_preview_opacity", { value }, null);
+    },
+    previewOverlayBackgroundTransparency: (value) => {
+      void safeInvoke("overlay_preview_background_transparency", { value }, null);
+    },
+    syncAchievementTableViewState: (payload) => {
+      void safeInvoke("ach_table_view_state", { payload: payload ?? {} }, null);
+    },
+    getAchievementTableViewState: () =>
+      safeInvoke("ach_table_get_view_state", {}, null),
+    openAchievementEnabler: () =>
+      safeInvoke("achievement_enabler_open", {}, { success: false }),
+    achievementEnablerCommand: async (action, payload) => {
+      const res = await safeInvoke(
+        "achievement_enabler_command",
+        { action: String(action || ""), payload: payload ?? {} },
+        { ok: false, error: "Achievement Enabler failed." },
+      );
+      if (!res?.ok) {
+        throw new Error(res?.error || "Achievement Enabler operation failed.");
+      }
+      return res.value;
+    },
+    getOverlayControllerRuntimeState: () =>
+      safeInvoke(
+        "overlay_controller_get_state",
+        {},
+        {
+          supportEnabled: false,
+          toggleBinding: ["BACK", "START"],
+          controlModeBinding: ["LB", "RB"],
+          controlModeActive: false,
+          controlModeUserIndex: null,
+        },
+      ),
+    listNotificationDisplays: () => safeInvoke("list_notification_displays", {}, { preferredId: "", activeId: "", displays: [] }),
+    listSteamOfficialAccounts: () =>
+      safeInvoke("steam_official_list_accounts", {}, { steamRoot: "", loginUsersPath: "", accounts: [] }),
+    getEpicOfficialStatus: () =>
+      safeInvoke("epic_official_status", {}, { success: false, connected: false, configured: true }),
+    connectEpicOfficial: () =>
+      safeInvoke("epic_official_connect", {}, { success: false, error: "Epic connection failed." }),
+    disconnectEpicOfficial: () =>
+      safeInvoke("epic_official_disconnect", {}, { success: false, error: "Epic disconnect failed." }),
+    importEpicOfficialLibrary: () =>
+      safeInvoke(
+        "epic_official_import_library",
+        {},
+        { success: false, error: "Epic library import failed.", message: "Epic library import failed." },
+      ),
+    getXboxPcStatus: () =>
+      safeInvoke("xbox_pc_status", {}, { success: false, connected: false }),
+    connectXboxPc: () =>
+      safeInvoke("xbox_pc_connect", {}, { success: false, error: "Xbox connection failed." }),
+    disconnectXboxPc: () =>
+      safeInvoke("xbox_pc_disconnect", {}, { success: false }),
+    importXboxPcLibrary: () =>
+      safeInvoke("xbox_pc_import_library", {}, { success: false }),
+    getRetroAchievementsStatus: () =>
+      safeInvoke("retroachievements_status", {}, { success: false, connected: false }),
+    connectRetroAchievements: (payload) =>
+      safeInvoke("retroachievements_connect", { payload: payload ?? {} }, { success: false }),
+    disconnectRetroAchievements: () =>
+      safeInvoke("retroachievements_disconnect", {}, { success: false }),
+    importRetroAchievementsLibrary: () =>
+      safeInvoke("retroachievements_import_library", {}, { success: false }),
+    closeNotificationWindow: () => {
+      void safeInvoke("close_notification_popup", {}, null);
+    },
+    notificationRenderReady: () => {},
+    notificationScreenshotReady: (details) => {
+      void safeInvoke("notification_screenshot_ready", { payload: details ?? {} }, null);
+    },
+    notificationRecordVisible: (details) => {
+      void safeInvoke("notification_record_visible", { payload: details ?? {} }, null);
+    },
+    getReplayStatus: () =>
+      safeInvoke("record_replay_status", {}, { available: false, recording: false }),
+    parseStatsBin: (filePath) =>
+      safeInvoke("parse_stats_bin", { filePath: String(filePath || "") }, null),
+    selectFile: () => safeInvoke("select_file", {}, null),
+    selectImageFile: () => safeInvoke("select_image_file", {}, null),
+    readLocalImageDataUrl: (filePath) =>
+      safeInvoke("read_local_image_data_url", { filePath: String(filePath || "") }, { success: false, error: "Image could not be read." }),
     getX360RecompArtworkUrls: unportedAsync("covers:x360recomp-art", []),
-    setX360RecompProfile: unportedAsync("x360recomp:set-profile", { success: false, code: "not-migrated" }),
-    renameAndSaveConfig: unportedAsync("renameAndSaveConfig", { success: false, code: "not-migrated" }),
-    selectExecutable: unportedAsync("selectExecutable", null),
-    findGameExecutable: unportedAsync("executable-finder:one", null),
-    findAllGameExecutables: unportedAsync("executable-finder:all", { success: false, code: "not-migrated" }),
-    cancelExecutableSearch: unportedAsync("executable-finder:cancel", { success: false, code: "not-migrated" }),
-    launchExecutable: unportedAsync("launchExecutable", { success: false, code: "not-migrated" }),
-    requestPlatinumManual: unportedAsync("platinum:manual", { success: false, code: "not-migrated" }),
-    logCoverEvent: unportedAsync("covers:ui-log", { ok: true }),
-    logUiEvent: unportedAsync("ui:log", { ok: true }),
-    logOverlayEvent: unportedAsync("overlay:log", { ok: true }),
-    overlayVisibilityAck: unportedSync("overlay:visibility-ack"),
-    overlayNavigationReady: unportedSync("overlay:navigation-ready"),
-    overlayNavigationResult: unportedSync("overlay:navigation-result"),
-    ensureGameHeader: unportedAsync("ensureGameHeader", { success: false, code: "not-migrated" }),
-    redownloadGameHeader: unportedAsync("redownloadGameHeader", { success: false, code: "not-migrated" }),
+    setX360RecompProfile: (configName, profile) =>
+      safeInvoke(
+        "x360recomp_set_profile",
+        { configName: String(configName || ""), profile: String(profile || "") },
+        { success: false, error: "Profile switch failed." },
+      ),
+    renameAndSaveConfig: (oldName, newConfig) =>
+      safeInvoke("rename_and_save_config", { oldName: String(oldName || ""), newConfig: newConfig ?? {} }, { success: false, message: "Rename failed." }),
+    selectExecutable: (currentPath) =>
+      safeInvoke("select_executable", { currentPath: currentPath != null ? String(currentPath) : null }, null),
+    findGameExecutable: (payload) =>
+      safeInvoke("find_game_executable", { payload: payload ?? {} }, null),
+    findAllGameExecutables: () =>
+      safeInvoke("find_all_game_executables", {}, { success: false }),
+    cancelExecutableSearch: () =>
+      safeInvoke("cancel_executable_search", {}, { success: true }),
+    launchExecutable: (exeOrPayload, argsString = null, workingDirectory = null) =>
+      safeInvoke(
+        "launch_executable",
+        {
+          exeOrPayload: exeOrPayload ?? null,
+          argsString: argsString != null ? String(argsString) : null,
+          workingDirectory: workingDirectory != null ? String(workingDirectory) : null,
+        },
+        { success: false, error: "Launch failed." },
+      ),
+    requestPlatinumManual: (payload) =>
+      safeInvoke("platinum_manual", { payload: payload ?? {} }, { flagged: false }),
+    logCoverEvent: () => Promise.resolve({ ok: true }),
+    logUiEvent: () => Promise.resolve({ ok: true }),
+    logOverlayEvent: () => Promise.resolve({ ok: true }),
+    overlayVisibilityAck: (payload) => {
+      const emitFn = getTauriEmit();
+      if (typeof emitFn === "function") void emitFn("overlay:visibility-ack", payload ?? null);
+    },
+    overlayNavigationReady: () => {
+      const emitFn = getTauriEmit();
+      if (typeof emitFn === "function") void emitFn("overlay:navigation-ready", null);
+    },
+    overlayNavigationResult: (payload) => {
+      const emitFn = getTauriEmit();
+      if (typeof emitFn === "function") void emitFn("overlay:navigation-result", payload ?? null);
+    },
+    ensureGameHeader: (appid, platform = null, configName = null) =>
+      safeInvoke(
+        "ensure_game_header",
+        {
+          appid: appid != null ? String(appid) : null,
+          platform: platform != null ? String(platform) : null,
+          configName: configName != null ? String(configName) : null,
+        },
+        { success: false },
+      ),
+    redownloadGameHeader: (payload) =>
+      safeInvoke("redownload_game_header", { payload: payload ?? {} }, { success: false }),
     redownloadXboxSavedPortraitCover: unportedAsync("redownloadXboxSavedPortraitCover", { success: false, code: "not-migrated" }),
-    saveGameImage: unportedAsync("saveGameImage", { success: false, code: "not-migrated" }),
-    setCustomCoverPath: unportedAsync("config:set-custom-cover-path", { success: false, code: "not-migrated" }),
-    setCustomHeaderPath: unportedAsync("config:set-custom-header-path", { success: false, code: "not-migrated" }),
-    setZoom: unportedSync("set-zoom"),
-    updateOverlayShortcut: unportedSync("update-overlay-shortcut"),
-    requestCurrentConfig: unportedSync("request-current-config"),
-    setWindowPosition: unportedSync("window:set-position"),
-    setOverlayDragRegionHeight: unportedSync("overlay:drag-region"),
-    requestOverlayFocus: unportedSync("overlay:request-focus"),
-    refreshUILanguage: unportedSync("refresh-ui-after-language-change"),
+    saveGameImage: (appid, platform, sourcePath, kind = "cover") =>
+      safeInvoke(
+        "save_game_image",
+        {
+          appid: String(appid || ""),
+          platform: platform != null ? String(platform) : null,
+          sourcePath: String(sourcePath || ""),
+          kind: kind != null ? String(kind) : null,
+        },
+        { success: false },
+      ),
+    setCustomCoverPath: (payload) =>
+      safeInvoke("config_set_custom_cover_path", { payload: payload ?? {} }, { success: false }),
+    setCustomHeaderPath: (payload) =>
+      safeInvoke("config_set_custom_header_path", { payload: payload ?? {} }, { success: false }),
+    setZoom: (zoomFactor) => {
+      void safeInvoke("set_window_zoom", { zoomFactor: Number(zoomFactor) || 1 }, null);
+    },
+    updateOverlayShortcut: (shortcut) => {
+      void safeInvoke("update_overlay_shortcut", { shortcut: shortcut != null ? String(shortcut) : null }, null);
+    },
+    requestCurrentConfig: () =>
+      safeInvoke("request_current_config", {}, null),
+    setWindowPosition: (pos) => {
+      void safeInvoke("set_window_position", { pos: pos ?? {} }, null);
+    },
+    setOverlayDragRegionHeight: (payload) => {
+      void safeInvoke("overlay_drag_region", { payload: payload ?? {} }, null);
+    },
+    requestOverlayFocus: () => {
+      void safeInvoke("overlay_request_focus", {}, null);
+    },
+    refreshUILanguage: (payload = {}) => {
+      const uiLang = typeof payload === "string" ? payload : payload?.uiLanguage;
+      if (uiLang) {
+        root.currentLang = uiLang;
+      }
+    },
     setLanguage: (lang) => {
       root.currentLang = lang;
     },
-    appNavigationReady: unportedSync("app-navigation:ready"),
-    listAchievementMedia: unportedAsync("achievement-media:list", { screenshot: [], record: [] }),
-    getGameMediaGallery: unportedAsync("achievement-media:gallery", { screenshot: [], record: [] }),
-    getGameArtworkSources: unportedAsync("artwork:sources", { success: false, sources: [] }),
-    downloadGameArtwork: unportedAsync("artwork:download", { success: false, code: "not-migrated" }),
-    ensureGameArtwork: unportedAsync("artwork:ensure", { success: false, code: "not-migrated" }),
-    ensureDashboardArtwork: unportedAsync("dashboard:ensure-artwork", null),
-    refreshDashboardGameDetails: unportedAsync("dashboard:refresh-game-details", null),
-    openAchievementMedia: unportedAsync("achievement-media:open", { success: false, code: "not-migrated" }),
-    achievementMediaReady: unportedSync("achievement-media:ready"),
-    appNavigationResult: unportedSync("app-navigation:result"),
-    exportProfileBackup: unportedAsync("profile-backup:export", { success: false, code: "not-migrated" }),
-    chooseProfileBackupRestore: unportedAsync("profile-backup:choose-restore", { success: false, code: "not-migrated" }),
-    restoreProfileBackup: unportedAsync("profile-backup:restore", { success: false, code: "not-migrated" }),
-    getChangelogs: unportedAsync("settings:changelogs:list", []),
-    listLogSources: unportedAsync("settings:logs:list-sources", []),
-    subscribeLogSource: unportedAsync("settings:logs:subscribe", { success: false, code: "not-migrated" }),
-    unsubscribeLogSource: unportedAsync("settings:logs:unsubscribe", { success: true }),
-    openLogsFolder: unportedAsync("settings:logs:open-folder", { success: false, code: "not-migrated" }),
-    bootOverlayHidden: unportedSync("boot:overlay-hidden"),
-    discoverBootOnboardingFolders: unportedAsync("boot:onboarding:discover-folders", []),
-    applyBootOnboardingSelection: unportedAsync("boot:onboarding:apply-selection", { success: false, code: "not-migrated" }),
-    skipBootOnboarding: unportedAsync("boot:onboarding:skip-all", { success: true }),
-    getSteamDbCover: unportedAsync("covers:steamdb", null),
-    getSteamProductAssetUrls: unportedAsync("covers:steam-product-assets", null),
-    getSteamGridDbCover: unportedAsync("covers:steamgriddb", null),
-    getEpicCatalogImageUrls: unportedAsync("covers:epic-catalog-images", null),
-    resolveEpicStoreUrl: unportedAsync("epic:store-url", null),
-    resolveGogStoreUrl: unportedAsync("gog:store-url", null),
-    resolvePlayStationStoreUrl: unportedAsync("playstation:store-url", null),
-    openEaApp: unportedAsync("ea-app:open", { success: false, code: "not-migrated" }),
-    openExternalUrl: unportedAsync("open-external-url", { success: false, code: "not-migrated" }),
-    refreshTrayRecentGames: unportedAsync("tray:recent-games", []),
-    activateRecentTrayGame: unportedAsync("tray:recent-game", { success: false, code: "not-migrated" }),
-    setStartWithWindows: unportedAsync("startup:set-start-with-windows", { success: false, code: "not-migrated" }),
-    getStartWithWindows: unportedAsync("startup:get-start-with-windows", false),
-    getTotalPlaytime: unportedAsync("playtime:get-total", 0),
-    setTotalPlaytime: unportedAsync("playtime:set-total", { success: false, code: "not-migrated" }),
-    dashboardReady: unportedSync("dashboard:ready"),
-    downloadAppUpdate: unportedAsync("app:update-download", { success: false, code: "not-migrated" }),
-    installAppUpdate: unportedAsync("app:update-install", { success: false, code: "not-migrated" }),
-    getSteamLookupAppId: unportedAsync("uplay:steam-appid", null),
+    appNavigationReady: () => {},
+    listAchievementMedia: (payload) =>
+      safeInvoke("achievement_media_list", { payload: payload ?? {} }, { screenshot: [], record: [] }),
+    getGameMediaGallery: (payload) =>
+      safeInvoke("achievement_media_gallery", { payload: payload ?? {} }, { screenshot: [], record: [] }),
+    getGameArtworkSources: (payload) =>
+      safeInvoke("artwork_sources", { payload: payload ?? {} }, { sources: [] }),
+    downloadGameArtwork: (payload) =>
+      safeInvoke("artwork_download", { payload: payload ?? {} }, { success: false }),
+    ensureGameArtwork: (payload) =>
+      safeInvoke("artwork_ensure", { payload: payload ?? {} }, { success: false }),
+    ensureDashboardArtwork: (configName) =>
+      safeInvoke("dashboard_ensure_artwork", { configName: String(configName || "") }, null),
+    refreshDashboardGameDetails: (configName) =>
+      safeInvoke("dashboard_refresh_game_details", { configName: String(configName || "") }, null),
+    openAchievementMedia: (payload) =>
+      safeInvoke("open_achievement_media", { payload: payload ?? {} }, { success: false }),
+    achievementMediaReady: () => {},
+    appNavigationResult: () => {},
+    exportProfileBackup: () =>
+      safeInvoke("profile_backup_export", {}, { ok: false, error: "Export failed." }),
+    chooseProfileBackupRestore: () =>
+      safeInvoke("profile_backup_choose_restore", {}, { ok: false, canceled: true }),
+    restoreProfileBackup: (token) =>
+      safeInvoke("profile_backup_restore", { token: String(token || "") }, { ok: false }),
+    getSaveBackupStatus: () =>
+      safeInvoke("save_backup_status", {}, { ok: false, installed: false }),
+    runSaveBackup: (payload = {}) =>
+      safeInvoke("save_backup_run", { payload: payload ?? {} }, { ok: false }),
+    restoreSaveBackup: (payload = {}) =>
+      safeInvoke("save_backup_restore", { payload: payload ?? {} }, { ok: false }),
+    syncSaveBackupsCloud: (payload = {}) =>
+      safeInvoke("save_backup_cloud_sync", { payload: payload ?? {} }, { ok: false }),
+    openSaveBackupFolder: () =>
+      safeInvoke("save_backup_open_folder", {}, { ok: false }),
+    getChangelogs: (payload = {}) =>
+      safeInvoke("settings_changelogs_list", { payload: payload ?? {} }, { ok: false, releases: [] }),
+    listLogSources: () =>
+      safeInvoke("settings_logs_list_sources", {}, { ok: false, sources: [] }),
+    subscribeLogSource: (sourceId, options = {}) =>
+      safeInvoke("settings_logs_subscribe", { sourceId: sourceId != null ? String(sourceId) : null, maxLines: options?.maxLines ?? 1000 }, { ok: false, lines: [] }),
+    unsubscribeLogSource: () =>
+      safeInvoke("settings_logs_unsubscribe", {}, { ok: true }),
+    openLogsFolder: () =>
+      safeInvoke("settings_logs_open_folder", {}, { ok: false }),
+    bootOverlayHidden: () => {},
+    discoverBootOnboardingFolders: () => Promise.resolve([]),
+    applyBootOnboardingSelection: () => Promise.resolve({ success: true }),
+    skipBootOnboarding: () => Promise.resolve({ success: true }),
+    getSteamDbCover: (payload) =>
+      safeInvoke("covers_steamdb", { payload: payload ?? {} }, null),
+    getSteamProductAssetUrls: (payload) =>
+      safeInvoke("covers_steam_product_assets", { payload: payload ?? {} }, null),
+    getSteamGridDbCover: (payload) =>
+      safeInvoke("covers_steamgriddb", { payload: payload ?? {} }, null),
+    getEpicCatalogImageUrls: (payload) =>
+      safeInvoke("covers_epic_catalog_images", { payload: payload ?? {} }, null),
+    resolveEpicStoreUrl: async (input = {}) => {
+      const src = input && typeof input === "object" ? input : {};
+      const payload = {
+        ...src,
+        epic_app_name: src.epic_app_name ?? src.epicAppName ?? src.appName ?? "",
+        epic_catalog_item_id: src.epic_catalog_item_id ?? src.epicCatalogItemId ?? src.catalogItemId ?? "",
+        epic_namespace: src.epic_namespace ?? src.epicNamespace ?? src.namespace ?? "",
+        epic_product_id: src.epic_product_id ?? src.epicProductId ?? src.appid ?? "",
+        epic_store_slug: src.epic_store_slug ?? src.epicStoreSlug ?? src.slug ?? "",
+      };
+      const res = await safeInvoke("resolve_epic_store_url", { input: payload }, null);
+      if (typeof res === "string" && res.trim()) {
+        return { ok: true, url: res.trim() };
+      }
+      if (res && typeof res === "object" && typeof res.url === "string" && res.url.trim()) {
+        return { ok: Boolean(res.ok ?? true), url: res.url.trim() };
+      }
+      return { ok: false, url: "" };
+    },
+    resolveGogStoreUrl: (payload) =>
+      safeInvoke("resolve_gog_store_url", { payload: payload ?? {} }, { ok: false, url: "" }),
+    resolvePlayStationStoreUrl: (payload) =>
+      safeInvoke("resolve_playstation_store_url", { payload: payload ?? {} }, { ok: false, url: "" }),
+    openEaApp: (payload) =>
+      safeInvoke("open_ea_app", { payload: payload ?? {} }, { success: false }),
+    openExternalUrl: (url) =>
+      safeInvoke("open_external_url", { url: String(url || "") }, { success: false }),
+    refreshTrayRecentGames: () =>
+      safeInvoke("tray_recent_games", {}, []),
+    activateRecentTrayGame: (configName, action = "open") =>
+      safeInvoke("tray_recent_game", { configName: String(configName || ""), action: String(action || "open") }, { success: false }),
+    setStartWithWindows: (enabled) =>
+      safeInvoke("startup_set_start_with_windows", { enabled: Boolean(enabled) }, false),
+    getStartWithWindows: () =>
+      safeInvoke("startup_get_start_with_windows", {}, false),
+    setLaunchOnGameStart: (enabled) =>
+      safeInvoke("startup_set_launch_on_game_start", { enabled: Boolean(enabled) }, false),
+    getLaunchOnGameStart: () =>
+      safeInvoke("startup_get_launch_on_game_start", {}, false),
+    getTotalPlaytime: (configName) =>
+      safeInvoke("playtime_get_total", { configName: String(configName || "") }, { totalMs: 0, updatedAt: 0 }),
+    setTotalPlaytime: (configNameOrPayload, totalMs) => {
+      const payload =
+        configNameOrPayload && typeof configNameOrPayload === "object"
+          ? configNameOrPayload
+          : { configName: String(configNameOrPayload || ""), totalMs: Number(totalMs || 0) };
+      return safeInvoke("playtime_set_total", { payload }, { success: false, ok: false });
+    },
+    dashboardReady: () => {},
+    downloadAppUpdate: () =>
+      safeInvoke("app_update_download", {}, { success: false }),
+    installAppUpdate: () =>
+      safeInvoke("app_update_install", {}, { success: false }),
+    getSteamLookupAppId: (appid) =>
+      safeInvoke("uplay_steam_appid", { appid: appid ?? null }, null),
 
     // Event unsubscribers (M2-M6)
     onCollectionsChanged: unportedEvent("collections:changed"),
@@ -1130,6 +1380,7 @@
     onAppUpdateAvailable: unportedEvent("app-update:available"),
     onAppUpdateDownloaded: unportedEvent("app-update:downloaded"),
     onPlaytimeUpdate: unportedEvent("playtime:update"),
+    onSaveBackupUpdated: unportedEvent("save-backup:updated"),
   };
 
   const api = new Proxy(apiTarget, {
@@ -1171,6 +1422,9 @@
       case "themes:reload":
       case "themes_reload":
         return api.reloadAppThemes();
+      case "themes:save-custom":
+      case "themes_save_custom":
+        return api.saveCustomTheme(args[0]);
       case "blacklist:list":
       case "blacklist_list":
         return api.getBlacklist();
@@ -1267,6 +1521,190 @@
         return api.saveCustomPreset(args[0]);
       case "presets:save-san-custom":
         return api.saveSanCustomPreset(args[0]);
+      case "presets:choose-san-asset":
+        return api.chooseSanPresetAsset(args[0]);
+      case "selectFolder":
+        return api.selectFolder();
+      case "selectScreenshotFolder":
+        return api.selectScreenshotFolder();
+      case "getDefaultScreenshotFolder":
+        return api.getDefaultScreenshotFolder();
+      case "selectRecordFolder":
+        return api.selectRecordFolder();
+      case "getDefaultRecordFolder":
+        return api.getDefaultRecordFolder();
+      case "select-file":
+        return api.selectFile();
+      case "select-image-file":
+        return api.selectImageFile();
+      case "read-local-image-data-url":
+        return api.readLocalImageDataUrl(args[0]);
+      case "selectExecutable":
+        return api.selectExecutable(args[0]);
+      case "notification-displays:list":
+        return api.listNotificationDisplays();
+      case "saveConfig":
+        return api.saveConfig(args[0]);
+      case "renameAndSaveConfig":
+        return api.renameAndSaveConfig(args[0], args[1]);
+      case "delete-config":
+        return api.deleteConfig(args[0]);
+      case "config:blacklist":
+        return api.blacklistConfig(args[0]);
+      case "blacklist:add-manual":
+        return api.addManualBlacklistedAppIds(args[0]);
+      case "blacklist:reset":
+        return api.resetBlacklist();
+      case "blacklist:check":
+        return api.isAppIdBlacklisted(args[0], args[1]);
+      case "config:get-by-appid":
+        return api.getConfigByAppId(args[0], args[1]);
+      case "config:set-achievement-language":
+        return api.setConfigAchievementLanguage(args[0]);
+      case "schema:regenerate":
+        return api.regenerateSchema(args[0]);
+      case "generation:progress:get-active":
+        return api.getActiveGenerationProgress();
+      case "achievement:manual-state":
+        return api.setAchievementManualState(args[0]);
+      case "achievement-pins:set":
+        return api.setAchievementPins(args[0]);
+      case "platinum:manual":
+        return api.requestPlatinumManual(args[0]);
+      case "rarity:refresh-selected-config":
+        return api.refreshSelectedConfigRarity(args[0]);
+      case "platinum:find-selected-config":
+        return api.findSelectedConfigPlatinum(args[0]);
+      case "launchExecutable":
+        return api.launchExecutable(args[0], args[1], args[2]);
+      case "executable-finder:one":
+        return api.findGameExecutable(args[0]);
+      case "executable-finder:all":
+        return api.findAllGameExecutables();
+      case "executable-finder:cancel":
+        return api.cancelExecutableSearch();
+      case "folders:add":
+        return folders.add(args[0]);
+      case "folders:remove":
+        return folders.remove(args[0]);
+      case "folders:rescan":
+        return folders.rescan(args[0]);
+      case "folders:block":
+        return folders.block(args[0]);
+      case "folders:unblock":
+        return folders.unblock(args[0]);
+      case "generate-auto-configs":
+        return autoConfigApi.generateConfigs(args[0]);
+      case "artwork:sources":
+        return api.getGameArtworkSources(args[0]);
+      case "artwork:download":
+        return api.downloadGameArtwork(args[0]);
+      case "artwork:ensure":
+        return api.ensureGameArtwork(args[0]);
+      case "config:set-custom-cover-path":
+        return api.setCustomCoverPath(args[0]);
+      case "config:set-custom-header-path":
+        return api.setCustomHeaderPath(args[0]);
+      case "ea-app:open":
+        return api.openEaApp(args[0]);
+      case "gog:store-url":
+        return api.resolveGogStoreUrl(args[0]);
+      case "playstation:store-url":
+        return api.resolvePlayStationStoreUrl(args[0]);
+      case "uplay:steam-appid":
+        return api.getSteamLookupAppId(args[0]);
+      case "collections:create":
+        return api.createCollection(args[0]);
+      case "collections:update":
+        return api.updateCollection(args[0]);
+      case "collections:delete":
+        return api.deleteCollection(args[0]);
+      case "collections:pick-image":
+        return api.pickCollectionImage(args[0]);
+      case "collections:choose-image":
+        return api.chooseCollectionImage(args[0], args[1]);
+      case "collections:remove-image":
+        return api.removeCollectionImage(args[0]);
+      case "collections:add-games":
+        return api.addGamesToCollection(args[0]);
+      case "collections:remove-games":
+        return api.removeGamesFromCollection(args[0]);
+      case "dashboard:summary:upsert-many":
+        return api.saveDashboardSummaryEntries(args[0]);
+      case "dashboard:summary:invalidate-platform":
+        return api.invalidateDashboardSummaryPlatform(args[0]);
+      case "profile-backup:export":
+        return api.exportProfileBackup();
+      case "profile-backup:choose-restore":
+        return api.chooseProfileBackupRestore();
+      case "profile-backup:restore":
+        return api.restoreProfileBackup(args[0]);
+      case "settings:changelogs:list":
+        return api.getChangelogs(args[0]);
+      case "settings:logs:list-sources":
+        return api.listLogSources();
+      case "settings:logs:subscribe":
+        return api.subscribeLogSource(args[0], args[1]);
+      case "settings:logs:unsubscribe":
+        return api.unsubscribeLogSource();
+      case "settings:logs:open-folder":
+        return api.openLogsFolder();
+      case "startup:get-start-with-windows":
+        return api.getStartWithWindows();
+      case "startup:set-start-with-windows":
+        return api.setStartWithWindows(args[0]);
+      case "tray:recent-games":
+        return api.refreshTrayRecentGames();
+      case "tray:recent-game":
+        return api.activateRecentTrayGame(args[0], args[1]);
+      case "parse-stats-bin":
+        return api.parseStatsBin(args[0]);
+      case "playtime:get-total":
+        return api.getTotalPlaytime(args[0]);
+      case "playtime:set-total":
+        return api.setTotalPlaytime(args[0], args[1]);
+      case "steam-official:list-accounts":
+        return api.listSteamOfficialAccounts();
+      case "retroachievements:status":
+        return api.getRetroAchievementsStatus();
+      case "retroachievements:connect":
+        return api.connectRetroAchievements(args[0]);
+      case "retroachievements:disconnect":
+        return api.disconnectRetroAchievements();
+      case "retroachievements:import-library":
+        return api.importRetroAchievementsLibrary();
+      case "xbox-pc:status":
+        return api.getXboxPcStatus();
+      case "xbox-pc:connect":
+        return api.connectXboxPc();
+      case "xbox-pc:disconnect":
+        return api.disconnectXboxPc();
+      case "xbox-pc:import-library":
+        return api.importXboxPcLibrary();
+      case "achievement-media:list":
+        return api.listAchievementMedia(args[0]);
+      case "achievement-media:gallery":
+        return api.getGameMediaGallery(args[0]);
+      case "achievement-media:open":
+        return api.openAchievementMedia(args[0]);
+      case "record-replay:status":
+        return api.getReplayStatus();
+      case "achievement-enabler:open":
+        return api.openAchievementEnabler();
+      case "achievement-enabler:command":
+        return api.achievementEnablerCommand(args[0], args[1]);
+      case "overlay-controller:get-state":
+        return api.getOverlayControllerRuntimeState();
+      case "x360recomp:set-profile":
+        return api.setX360RecompProfile(args[0]?.configName ?? args[0], args[0]?.profile ?? args[1]);
+      case "app:update-download":
+        return api.downloadAppUpdate();
+      case "app:update-install":
+        return api.installAppUpdate();
+      case "ui:log":
+      case "covers:ui-log":
+      case "overlay:log":
+        return Promise.resolve({ ok: true });
       case "presets:render-preview":
         return api.renderPresetPreview(args[0]);
       case "presets:live-preview-start":
@@ -1281,6 +1719,18 @@
         return api.resumeLivePresetPreview();
       case "presets:live-preview-close":
         return api.closeLivePresetPreview(args[0]);
+      case "epic-official:status":
+        return api.getEpicOfficialStatus();
+      case "epic-official:connect":
+        return api.connectEpicOfficial();
+      case "epic-official:disconnect":
+        return api.disconnectEpicOfficial();
+      case "epic-official:import-library":
+        return api.importEpicOfficialLibrary();
+      case "epic:store-url":
+        return api.resolveEpicStoreUrl(args[0]);
+      case "open-external-url":
+        return api.openExternalUrl(args[0]);
       default:
         logUnportedOnce(`ipc:invoke:${channel}`);
         return Promise.resolve(
@@ -1295,25 +1745,36 @@
     ipcRenderer: {
       on: (channel, func) => {
         if (typeof func !== "function") return () => {};
-        const off = subscribeEvent(channel, func);
         if (!ipcListeners.has(channel)) ipcListeners.set(channel, new Map());
-        ipcListeners.get(channel).set(func, off);
-        return off;
+        const map = ipcListeners.get(channel);
+        const prevOff = map.get(func);
+        if (typeof prevOff === "function") prevOff();
+        let rawOff = () => {};
+        const wrappedOff = () => {
+          rawOff();
+          if (map.get(func) === wrappedOff) {
+            map.delete(func);
+            if (map.size === 0) ipcListeners.delete(channel);
+          }
+        };
+        rawOff = subscribeEvent(channel, func);
+        map.set(func, wrappedOff);
+        return wrappedOff;
       },
       once: (channel, func) => {
-        if (typeof func !== "function") return;
+        if (typeof func !== "function") return () => {};
         let off = () => {};
         off = subscribeEvent(channel, (...args) => {
           off();
           func(...args);
         });
+        return off;
       },
       removeListener: (channel, func) => {
         const map = ipcListeners.get(channel);
         const off = map?.get(func);
         if (typeof off === "function") {
           off();
-          map.delete(func);
         }
       },
       send: (channel, data) => {
@@ -1330,6 +1791,9 @@
           case "tray:action":
             api.trayAction(data);
             return;
+          case "set-zoom":
+            api.setZoom(data);
+            return;
           default:
             logUnportedOnce(`ipc:send:${channel}`);
         }
@@ -1340,21 +1804,34 @@
 
   const folders = {
     list: async () => {
-      const res = await safeInvoke("folders_list", {}, []);
+      const res = await safeInvoke("folders_list", {}, { ok: true, folders: [] });
       return normalizeFoldersPayload(res);
     },
-    add: unportedAsync("folders:add", { success: false, code: "not-migrated" }),
-    remove: unportedAsync("folders:remove", { success: false, code: "not-migrated" }),
-    rescan: unportedAsync("folders:rescan", { success: false, code: "not-migrated" }),
-    block: unportedAsync("folders:block", { success: false, code: "not-migrated" }),
-    unblock: unportedAsync("folders:unblock", { success: false, code: "not-migrated" }),
+    add: async (dirPath) => {
+      const res = await safeInvoke("folders_add", { dirPath: String(dirPath || "") }, { ok: false, folders: [] });
+      return normalizeFoldersPayload(res);
+    },
+    remove: async (dirPath) => {
+      const res = await safeInvoke("folders_remove", { dirPath: String(dirPath || "") }, { ok: false, folders: [] });
+      return normalizeFoldersPayload(res);
+    },
+    rescan: async (payload = null) => {
+      const res = await safeInvoke("folders_rescan", { payload }, { ok: false, folders: [] });
+      return normalizeFoldersPayload(res);
+    },
+    block: async (dirPath) => {
+      const res = await safeInvoke("folders_block", { dirPath: String(dirPath || "") }, { ok: false, folders: [] });
+      return normalizeFoldersPayload(res);
+    },
+    unblock: async (dirPath) => {
+      const res = await safeInvoke("folders_unblock", { dirPath: String(dirPath || "") }, { ok: false, folders: [] });
+      return normalizeFoldersPayload(res);
+    },
   };
 
   const autoConfigApi = {
-    generateConfigs: unportedAsync("generate-auto-configs", {
-      success: false,
-      code: "not-migrated",
-    }),
+    generateConfigs: (folderPath) =>
+      safeInvoke("generate_auto_configs", { folderPath: String(folderPath || "") }, { success: false, message: "Scan failed." }),
   };
 
   const electronAPI = {

@@ -21,7 +21,7 @@
     const scope = expanded() && visible(detail()) ? detail() : panel;
     const selector = "button,input,select,summary,.dash-card,.dashboard-collection-card";
     return [...scope.querySelectorAll(selector)].filter(el => {
-      if (!enabled(el)) return false;
+      if (!enabled(el) || el.matches('[aria-hidden="true"],[tabindex="-1"]')) return false;
       if (el.matches(cardSelector)) return true;
       const card = el.closest(cardSelector);
       if (card) return buttons && (card.contains(document.activeElement) || getComputedStyle(el).opacity !== "0");
@@ -44,7 +44,7 @@
     return cards.find(el => el.classList.contains("active") && inViewport(el)) || cards.find(inViewport) || cards[0] || available[0];
   }
   function menuControls() {
-    const menu = [...panel.querySelectorAll("#dashboardViewMode[open],#dashboardSortMenu[open]")].find(visible);
+    const menu = [...panel.querySelectorAll("#dashboardViewMode[open],#dashboardSortMenu[open],#dashboardPlatformMenu[open]")].find(visible);
     return menu ? { menu, controls: [...menu.querySelectorAll("button")].filter(enabled), summary: menu.querySelector("summary") } : null;
   }
   function tab(reverse = false) {

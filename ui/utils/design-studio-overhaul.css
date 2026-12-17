@@ -129,20 +129,23 @@ body {
 @supports not (scrollbar-color: auto) {
   #mainScroll,
   #dashboardBody,
-  .dashboard-details-scroll {
+  .dashboard-details-scroll,
+  #dashboardPlatformOptions {
     scrollbar-width: auto;
   }
 
   #mainScroll::-webkit-scrollbar,
   #dashboardBody::-webkit-scrollbar,
-  .dashboard-details-scroll::-webkit-scrollbar {
+  .dashboard-details-scroll::-webkit-scrollbar,
+  #dashboardPlatformOptions::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
 
   #mainScroll::-webkit-scrollbar-thumb,
   #dashboardBody::-webkit-scrollbar-thumb,
-  .dashboard-details-scroll::-webkit-scrollbar-thumb {
+  .dashboard-details-scroll::-webkit-scrollbar-thumb,
+  #dashboardPlatformOptions::-webkit-scrollbar-thumb {
     background: var(--ds-accent-border);
     border-radius: 999px;
   }
@@ -276,8 +279,8 @@ body {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px 20px;
-  padding: 12px 24px !important;
+  gap: 10px 14px;
+  padding: 10px 20px !important;
   background: color-mix(in oklab, var(--app-panel-bg-strong) 92%, transparent) !important;
   border-bottom: 1px solid var(--ds-border-hairline);
   backdrop-filter: none;
@@ -289,7 +292,8 @@ body {
 }
 
 #dashboardViewOptions,
-#dashboardSortIcons {
+#dashboardSortIcons,
+#dashboardPlatformOptions {
   z-index: var(--ds-z-popover) !important;
   transform-origin: top right;
 }
@@ -302,47 +306,54 @@ body {
   padding: 0 !important;
   gap: 0 !important;
   justify-self: start;
+  flex-wrap: wrap;
+  min-inline-size: 0;
 }
 
 #dashboardStats .dashboard-stat {
   flex-direction: row;
-  padding: 0 16px 0 0;
-  gap: 8px;
+  padding: 0 10px 0 0;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 #dashboardStats .dashboard-stat + .dashboard-stat {
-  padding-left: 16px;
+  padding-left: 10px;
   border-left: 1px solid var(--ds-border-hairline);
 }
 
 .dashboard-stat-icon {
   color: var(--ds-accent);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .dashboard-stat-copy {
   flex-direction: row !important;
   align-items: baseline !important;
-  gap: 8px !important;
+  gap: 6px !important;
   text-align: left !important;
 }
 
 #dashboardStats .dashboard-stat-copy strong {
-  font-size: 15px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums slashed-zero;
   letter-spacing: normal;
   color: var(--app-text);
 }
 
 .dashboard-stat-copy > span {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--app-muted);
   font-weight: 500;
 }
 
 .dashboard-toolbar {
   display: flex !important;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 10px 12px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   padding: 0 !important;
   border-top: 0 !important;
   margin-left: auto;
@@ -362,9 +373,9 @@ body {
 #dashboardHeader .dashboard-platform-filter {
   height: 36px !important;
   font-size: 13px !important;
-  border: 1px solid var(--ds-border-hairline) !important;
+  border: 1px solid var(--ds-border-hairline);
   border-radius: var(--app-radius-md, 8px) !important;
-  background: var(--app-surface) !important;
+  background: var(--app-surface);
   color: var(--app-text) !important;
 }
 
@@ -473,15 +484,38 @@ body {
 
 #dashboardHeader #dashboardSearch {
   position: relative;
-  flex: 1 1 260px !important;
+  flex: 1 1 150px !important;
   display: flex !important;
   visibility: visible !important;
   align-items: center;
   max-width: 520px;
-  min-width: 200px;
+  min-width: 140px;
   margin: 0 auto !important;
   min-height: 36px;
   height: 36px;
+}
+
+#dashboardHeader #dashboardSearch::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ds-accent);
+  opacity: 0;
+  transform: scaleX(0.35);
+  transform-origin: center;
+  pointer-events: none;
+  transition:
+    transform 160ms var(--ds-ease-out),
+    opacity 120ms ease;
+}
+
+#dashboardHeader #dashboardSearch:focus-within::after {
+  opacity: 0.9;
+  transform: scaleX(1);
 }
 
 #dashboardHeader #dashboardSearch > :is(.fa-icon, .fa-fallback) {
@@ -567,17 +601,27 @@ body {
 }
 
 /* ---------- 5. Translucent Cover Cards (GPU-Cheap, Zero Card Blur Bombs) ---------- */
+#dashboardGrid .dash-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 168px 252px;
+}
+
+#dashboardPanel[data-card-layout="landscape"] #dashboardGrid .dash-card {
+  contain-intrinsic-size: auto 260px 146px;
+}
+
 #dashboardPanel .dash-card {
   --card-r: var(--app-radius-lg, 10px);
   position: relative;
+  isolation: isolate;
   border-radius: var(--card-r) !important;
   border: 1px solid var(--ds-border-hairline) !important;
-  background: color-mix(in oklab, var(--app-card-bg) 82%, transparent) !important;
+  background: color-mix(in oklab, var(--app-card-bg) 94%, transparent) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   box-shadow: var(--app-shadow-control, 0 4px 12px rgba(0, 0, 0, 0.24));
   contain: layout style !important;
-  opacity: 0.84;
+  opacity: 1;
   transition:
     opacity var(--ds-dur-ui) var(--ds-ease-out),
     transform var(--ds-dur-ui) var(--ds-ease-out),
@@ -613,7 +657,7 @@ body {
 
 #dashboardPanel .dash-thumb {
   background: transparent !important;
-  opacity: 0.78 !important;
+  opacity: 0.86 !important;
   transition: opacity var(--ds-dur-ui) var(--ds-ease-out), transform 220ms var(--ds-ease-out);
 }
 
@@ -977,6 +1021,7 @@ body {
 .dashboard-card-layout-toggle,
 .dashboard-view-mode-menu summary,
 .dashboard-sort-menu summary,
+.dashboard-platform-menu summary,
 #dashboardHeader .dashboard-platform-filter,
 .dashboard-details-tabs button,
 .dashboard-details-links button,
@@ -989,6 +1034,119 @@ body {
     background-color var(--ds-dur-freq) var(--ds-ease-out),
     border-color var(--ds-dur-freq) var(--ds-ease-out),
     color var(--ds-dur-freq) ease !important;
+}
+
+.dashboard-sort-menu summary .dashboard-sort-chevron {
+  transition: transform 200ms var(--ds-spring);
+  transform-origin: center;
+}
+
+.dashboard-sort-menu[open] > summary .dashboard-sort-chevron {
+  transform: rotate(180deg);
+}
+
+.dashboard-platform-filter-native {
+  display: none !important;
+  position: absolute !important;
+  width: 0 !important;
+  height: 0 !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  overflow: hidden !important;
+}
+
+.dashboard-platform-menu {
+  min-width: 152px;
+  max-width: min(230px, 28vw);
+}
+
+.dashboard-platform-menu summary {
+  min-width: 152px;
+  max-width: min(230px, 28vw);
+}
+
+.dashboard-sort-menu summary:hover,
+.dashboard-sort-menu[open] > summary,
+.dashboard-platform-menu[data-active="true"] > summary {
+  border-color: var(--ds-accent-border);
+  background: var(--ds-accent-soft);
+}
+
+#dashboardPlatformSummaryText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#dashboardPlatformOptions {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 210px;
+  max-width: min(300px, 80vw);
+  max-height: min(340px, 60vh);
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: var(--app-radius-md);
+  background: var(--app-panel-bg);
+  box-shadow: var(--app-shadow-menu);
+  white-space: nowrap;
+}
+
+#dashboardPlatformMenu:not([open]) #dashboardPlatformOptions {
+  display: none;
+}
+
+#dashboardPlatformOptions button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 34px;
+  margin: 0;
+  padding: 7px 10px;
+  text-align: start;
+  font-size: 13px;
+  font-weight: 600;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: var(--app-radius-md);
+  background: var(--app-panel-bg-strong);
+  color: var(--app-text);
+  box-shadow: none;
+}
+
+#dashboardPlatformOptions button:hover:not(:disabled),
+#dashboardPlatformOptions button[aria-checked="true"] {
+  border-color: var(--app-accent-2);
+  background: var(--app-hover-bg);
+}
+
+#dashboardPlatformOptions button:focus-visible {
+  outline: 2px solid var(--app-accent-2);
+  outline-offset: 1px;
+}
+
+#dashboardPlatformOptions button[aria-checked="true"]:not(:hover):not(:focus-visible) {
+  background: color-mix(in oklab, var(--ds-accent) 12%, transparent);
+  border-color: var(--ds-border-hairline);
+}
+
+#dashboardPlatformOptions .dashboard-view-check {
+  color: var(--app-accent);
+  opacity: 0;
+}
+
+#dashboardPlatformOptions button[aria-checked="true"] .dashboard-view-check {
+  opacity: 1;
 }
 
 .dashboard-card-layout-toggle:hover:not(:disabled),
@@ -1008,7 +1166,8 @@ body {
 }
 
 #dashboardViewOptions button,
-#dashboardSortIcons button {
+#dashboardSortIcons button,
+#dashboardPlatformOptions button {
   transition:
     transform var(--ds-dur-freq) var(--ds-ease-out),
     background-color var(--ds-dur-freq) ease,
@@ -1016,7 +1175,8 @@ body {
 }
 
 #dashboardViewOptions button:hover:not(:disabled),
-#dashboardSortIcons button:hover:not(:disabled) {
+#dashboardSortIcons button:hover:not(:disabled),
+#dashboardPlatformOptions button:hover:not(:disabled) {
   transform: translateX(4px);
 }
 
@@ -1031,7 +1191,21 @@ body {
 }
 
 .dashboard-details-hero::after {
-  background: linear-gradient(0deg, var(--app-panel-bg) 2%, transparent 72%), linear-gradient(180deg, rgba(0, 0, 0, 0.35), transparent 40%) !important;
+  background:
+    linear-gradient(
+      0deg,
+      var(--app-panel-bg) 0%,
+      color-mix(in oklab, var(--app-panel-bg) 82%, transparent) 22%,
+      color-mix(in oklab, var(--app-panel-bg) 44%, transparent) 46%,
+      color-mix(in oklab, var(--app-panel-bg) 12%, transparent) 72%,
+      transparent 94%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.36) 0%,
+      rgba(0, 0, 0, 0.14) 18%,
+      transparent 42%
+    ) !important;
 }
 
 .dashboard-details-hero.without-hero {
@@ -1117,6 +1291,12 @@ body {
 .dashboard-details-facts dd {
   font-size: 14px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+#dashboardStats strong,
+.settings-save-backup-meta {
+  font-variant-numeric: tabular-nums slashed-zero;
 }
 
 .dashboard-details-progress {
@@ -1137,12 +1317,18 @@ body {
   --r: var(--pill);
   border-radius: var(--app-radius-pill, var(--r));
   padding: var(--py) var(--px);
+  white-space: nowrap;
   line-height: 1.1;
   font-weight: 600;
   transition:
     transform var(--ds-dur-freq) var(--ds-ease-out),
     background-color var(--ds-dur-freq) ease-out,
     border-color var(--ds-dur-freq) ease-out;
+}
+
+.dashboard-details-links button,
+.settings-save-backup-actions button {
+  white-space: nowrap;
 }
 
 .dashboard-details-actions button :is(i, .icon) {
@@ -1184,6 +1370,142 @@ body {
   color: var(--app-text) !important;
 }
 
+.dash-finished-badge {
+  --py: 3px;
+  --px: 9px;
+  --pill: calc(var(--py) + 0.5lh);
+  --r: var(--pill);
+  --edge: calc(var(--r) * 0.2146);
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 16px);
+  padding: var(--py) var(--px);
+  border-radius: var(--app-radius-pill, var(--r));
+  background: color-mix(in oklab, var(--app-success) 24%, var(--app-card-bg));
+  border: 1px solid color-mix(in oklab, var(--app-success) 55%, transparent);
+  color: var(--app-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.1;
+  pointer-events: none;
+  transition: opacity 80ms var(--ds-ease-out);
+}
+
+.dash-card .dash-finish {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  margin: 0;
+  padding: 0;
+  border-radius: var(--app-radius-pill, 999px);
+  border: 1px solid var(--ds-border-hairline);
+  background: color-mix(in oklab, var(--app-panel-bg-strong) 88%, transparent);
+  color: var(--app-text);
+  font-size: 11px;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.92);
+  transition:
+    opacity var(--ds-dur-freq) var(--ds-ease-out) 0ms,
+    transform var(--ds-dur-freq) var(--ds-spring) 0ms,
+    background-color var(--ds-dur-freq) ease 0ms,
+    border-color var(--ds-dur-freq) ease 0ms,
+    color var(--ds-dur-freq) ease 0ms;
+}
+
+.dash-card .dash-finish::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+.dash-card:hover .dash-finish,
+.dash-card:has(.dash-finish:focus-visible) .dash-finish,
+.dash-card .dash-finish:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale(1);
+  transition-delay: 40ms, 40ms, 0ms, 0ms, 0ms;
+}
+
+.dash-card:hover .dash-finished-badge,
+.dash-card:has(.dash-finish:focus-visible) .dash-finished-badge {
+  opacity: 0;
+}
+
+.dash-card .dash-finish:hover {
+  border-color: var(--ds-accent-border);
+  background: var(--app-panel-bg-strong);
+  color: var(--app-text);
+  transform: scale(1.06);
+}
+
+.dash-card .dash-finish.is-finished {
+  border-color: color-mix(in oklab, var(--app-success) 62%, transparent);
+  background: color-mix(in oklab, var(--app-success) 26%, var(--app-card-bg));
+  color: var(--app-text);
+}
+
+.dash-card .dash-finish.is-finished:hover {
+  border-color: var(--app-success);
+  background: color-mix(in oklab, var(--app-success) 38%, var(--app-card-bg));
+}
+
+@media (hover: none) {
+  .dash-card .dash-finish {
+    opacity: 1;
+    pointer-events: auto;
+    transform: scale(1);
+  }
+  .dash-card .dash-finished-badge {
+    opacity: 0;
+  }
+}
+
+.dash-finished-badge > :is(.fa-icon, .fa-fallback) {
+  margin-inline-start: calc(var(--py) - var(--px) + 2px);
+}
+
+.dash-finished-badge .label {
+  margin-inline-end: var(--edge, 0px);
+}
+
+@supports (margin-inline-end: calc(1px * 1px / 1px)) {
+  .dash-finished-badge .label {
+    margin-inline-end: calc(var(--r) * (1 - pi / 4) * var(--r) / var(--pill));
+  }
+}
+
+.dashboard-details-actions .dashboard-details-finish {
+  grid-column: 1 / -1;
+  background: var(--ds-surface-input) !important;
+  border: 1px solid var(--ds-border-hairline) !important;
+  color: var(--app-text) !important;
+}
+
+.dashboard-details-actions .dashboard-details-finish:hover:not(:disabled) {
+  border-color: var(--ds-accent-border) !important;
+  background: var(--ds-accent-soft) !important;
+}
+
+.dashboard-details-actions .dashboard-details-finish.is-finished {
+  background: color-mix(in oklab, var(--app-success) 18%, transparent) !important;
+  border-color: color-mix(in oklab, var(--app-success) 52%, transparent) !important;
+}
+
 .dashboard-details-actions .dashboard-details-achievements:hover:not(:disabled) {
   background: color-mix(in oklab, var(--ds-accent) 26%, transparent) !important;
   border-color: var(--ds-accent) !important;
@@ -1195,13 +1517,22 @@ body {
   padding-bottom: 32px;
 }
 
-#mainScroll:not(.ms-has-selection) #mainControlsRow,
-#mainScroll #configCardHeader,
-#mainScroll #configColumns {
+/* Keep "Show Dashboard" and configuration picker accessible when no game is selected */
+#mainScroll:not(.ms-has-selection) #mainControlsRow {
+  width: min(1320px, calc(100% - 64px));
+  justify-content: flex-end;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin-bottom: 14px;
+}
+
+#mainScroll.ms-has-selection #configCardHeader,
+#mainScroll.ms-has-selection #configColumns {
   display: none !important;
 }
 
-#mainScroll #buttonContainer.config-container {
+#mainScroll.ms-has-selection #buttonContainer.config-container {
   padding: 0 !important;
   margin: 0 !important;
   border: 0 !important;
@@ -1374,10 +1705,18 @@ body {
 }
 
 #mainScroll #buttonContainer {
+  width: min(1320px, calc(100% - 64px));
   border-radius: var(--app-radius-panel, 12px);
   border: 1px solid var(--ds-border-hairline);
   background: color-mix(in oklab, var(--app-panel-bg) 88%, transparent);
   box-shadow: none;
+}
+
+@media (max-width: 600px) {
+  #mainScroll:not(.ms-has-selection) #mainControlsRow,
+  #mainScroll #buttonContainer {
+    width: calc(100% - 24px);
+  }
 }
 
 #mainScroll #buttonContainer.ms-collapsed {
@@ -1493,7 +1832,7 @@ body {
   box-shadow: var(--app-shadow-panel, 0 18px 42px rgba(0, 0, 0, 0.45)), 0 0 0 1px var(--ds-accent-soft) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  z-index: var(--ds-z-toast) !important;
+  z-index: 100012 !important;
   animation: dsLoaderIn var(--ds-dur-ui) var(--ds-ease-out) both;
 }
 
@@ -1540,6 +1879,16 @@ body {
 }
 
 #generationProgressItem {
+  display: block !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: var(--app-text) !important;
+  margin-bottom: 6px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#generationProgressItem:empty {
   display: none !important;
 }
 
@@ -1665,7 +2014,7 @@ body {
 #dashboardOverlay.open {
   display: block;
   opacity: 1;
-  transform: scale(1);
+  transform: none;
 }
 
 @starting-style {
@@ -1675,10 +2024,10 @@ body {
   }
 }
 
-/* Dashboard View / Sort Popovers */
+/* Dashboard View / Sort / Platform Popovers */
 #dashboardViewMode[open] #dashboardViewOptions,
 #dashboardSortMenu[open] #dashboardSortIcons,
-#dashboardContextMenu {
+#dashboardPlatformMenu[open] #dashboardPlatformOptions {
   animation: dsDropdownIn 220ms var(--ds-spring) both;
 }
 
@@ -1686,12 +2035,9 @@ body {
   transform-origin: top left;
 }
 
-#dashboardSortIcons {
+#dashboardSortIcons,
+#dashboardPlatformOptions {
   transform-origin: top right;
-}
-
-#dashboardContextMenu {
-  transform-origin: top left;
 }
 
 /* Staggered Card & Achievement Row Entrance (Viewport-Capped) */
@@ -1714,23 +2060,37 @@ body {
 }
 
 /* Global tactile press micro-feedback across primary buttons */
-#dashboardOverlay button:not(.dash-card):not(.ds-seg-btn):active:not(:disabled),
+#dashboardOverlay button:not(.dash-card):not(.ds-seg-btn):not(.dash-finish):not(.dashboard-details-finish):active:not(:disabled),
 #mainScroll button:active:not(:disabled),
 #settingsMenu button:not(.ds-seg-btn):active:not(:disabled),
 .modal button:active:not(:disabled) {
   transform: scale(0.968);
 }
 
+#dashboardOverlay #dashboardViewOptions button:hover:active:not(:disabled),
+#dashboardOverlay #dashboardSortIcons button:hover:active:not(:disabled),
+#dashboardOverlay #dashboardPlatformOptions button:hover:active:not(:disabled) {
+  transform: translateX(4px) scale(0.98);
+}
+
 /* Upgraded Toast Pill Notification */
 .ds-toast-pill {
-  top: 52px !important;
-  padding: 10px 16px 10px 14px !important;
-  border-radius: var(--app-radius-pill, 999px) !important;
+  top: auto !important;
+  bottom: 20px !important;
+  width: max-content !important;
+  max-width: min(560px, calc(100vw - 32px)) !important;
+  white-space: normal !important;
+  text-align: center;
+  line-height: 1.35;
+  overflow: hidden !important;
+  padding: 10px 16px !important;
+  border-radius: 12px !important;
   background: var(--ds-surface-popover) !important;
   color: var(--app-text) !important;
   border: 1px solid var(--ds-border-hairline) !important;
-  border-left: 4px solid var(--ds-toast-accent, var(--ds-accent)) !important;
-  box-shadow: var(--app-shadow-modal, 0 16px 38px rgba(0, 0, 0, 0.48)) !important;
+  box-shadow:
+    inset 3px 0 0 var(--ds-toast-accent, var(--ds-accent)),
+    var(--app-shadow-modal, 0 16px 38px rgba(0, 0, 0, 0.48)) !important;
   font-family: var(--ds-font-ui) !important;
   font-size: 13px !important;
   font-weight: 500 !important;
@@ -1753,8 +2113,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  width: 238px;
-  min-width: 238px;
+  width: 252px;
+  min-width: 252px;
   padding: 14px 10px;
   background: color-mix(in oklab, var(--app-panel-bg-strong) 92%, var(--app-bg));
   border-right: 1px solid var(--ds-border-hairline);
@@ -1809,11 +2169,11 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   min-height: 32px;
-  padding: 6px 10px !important;
+  padding: 6px 8px !important;
   margin: 0 !important;
-  font-size: 12px !important;
+  font-size: 11.5px !important;
   font-weight: 500;
   white-space: nowrap;
   border-radius: var(--app-radius-md, 8px);
@@ -2951,6 +3311,7 @@ body {
   .dashboard-details-media.ds-drawer-tab-enter,
   #dashboardViewMode[open] #dashboardViewOptions,
   #dashboardSortMenu[open] #dashboardSortIcons,
+  #dashboardPlatformMenu[open] #dashboardPlatformOptions,
   #dashboardContextMenu,
   #dashboardBody .dash-card.ds-card-enter,
   #dashboardOverlay.open .dash-progressbar > span,
@@ -3067,12 +3428,14 @@ body {
   #dashboardPanel .dash-thumb,
   #dashboardPanel .dash-card:hover .dash-thumb,
   #dashboardHeader #dashboardSearch.is-spotlight,
+  #dashboardHeader #dashboardSearch::after,
   #dashboardHeader #dashboardSearch > :is(.fa-icon, .fa-fallback),
   .ds-search-item,
   .ds-search-item::after,
   .dashboard-card-layout-toggle,
   .dashboard-view-mode-menu summary,
   .dashboard-sort-menu summary,
+  .dashboard-platform-menu summary,
   #dashboardHeader .dashboard-platform-filter,
   .dashboard-details-tabs button,
   .dashboard-details-links button,
@@ -3082,9 +3445,15 @@ body {
   .modal-content button,
   .settings-content button,
   #dashboardViewOptions button,
-  #dashboardSortIcons button {
+  #dashboardSortIcons button,
+  #dashboardPlatformOptions button,
+  .dash-card .dash-finish {
     transition: color var(--ds-dur-freq) ease, background-color var(--ds-dur-freq) ease, border-color var(--ds-dur-freq) ease, opacity var(--ds-dur-freq) ease !important;
     transform: none !important;
+  }
+
+  .dashboard-sort-menu summary .dashboard-sort-chevron {
+    transition: none !important;
   }
 
   .dashboard-context-backdrop,
@@ -3103,11 +3472,98 @@ body {
   .dashboard-game-details:not([hidden]),
   #dsSearchBackdrop,
   .ds-search-popover,
+  #dashboardContextMenu:not(.hidden),
+  .dash-card .dash-finish.is-finished,
+  .dashboard-details-finish.is-finished,
+  .settings-save-backup-actions button[aria-busy="true"]::after,
   .modal-content,
   .settings-content,
   #generationProgressRail,
   #generationProgressRail::before,
   #generationProgressFill::after {
     animation: none !important;
+  }
+
+  .checkbox-control input[type="checkbox"],
+  .checkbox-control input[type="checkbox"]:active:not(:disabled),
+  #settingsMenu .checkbox-control input[type="checkbox"],
+  #settingsMenu .checkbox-control input[type="checkbox"]:active:not(:disabled) {
+    transition: background-color var(--ds-dur-freq) ease, border-color var(--ds-dur-freq) ease !important;
+    transform: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes dsOriginMenuIn {
+    from {
+      opacity: 0;
+      transform: scale(0.95);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes dsFinishPop {
+    0% {
+      transform: scale(0.86);
+    }
+    55% {
+      transform: scale(1.12);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  @keyframes dsBusySweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
+
+  #dashboardContextMenu:not(.hidden) {
+    animation: dsOriginMenuIn 140ms var(--ds-spring) both;
+  }
+
+  .checkbox-control input[type="checkbox"],
+  #settingsMenu .checkbox-control input[type="checkbox"] {
+    transition:
+      transform 140ms var(--ds-spring),
+      background-color var(--ds-dur-freq) ease,
+      border-color var(--ds-dur-freq) ease;
+  }
+
+  .checkbox-control input[type="checkbox"]:active:not(:disabled),
+  #settingsMenu .checkbox-control input[type="checkbox"]:active:not(:disabled) {
+    transform: scale(0.9, 1.08);
+  }
+
+  .dash-card .dash-finish:active:not(:disabled),
+  .dashboard-details-finish:active:not(:disabled) {
+    transform: scale(0.92);
+  }
+
+  .dash-card .dash-finish.is-finished,
+  .dashboard-details-finish.is-finished {
+    animation: dsFinishPop 200ms var(--ds-spring) backwards;
+  }
+
+  .settings-save-backup-actions button[aria-busy="true"] {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .settings-save-backup-actions button[aria-busy="true"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
+    pointer-events: none;
+    animation: dsBusySweep 900ms linear infinite;
   }
 }

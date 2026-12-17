@@ -14,13 +14,13 @@ const MENU_OPEN_ID: &str = "open";
 const MENU_EXIT_ID: &str = "exit";
 
 pub fn init_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open_item = MenuItem::with_id(app, MENU_OPEN_ID, "Open Achievements", true, None::<&str>)?;
+    let open_item = MenuItem::with_id(app, MENU_OPEN_ID, "Open Novium", true, None::<&str>)?;
     let exit_item = MenuItem::with_id(app, MENU_EXIT_ID, "Exit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open_item, &exit_item])?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
-        .tooltip("Achievements")
+        .tooltip("Novium")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             MENU_OPEN_ID => {

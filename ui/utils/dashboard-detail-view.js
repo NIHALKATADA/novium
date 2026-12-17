@@ -236,11 +236,44 @@ window.DashboardDetailView = {
       const configName = data.configName;
       const achievementsButton = button("", () => { close(); openConfig(configName); }, "dashboard-details-achievements");
       achievementsButton.append(icon("fa-solid fa-trophy"), element("span", "label", text("dashboard.ui.achievements", "Achievements")));
-      actions.append(playButton, achievementsButton);
+      const finishButton = button("", () => {
+        void Promise.resolve(window.toggleDashboardGameFinished?.(configName)).then(syncFinishButton);
+      }, "dashboard-details-finish");
+      const finishIcon = icon("fa-regular fa-circle-check");
+      const finishLabel = element("span", "label", "");
+      finishButton.append(finishIcon, finishLabel);
+      function syncFinishButton(overrideState) {
+        const finished = typeof overrideState === "boolean"
+          ? overrideState
+          : window.isDashboardGameFinished?.(configName) === true;
+        finishButton.classList.toggle("is-finished", finished);
+        finishButton.setAttribute("aria-pressed", String(finished));
+        finishIcon.className = finished ? "fa-solid fa-check-double" : "fa-regular fa-circle-check";
+        finishLabel.textContent = finished
+          ? text("dashboard.ui.finished", "Finished")
+          : text("dashboard.ui.markFinished", "Mark as Finished");
+      }
+      syncFinishButton();
+      finishButton.addEventListener("sync-finished-state", () => syncFinishButton(), { signal: ac.signal });
+      actions.append(playButton, achievementsButton, finishButton);
       const links = element("nav", "dashboard-details-links"); links.setAttribute("aria-label", text("dashboard.ui.links", "Game links"));
       for (const item of window.DashboardGameLinks?.list(name, config) || []) {
         const el = button("", () => void window.DashboardGameLinks.run(configName, item.id, config), "dashboard-detail-link");
         el.append(icon(item.icon), element("span", "", item.label)); el.title = item.label; el.disabled = item.disabled; el.dataset.linkAction = item.id; links.append(el);
+      }
+      if (typeof window.backupGameSavesForConfig === "function") {
+        const bkp = button("", () => void window.backupGameSavesForConfig(configName), "dashboard-detail-link");
+        bkp.append(icon("fa-solid fa-cloud-arrow-up"), element("span", "", text("saveBackup.menuBackup", "Back Up Saves")));
+        bkp.title = text("saveBackup.menuBackup", "Back Up Saves");
+        bkp.dataset.linkAction = "backup-saves";
+        links.append(bkp);
+      }
+      if (typeof window.restoreGameSavesForConfig === "function") {
+        const rst = button("", () => void window.restoreGameSavesForConfig(configName), "dashboard-detail-link");
+        rst.append(icon("fa-solid fa-clock-rotate-left"), element("span", "", text("saveBackup.menuRestore", "Restore Saves")));
+        rst.title = text("saveBackup.menuRestore", "Restore Saves");
+        rst.dataset.linkAction = "restore-saves";
+        links.append(rst);
       }
       const navigation = element("div", "dashboard-details-tabs"); navigation.setAttribute("role", "tablist");
       navigation.setAttribute("aria-label", text("dashboard.ui.detailTabs", "Details sections"));
@@ -273,7 +306,7 @@ window.DashboardDetailView = {
       const real = schema.filter(entry => entry.synthetic_platinum !== true), unlocked = real.filter(entry => earned(saved[entry.name])).length;
       const progress = real.length ? Math.round(unlocked / real.length * 100) : 0, facts = element("dl", "dashboard-details-facts");
       for (const [key, fallback, value, cls] of [["progress", "Progress", unlocked + "/" + real.length + " · " + progress + "%", ""],
-        ["playtime", "Playtime", time(playtime.totalMs), "dashboard-details-playtime"], ["lastSession", "Last played", playtime.updatedAt ? date(playtime.updatedAt) : "—", ""]]) {
+        ["playtime", "Playtime", time(playtime.totalMs), "dashboard-details-playtime"], ["lastSession", "Last played", playtime.updatedAt ? date(playtime.updatedAt) : "—", "dashboard-details-last-played"]]) {
         const group = element("div"); group.append(element("dt", "", text("dashboard.ui." + key, fallback)), element("dd", cls, value)); facts.append(group);
       }
       const bar = element("div", "dashboard-details-progress"); bar.setAttribute("role", "progressbar"); bar.setAttribute("aria-label", text("dashboard.ui.progress", "Progress"));
@@ -386,7 +419,7 @@ window.DashboardDetailView = {
       }
     }
     function action(command) {
-      if (view.hidden || window.AchievementMediaViewer?.isOpen() || window.__dashboardContextMenuOpen || panel.querySelector("#dashboardViewMode[open],#dashboardSortMenu[open],select[data-sel-open='1']")) return false;
+      if (view.hidden || window.AchievementMediaViewer?.isOpen() || window.__dashboardContextMenuOpen || panel.querySelector("#dashboardViewMode[open],#dashboardSortMenu[open],#dashboardPlatformMenu[open],select[data-sel-open='1']")) return false;
       if (command === "BACK") {
         if (tab === "captures") switchTab("overview", revision);
         else if (isPersistent() && !expanded && !view.contains(document.activeElement)) return false;
@@ -408,7 +441,7 @@ window.DashboardDetailView = {
       return false;
     }
     document.addEventListener("keydown", event => {
-      if (view.hidden || !window.__dashboardOpen || document.documentElement.classList.contains("settings-open") || window.GameArtworkControls?.isOpen() || window.AchievementMediaViewer?.isOpen() || window.__dashboardContextMenuOpen || panel.querySelector("#dashboardViewMode[open],#dashboardSortMenu[open],select[data-sel-open='1']") || view.closest("[inert]")) return;
+      if (view.hidden || !window.__dashboardOpen || document.documentElement.classList.contains("settings-open") || window.GameArtworkControls?.isOpen() || window.AchievementMediaViewer?.isOpen() || window.__dashboardContextMenuOpen || panel.querySelector("#dashboardViewMode[open],#dashboardSortMenu[open],#dashboardPlatformMenu[open],select[data-sel-open='1']") || view.closest("[inert]")) return;
       if (event.key === "Escape" && action("BACK")) { event.preventDefault(); event.stopImmediatePropagation(); }
       else if (event.key === "Tab" && window.DashboardNavigation?.tab(event.shiftKey)) { event.preventDefault(); event.stopImmediatePropagation(); }
     }, { capture: true, signal: ac.signal });
@@ -437,7 +470,7 @@ window.DashboardDetailView = {
         const ticket = revision, updated = await window.api.getDashboardArtwork(name);
         if (ticket === revision && !view.hidden) applyPresentation({ artwork: updated }, ticket);
       },
-      updatePlaytime(payload) { if (data && payload?.configName === name) { data.playtime = { ...data.playtime, ...payload }; const label = view.querySelector(".dashboard-details-playtime"); if (label) label.textContent = time(payload.totalMs); } },
+      updatePlaytime(payload) { if (data && payload?.configName === name) { data.playtime = { ...data.playtime, ...payload }; const label = view.querySelector(".dashboard-details-playtime"); if (label) label.textContent = time(payload.totalMs); const lpLabel = view.querySelector(".dashboard-details-last-played"); if (lpLabel && Number(payload.updatedAt) > 0) lpLabel.textContent = date(payload.updatedAt); } },
       localize() { if (data) applyPresentation(null, revision); },
       refresh: () => { if (name) void open(name, expanded, tab === "captures", true); } };
   },

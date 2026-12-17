@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use tauri::State;
 
 use crate::app_state::AppState;
-use crate::commands::read_json_safe;
+use crate::commands::{atomic_write_json, read_json_safe};
 use crate::paths::AppPaths;
 
 fn is_valid_theme_id(id: &str) -> bool {
@@ -155,6 +155,9 @@ pub fn scan_themes(paths: &AppPaths) -> Result<Value, String> {
     let mut by_id = HashMap::new();
     scan_theme_dir(&paths.themes_default_dir, &mut by_id);
     scan_theme_dir(&paths.themes_user_dir, &mut by_id);
+    if paths.write_themes_dir != paths.themes_user_dir {
+        scan_theme_dir(&paths.write_themes_dir, &mut by_id);
+    }
 
     let mut themes: Vec<Value> = by_id.into_values().collect();
     themes.sort_by(|a, b| {
@@ -174,9 +177,129 @@ pub fn scan_themes(paths: &AppPaths) -> Result<Value, String> {
     });
 
     Ok(serde_json::json!({
-        "folder": paths.themes_user_dir.to_string_lossy(),
+        "folder": paths.write_themes_dir.to_string_lossy(),
         "themes": themes,
     }))
+}
+
+fn create_custom_theme_id(raw: &str) -> Option<String> {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for ch in raw.chars() {
+        let lc = ch.to_ascii_lowercase();
+        if lc.is_ascii_alphanumeric() || matches!(lc, '.' | '_') {
+            slug.push(lc);
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    let trimmed = slug
+        .trim_matches(|c: char| matches!(c, '.' | '_' | '-'))
+        .chars()
+        .take(72)
+        .collect::<String>();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let id = format!("custom-{trimmed}");
+    if is_valid_theme_id(&id) {
+        Some(id)
+    } else {
+        None
+    }
+}
+
+fn is_builtin_theme_id(id: &str) -> bool {
+    matches!(
+        id,
+        "dracula" | "dark" | "light" | "oled" | "metro" | "metro-dark" | "aero" | "aero-dark"
+    )
+}
+
+pub fn save_custom_theme_to_disk(paths: &AppPaths, draft: &Value) -> Value {
+    let Some(obj) = draft.as_object() else {
+        return serde_json::json!({ "ok": false, "error": "Theme draft must be an object." });
+    };
+    let name: String = obj
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(80)
+        .collect();
+    if name.is_empty() {
+        return serde_json::json!({ "ok": false, "error": "Theme name is required." });
+    }
+    let id_source = obj
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&name);
+    let Some(id) = create_custom_theme_id(id_source) else {
+        return serde_json::json!({ "ok": false, "error": "Theme name cannot be used." });
+    };
+    if is_builtin_theme_id(&id) {
+        return serde_json::json!({ "ok": false, "error": "Theme name cannot be used." });
+    }
+    let base = obj
+        .get("base")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| is_valid_theme_id(s))
+        .unwrap_or_else(|| "dracula".to_string());
+
+    let tokens = sanitize_css_map(obj.get("tokens"), false);
+    if tokens.as_object().is_none_or(Map::is_empty) {
+        return serde_json::json!({ "ok": false, "error": "Theme must contain at least one valid token." });
+    }
+    let overlay_tokens = sanitize_css_map(obj.get("overlayTokens"), false);
+    let effects = sanitize_css_map(obj.get("effects"), true);
+
+    let file_path = paths.write_themes_dir.join(format!("{id}.json"));
+    if file_path.exists() {
+        return serde_json::json!({
+            "ok": false,
+            "code": "THEME_EXISTS",
+            "error": "A theme with this name already exists.",
+        });
+    }
+
+    let payload = serde_json::json!({
+        "id": id,
+        "name": name,
+        "version": 1,
+        "source": "user",
+        "base": base,
+        "tokens": tokens,
+        "overlayTokens": overlay_tokens,
+        "effects": effects,
+    });
+    if let Err(err) = atomic_write_json(&file_path, &payload) {
+        return serde_json::json!({ "ok": false, "error": err.to_string() });
+    }
+    let saved_theme = normalize_theme_entry(payload.clone()).unwrap_or(payload);
+    match scan_themes(paths) {
+        Ok(mut reg) => {
+            if let Some(map) = reg.as_object_mut() {
+                map.insert("ok".to_string(), Value::Bool(true));
+                map.insert("theme".to_string(), saved_theme);
+            }
+            reg
+        }
+        Err(err) => serde_json::json!({ "ok": false, "error": err }),
+    }
+}
+
+#[tauri::command]
+pub fn themes_save_custom(draft: Value, state: State<'_, AppState>) -> Value {
+    save_custom_theme_to_disk(&state.paths, &draft)
 }
 
 #[tauri::command]
@@ -225,7 +348,7 @@ mod tests {
         let result = scan_themes(&paths).expect("scan_themes should succeed");
         assert_eq!(
             result["folder"],
-            paths.themes_user_dir.to_string_lossy().as_ref()
+            paths.write_themes_dir.to_string_lossy().as_ref()
         );
 
         let themes = result["themes"].as_array().expect("themes should be array");
@@ -234,6 +357,18 @@ mod tests {
         assert_eq!(themes[0]["name"], "Aero Custom");
         assert_eq!(themes[1]["id"], "dracula");
         assert_eq!(themes[1]["name"], "Dracula");
+
+        let saved = save_custom_theme_to_disk(
+            &paths,
+            &serde_json::json!({
+                "name": "Neon Pulse",
+                "base": "dracula",
+                "tokens": { "app-bg": "#05070d", "app-accent": "#00ffaa" },
+                "effects": { "glass": true }
+            }),
+        );
+        assert_eq!(saved["ok"], true);
+        assert_eq!(saved["theme"]["id"], "custom-neon-pulse");
     }
 
     #[test]

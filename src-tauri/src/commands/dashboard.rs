@@ -13,7 +13,7 @@ use crate::commands::achievements::{read_achievement_data, read_saved_achievemen
 use crate::commands::configs::{
     find_config_by_name, has_path_traversal, load_configs_from, sanitize_config_name,
 };
-use crate::commands::read_json_safe;
+use crate::commands::{atomic_write_json, read_json_safe};
 use crate::paths::AppPaths;
 use crate::protocol::is_allowed_media_extension;
 
@@ -23,7 +23,7 @@ const ACHMEDIA_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
-const ARTWORK_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
+const ARTWORK_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp"];
 
 fn has_disallowed_local_components(path: &Path) -> bool {
     let raw = path.to_string_lossy();
@@ -350,12 +350,53 @@ pub fn compute_dashboard_summary_bootstrap(
         }
     }
 
+    if imported > 0 || removed > 0 || !summary_write_path.is_file() {
+        let payload = json!({ "entries": Value::Object(summary_map.clone()) });
+        let _ = atomic_write_json(&summary_write_path, &payload);
+    }
+
     Ok(json!({
         "ok": true,
         "imported": imported,
         "removed": removed,
         "entries": Value::Object(summary_map),
     }))
+}
+
+pub fn refresh_summary_entries_on_disk(
+    paths: &AppPaths,
+    prefs: &Value,
+    names: &[String],
+) -> Option<Value> {
+    if names.is_empty() {
+        return None;
+    }
+    let summary_write_path = paths.write_user_data_dir.join("dashboard-summary.json");
+    let source_path = if summary_write_path.is_file() {
+        &summary_write_path
+    } else {
+        &paths.read_user_data_dir.join("dashboard-summary.json")
+    };
+    let mut map = read_json_safe(source_path)
+        .and_then(|v| extract_entries_object(&v).cloned())
+        .unwrap_or_default();
+
+    let mut updated_any = false;
+    for name in names {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(entry) = compute_summary_entry(paths, prefs, trimmed) {
+            map.insert(trimmed.to_string(), entry);
+            updated_any = true;
+        }
+    }
+    if updated_any {
+        let payload = json!({ "entries": Value::Object(map.clone()) });
+        let _ = atomic_write_json(&summary_write_path, &payload);
+    }
+    Some(Value::Object(map))
 }
 
 pub fn compute_dashboard_summary_validate(
@@ -433,21 +474,28 @@ fn candidate_image_dirs(paths: &AppPaths, platform: &str, appid: &str) -> Vec<Pa
     let Some(safe_appid) = sanitize_path_segment(appid) else {
         return Vec::new();
     };
-    let images_root = paths.read_user_data_dir.join("images");
-    let mut dirs = Vec::new();
+    let read_images_root = paths.read_user_data_dir.join("images");
+    let mut roots = Vec::new();
+    if paths.write_images_dir != read_images_root {
+        roots.push(paths.write_images_dir.clone());
+    }
+    roots.push(read_images_root);
 
-    if let Some(safe_platform) = sanitize_path_segment(platform) {
-        let plat_lc = safe_platform.to_ascii_lowercase();
-        dirs.push(images_root.join(&plat_lc).join(&safe_appid));
-        if safe_platform != plat_lc {
-            dirs.push(images_root.join(&safe_platform).join(&safe_appid));
-        }
-        if plat_lc != "steam" {
+    let mut dirs = Vec::new();
+    for images_root in roots {
+        if let Some(safe_platform) = sanitize_path_segment(platform) {
+            let plat_lc = safe_platform.to_ascii_lowercase();
+            dirs.push(images_root.join(&plat_lc).join(&safe_appid));
+            if safe_platform != plat_lc {
+                dirs.push(images_root.join(&safe_platform).join(&safe_appid));
+            }
+            if plat_lc != "steam" {
+                dirs.push(images_root.join("steam").join(&safe_appid));
+            }
+        } else {
             dirs.push(images_root.join("steam").join(&safe_appid));
+            dirs.push(images_root.join(&safe_appid));
         }
-    } else {
-        dirs.push(images_root.join("steam").join(&safe_appid));
-        dirs.push(images_root.join(&safe_appid));
     }
 
     dirs
@@ -727,29 +775,95 @@ pub fn resolve_local_game_header_meta(
 }
 
 #[tauri::command]
-pub fn dashboard_summary_bootstrap(
+pub async fn dashboard_summary_bootstrap(
     entries: Option<Value>,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
+    let paths = state.paths.clone();
     let prefs = state
         .prefs
         .lock()
         .map_err(|_| "failed to lock preferences state".to_string())?
         .clone();
-    compute_dashboard_summary_bootstrap(&state.paths, &prefs, entries.as_ref())
+    tokio::task::spawn_blocking(move || {
+        compute_dashboard_summary_bootstrap(&paths, &prefs, entries.as_ref())
+    })
+    .await
+    .map_err(|e| format!("dashboard_summary_bootstrap join failed: {e}"))?
 }
 
 #[tauri::command]
-pub fn dashboard_summary_validate(
+pub async fn dashboard_summary_validate(
     names: Vec<String>,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
+    let paths = state.paths.clone();
     let prefs = state
         .prefs
         .lock()
         .map_err(|_| "failed to lock preferences state".to_string())?
         .clone();
-    compute_dashboard_summary_validate(&state.paths, &prefs, &names)
+    tokio::task::spawn_blocking(move || compute_dashboard_summary_validate(&paths, &prefs, &names))
+        .await
+        .map_err(|e| format!("dashboard_summary_validate join failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn dashboard_summary_upsert_many(
+    entries: Option<Value>,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let summary_write_path = state.paths.write_user_data_dir.join("dashboard-summary.json");
+    let source_path = if summary_write_path.is_file() {
+        &summary_write_path
+    } else {
+        &state.paths.read_user_data_dir.join("dashboard-summary.json")
+    };
+    let mut map = read_json_safe(source_path)
+        .and_then(|v| v.get("entries").and_then(Value::as_object).cloned().or_else(|| v.as_object().cloned()))
+        .unwrap_or_default();
+
+    if let Some(incoming) = entries.as_ref().and_then(|v| {
+        v.get("entries")
+            .and_then(Value::as_object)
+            .or_else(|| v.as_object())
+    }) {
+        for (k, v) in incoming {
+            if let Some(norm) = normalize_summary_entry(v) {
+                map.insert(k.clone(), norm);
+            }
+        }
+    }
+    let payload = json!({ "entries": Value::Object(map.clone()) });
+    atomic_write_json(&summary_write_path, &payload).map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "entries": Value::Object(map) }))
+}
+
+#[tauri::command]
+pub fn dashboard_summary_invalidate_platform(
+    platform: String,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let summary_write_path = state.paths.write_user_data_dir.join("dashboard-summary.json");
+    let source_path = if summary_write_path.is_file() {
+        summary_write_path.clone()
+    } else {
+        state.paths.read_user_data_dir.join("dashboard-summary.json")
+    };
+    let plat_lc = platform.trim().to_ascii_lowercase();
+    let mut map = read_json_safe(&source_path)
+        .and_then(|v| v.get("entries").and_then(Value::as_object).cloned().or_else(|| v.as_object().cloned()))
+        .unwrap_or_default();
+    if !plat_lc.is_empty() {
+        map.retain(|_, v| {
+            !v.get("platform")
+                .and_then(Value::as_str)
+                .is_some_and(|p| p.trim().eq_ignore_ascii_case(&plat_lc))
+        });
+    }
+    atomic_write_json(&summary_write_path, &json!({ "entries": Value::Object(map.clone()) }))
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true, "entries": Value::Object(map) }))
 }
 
 #[tauri::command]

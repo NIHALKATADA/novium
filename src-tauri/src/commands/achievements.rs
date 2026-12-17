@@ -2,11 +2,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::app_state::AppState;
-use crate::commands::configs::{find_config_by_name, has_path_traversal, sanitize_config_name};
-use crate::commands::read_json_safe;
+use crate::commands::configs::{
+    find_config_by_name, has_path_traversal, sanitize_config_name, write_config_preserving_fields,
+};
+use crate::commands::{atomic_write_json, epic, read_json_safe, save_parsers};
 use crate::paths::AppPaths;
 
 fn parse_percent_value(val: &Value) -> Option<f64> {
@@ -187,7 +189,18 @@ pub fn read_achievement_data(
         };
         let found_dir = candidate.parent().unwrap_or(&cfg_path);
         if include_rarity {
-            let rarity_map = load_rarity_map(&found_dir.join("achievementpercentages.json"));
+            let write_pct = paths
+                .write_schema_dir
+                .join(sanitize_config_name(
+                    config["name"].as_str().unwrap_or(config_name),
+                ))
+                .join("achievementpercentages.json");
+            let pct_path = if write_pct.is_file() {
+                write_pct
+            } else {
+                found_dir.join("achievementpercentages.json")
+            };
+            let rarity_map = load_rarity_map(&pct_path);
             attach_rarity(&mut parsed, &rarity_map);
         }
         return Ok(json!({
@@ -316,7 +329,7 @@ fn normalize_platform_token(raw: &str) -> String {
     }
 }
 
-fn resolve_scoped_account_id(
+pub fn resolve_scoped_account_id(
     prefs: &Value,
     options: Option<&Value>,
     platform: &str,
@@ -448,6 +461,35 @@ fn find_matching_ach_cache_files(
     matches
 }
 
+pub fn write_ach_cache_snapshot(
+    paths: &AppPaths,
+    config_name: &str,
+    platform: &str,
+    account_id: &str,
+    snapshot: &Map<String, Value>,
+) -> Result<(), String> {
+    let safe_stem = sanitize_config_name(config_name);
+    let safe_plat = sanitize_config_name(&normalize_platform_token(platform));
+    let safe_acct = sanitize_config_name(account_id);
+    if safe_stem.is_empty() {
+        return Err("empty config name for cache".to_string());
+    }
+    let file_name = if !safe_plat.is_empty() && !safe_acct.is_empty() {
+        format!("{safe_stem}_{safe_plat}_acct_{safe_acct}_achievements_cache.json")
+    } else if !safe_plat.is_empty() {
+        format!("{safe_stem}_{safe_plat}_achievements_cache.json")
+    } else {
+        format!("{safe_stem}_achievements_cache.json")
+    };
+    let target = paths.write_ach_cache_dir.join(file_name);
+    let mut merged = Map::new();
+    if let Some(existing) = read_json_safe(&target) {
+        merge_saved_value(&mut merged, &existing, false);
+    }
+    merge_saved_value(&mut merged, &Value::Object(snapshot.clone()), true);
+    atomic_write_json(&target, &Value::Object(merged)).map_err(|e| e.to_string())
+}
+
 pub fn read_saved_achievements(
     paths: &AppPaths,
     prefs: &Value,
@@ -481,16 +523,30 @@ pub fn read_saved_achievements(
 
     let mut saved_map = Map::new();
 
-    // 1. Read ach_cache (<name>_<platform>[_acct_<id>]_achievements_cache.json, with <safe_stem>.json / <appid>.json fallback).
-    let cache_candidates =
-        find_matching_ach_cache_files(&paths.ach_cache_dir, &safe_stem, &safe_appid, &platform, &acct_id);
+    // 1. Read ach_cache from write dir first (isolated writes), then legacy read dir.
+    let mut cache_candidates = if paths.write_ach_cache_dir != paths.ach_cache_dir {
+        find_matching_ach_cache_files(
+            &paths.write_ach_cache_dir,
+            &safe_stem,
+            &safe_appid,
+            &platform,
+            &acct_id,
+        )
+    } else {
+        Vec::new()
+    };
+    for p in find_matching_ach_cache_files(&paths.ach_cache_dir, &safe_stem, &safe_appid, &platform, &acct_id) {
+        if !cache_candidates.contains(&p) {
+            cache_candidates.push(p);
+        }
+    }
     if let Some(primary_cache) = cache_candidates.first() {
         if let Some(raw_cache) = read_json_safe(primary_cache) {
             merge_saved_value(&mut saved_map, &raw_cache, false);
         }
     }
 
-    // 2. Read <save_path>/achievements.json if present.
+    // 2. Read <save_path>/achievements.json or binary/INI emulator save formats.
     if !save_path_str.is_empty() {
         let sp = Path::new(&save_path_str);
         let save_json = if sp.is_file() {
@@ -502,6 +558,14 @@ pub fn read_saved_achievements(
             if let Some(raw_save) = read_json_safe(&save_json) {
                 merge_saved_value(&mut saved_map, &raw_save, true);
             }
+        } else {
+            let schema_rows = read_achievement_data(paths, prefs, config_name, Some(&json!({ "includeRarity": false })))
+                .ok()
+                .and_then(|v| v.get("achievements").and_then(Value::as_array).cloned())
+                .unwrap_or_default();
+            if let Some(parsed_map) = save_parsers::read_platform_save_snapshot(sp, &schema_rows) {
+                merge_saved_value(&mut saved_map, &Value::Object(parsed_map), true);
+            }
         }
     }
 
@@ -510,9 +574,20 @@ pub fn read_saved_achievements(
         merge_saved_value(&mut saved_map, manual, false);
     }
 
+    let pins_path = pins_file_path(paths, &safe_stem);
+    let achievement_pins = read_json_safe(&pins_path).unwrap_or_else(|| {
+        json!({
+            "configName": safe_stem,
+            "ids": [],
+            "revision": 0,
+            "scope": "local",
+        })
+    });
+
     Ok(json!({
         "achievements": Value::Object(saved_map),
         "save_path": save_path_str,
+        "achievementPins": achievement_pins,
     }))
 }
 
@@ -531,17 +606,392 @@ pub fn load_achievement_data(
 }
 
 #[tauri::command]
-pub fn load_saved_achievements(
+pub async fn load_saved_achievements(
     config_name: String,
     options: Option<Value>,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
+    let paths = state.paths.clone();
     let prefs = state
         .prefs
         .lock()
         .map_err(|_| "failed to lock preferences state".to_string())?
         .clone();
-    read_saved_achievements(&state.paths, &prefs, &config_name, options.as_ref())
+    let cache_only = options
+        .as_ref()
+        .and_then(|o| o.get("cacheOnly"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    if !cache_only {
+        if let Ok(config) = find_config_by_name(&paths, &prefs, &config_name) {
+            let platform = normalize_platform_token(config["platform"].as_str().unwrap_or(""));
+            if platform == "epic-official" {
+                let schema_rows = read_achievement_data(&paths, &prefs, &config_name, None)
+                    .ok()
+                    .and_then(|v| v.get("achievements").and_then(Value::as_array).cloned())
+                    .unwrap_or_default();
+                let _ = epic::sync_epic_achievements_for_config(&paths, &prefs, &config, &schema_rows)
+                    .await;
+            }
+        }
+    }
+
+    read_saved_achievements(&paths, &prefs, &config_name, options.as_ref())
+}
+
+fn pins_file_path(paths: &AppPaths, config_name: &str) -> PathBuf {
+    let safe = sanitize_config_name(config_name);
+    paths
+        .write_schema_dir
+        .join("_pins")
+        .join(format!("{safe}.json"))
+}
+
+#[tauri::command]
+pub fn achievement_manual_state(
+    payload: Value,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Value {
+    let action = payload.get("action").and_then(Value::as_str).unwrap_or("").trim();
+    if matches!(
+        action,
+        "lock-capabilities" | "prepare-lock" | "mark-locked" | "prepare-restore" | "restore-locked"
+    ) {
+        if action == "lock-capabilities" {
+            return json!({ "success": true, "supported": true, "restorable": true, "format": "ach_cache" });
+        }
+        let cfg_name = payload.get("configName").and_then(Value::as_str).unwrap_or("").trim();
+        let names: Vec<String> = payload
+            .get("achievementNames")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        if action == "prepare-lock" || action == "prepare-restore" {
+            return json!({
+                "success": true,
+                "supported": true,
+                "restorable": true,
+                "count": names.len(),
+                "configName": cfg_name,
+            });
+        }
+        let prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+        let Ok(mut cfg) = find_config_by_name(&state.paths, &prefs, cfg_name) else {
+            return json!({ "success": false, "error": "config not found" });
+        };
+        let lock_mode = action == "mark-locked";
+        let mut manual_map = cfg
+            .get("manual_achievements")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for name in &names {
+            if lock_mode {
+                manual_map.insert(name.clone(), json!({ "earned": false, "earned_time": Value::Null, "locked": true }));
+            } else {
+                manual_map.remove(name);
+            }
+        }
+        if let Some(obj) = cfg.as_object_mut() {
+            obj.insert("manual_achievements".to_string(), Value::Object(manual_map));
+        }
+        let _ = write_config_preserving_fields(&state.paths, &cfg);
+        let _ = app.emit("refresh-achievements-table", json!({ "configName": cfg_name }));
+        let _ = app.emit("configs:changed", json!({ "configName": cfg_name }));
+        return json!({ "success": true, "supported": true, "updatedCount": names.len() });
+    }
+
+    let config_name = payload
+        .get("configName")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut names: Vec<String> = payload
+        .get("achievementNames")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default();
+    if let Some(single) = payload.get("achievementName").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        if !names.iter().any(|n| n == single) {
+            names.push(single.to_string());
+        }
+    }
+    if config_name.is_empty() || names.is_empty() {
+        return json!({ "success": false, "error": "configName and achievementName are required" });
+    }
+    if action != "mark-unlocked" && action != "clear-manual" {
+        return json!({ "success": false, "error": "unsupported manual achievement action" });
+    }
+
+    let prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let Ok(mut cfg) = find_config_by_name(&state.paths, &prefs, &config_name) else {
+        return json!({ "success": false, "error": "config not found" });
+    };
+    let platform = normalize_platform_token(cfg["platform"].as_str().unwrap_or(""));
+    let acct_id = resolve_scoped_account_id(&prefs, None, &platform);
+    let now_sec = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let mut manual_map = cfg
+        .get("manual_achievements")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut cache_patch = Map::new();
+
+    for name in &names {
+        if action == "mark-unlocked" {
+            let entry = json!({ "earned": true, "earned_time": now_sec, "manual": true });
+            manual_map.insert(name.clone(), entry.clone());
+            cache_patch.insert(name.clone(), entry);
+        } else {
+            manual_map.remove(name);
+            cache_patch.insert(name.clone(), json!({ "earned": false, "earned_time": Value::Null }));
+        }
+    }
+    if let Some(obj) = cfg.as_object_mut() {
+        obj.insert("manual_achievements".to_string(), Value::Object(manual_map));
+    }
+    if let Err(err) = write_config_preserving_fields(&state.paths, &cfg) {
+        return json!({ "success": false, "error": err });
+    }
+    let _ = write_ach_cache_snapshot(
+        &state.paths,
+        cfg["name"].as_str().unwrap_or(&config_name),
+        &platform,
+        &acct_id,
+        &cache_patch,
+    );
+    let summary_write_path = state.paths.write_user_data_dir.join("dashboard-summary.json");
+    if summary_write_path.is_file() {
+        let _ = std::fs::remove_file(&summary_write_path);
+    }
+
+    let _ = app.emit("refresh-achievements-table", json!({ "configName": config_name }));
+    let _ = app.emit("configs:changed", json!({ "configName": config_name }));
+    let saved = read_saved_achievements(&state.paths, &prefs, &config_name, None)
+        .unwrap_or_else(|_| json!({ "achievements": {} }));
+    json!({
+        "success": true,
+        "updatedCount": names.len(),
+        "achievements": saved["achievements"],
+    })
+}
+
+#[tauri::command]
+pub fn achievement_pins_set(
+    payload: Value,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Value {
+    let config_name = payload
+        .get("configName")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if config_name.is_empty() {
+        return json!({ "success": false, "error": "configName is required" });
+    }
+    let pinned = payload.get("pinned").and_then(Value::as_bool).unwrap_or(true);
+    let incoming: Vec<String> = payload
+        .get("achievementNames")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default();
+
+    let path = pins_file_path(&state.paths, &config_name);
+    let mut existing = read_json_safe(&path).unwrap_or_else(|| json!({ "ids": [], "revision": 0, "scope": "local" }));
+    let mut ids: Vec<String> = existing
+        .get("ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    let rev = existing.get("revision").and_then(Value::as_u64).unwrap_or(0) + 1;
+
+    if pinned {
+        for name in incoming {
+            if !ids.contains(&name) && ids.len() < 12 {
+                ids.push(name);
+            }
+        }
+    } else {
+        ids.retain(|id| !incoming.contains(id));
+    }
+
+    existing = json!({
+        "configName": config_name,
+        "ids": ids,
+        "revision": rev,
+        "scope": "local",
+    });
+    if let Err(err) = atomic_write_json(&path, &existing) {
+        return json!({ "success": false, "error": err.to_string() });
+    }
+    let _ = app.emit("achievement-pins:changed", existing.clone());
+    json!({
+        "success": true,
+        "configName": config_name,
+        "ids": existing["ids"],
+        "revision": rev,
+        "scope": "local",
+    })
+}
+
+#[tauri::command]
+pub fn platinum_manual(
+    payload: Value,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Value {
+    let config_name = payload
+        .get("configName")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let suppress_notify = payload.get("suppressNotify").and_then(Value::as_bool).unwrap_or(false);
+    let prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let Ok(mut cfg) = find_config_by_name(&state.paths, &prefs, &config_name) else {
+        return json!({ "flagged": false });
+    };
+    let already_flagged = cfg["platinum"].as_bool() == Some(true);
+    let uses_native = cfg["native_platinum"].as_bool() == Some(true);
+    if !already_flagged {
+        if let Some(obj) = cfg.as_object_mut() {
+            obj.insert("platinum".to_string(), Value::Bool(true));
+        }
+        let _ = write_config_preserving_fields(&state.paths, &cfg);
+        let _ = app.emit("configs:changed", json!({ "configName": config_name }));
+    }
+    let disable_plat = prefs.get("disablePlatinum").and_then(Value::as_bool).unwrap_or(false);
+    if !suppress_notify && !uses_native && !disable_plat && !already_flagged {
+        let display = cfg["displayName"].as_str().unwrap_or(&config_name);
+        let _ = crate::commands::notifications::show_notification_popup(
+            "platinum".to_string(),
+            json!({
+                "displayName": format!("{display} — 100% Completed"),
+                "description": "You've unlocked all achievements!",
+                "isPlatinum": true,
+                "configName": config_name,
+            }),
+            app,
+            state,
+        );
+    }
+    json!({ "flagged": true })
+}
+
+#[tauri::command]
+pub async fn rarity_refresh_selected_config(
+    payload: Value,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let config_name = payload
+        .as_str()
+        .or_else(|| payload.get("configName").and_then(Value::as_str))
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let cfg = find_config_by_name(&state.paths, &prefs, &config_name)?;
+    let appid = cfg["appid"].as_str().unwrap_or("").trim().to_string();
+    if appid.is_empty() || !appid.chars().all(|c| c.is_ascii_digit()) {
+        return Ok(json!({ "success": false, "error": "Steam AppID required to refresh global rarity." }));
+    }
+
+    let url = format!(
+        "https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v0002/?gameid={appid}"
+    );
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("Achievements")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    let body: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let safe_stem = sanitize_config_name(cfg["name"].as_str().unwrap_or(&config_name));
+    let target = state
+        .paths
+        .write_schema_dir
+        .join(&safe_stem)
+        .join("achievementpercentages.json");
+    atomic_write_json(&target, &body).map_err(|e| e.to_string())?;
+    let _ = app.emit("refresh-achievements-table", json!({ "configName": config_name }));
+    Ok(json!({ "success": true }))
+}
+
+#[tauri::command]
+pub async fn platinum_find_selected_config(
+    config_name: String,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let data = read_achievement_data(&state.paths, &prefs, &config_name, None)?;
+    let arr = data.get("achievements").and_then(Value::as_array).cloned().unwrap_or_default();
+    let found = arr.iter().find(|a| {
+        let name = a.get("displayName").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+        let tier = a.get("trophyType").or_else(|| a.get("trophy_type")).and_then(Value::as_str).unwrap_or("");
+        tier.eq_ignore_ascii_case("platinum") || name.contains("platinum") || name.contains("100%")
+    });
+    Ok(json!({
+        "success": true,
+        "found": found.is_some(),
+        "achievement": found.cloned().unwrap_or(Value::Null),
+    }))
+}
+
+#[tauri::command]
+pub async fn schema_regenerate(
+    payload: Value,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let config_name = payload
+        .get("name")
+        .or_else(|| payload.get("configName"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if config_name.is_empty() {
+        return Ok(json!({ "success": false, "message": "Config name is required." }));
+    }
+    let prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let cfg = find_config_by_name(&state.paths, &prefs, &config_name)?;
+    let platform = normalize_platform_token(cfg["platform"].as_str().unwrap_or(""));
+
+    if platform == "epic-official" {
+        let schema_rows = read_achievement_data(&state.paths, &prefs, &config_name, None)
+            .ok()
+            .and_then(|v| v.get("achievements").and_then(Value::as_array).cloned())
+            .unwrap_or_default();
+        let synced = epic::sync_epic_achievements_for_config(&state.paths, &prefs, &cfg, &schema_rows)
+            .await
+            .unwrap_or_default();
+        let unlocked_count = synced
+            .values()
+            .filter(|v| v.get("earned").and_then(Value::as_bool) == Some(true))
+            .count();
+        let _ = app.emit("config:schema-ready", json!({ "configName": config_name }));
+        return Ok(json!({
+            "success": true,
+            "message": format!("Synced Epic schema ({unlocked_count} unlocked entries)."),
+        }));
+    }
+
+    let _ = rarity_refresh_selected_config(json!({ "configName": config_name }), app.clone(), state).await;
+    let _ = app.emit("config:schema-ready", json!({ "configName": config_name }));
+    Ok(json!({
+        "success": true,
+        "message": "Schema and percentages refreshed.",
+    }))
 }
 
 #[cfg(test)]

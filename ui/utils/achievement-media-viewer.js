@@ -80,7 +80,7 @@
   function showFile() {
     release(); status.textContent = "";
     const file = current?.files[select.selectedIndex];
-    if (!file || !/^file:\/\//i.test(file.url)) { failed(); return; }
+    if (!file || typeof file.url !== "string" || !/^(?:file:\/\/|https?:\/\/achmedia\.localhost\/|achmedia:\/\/(?:localhost)?\/)/i.test(file.url)) { failed(); return; }
     const record = current.kind === "record";
     video.hidden = !record; image.hidden = record;
     modal.querySelector(".achievement-media-player-controls").hidden = !record;

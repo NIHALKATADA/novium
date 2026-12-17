@@ -1,0 +1,2679 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Novium Overlay</title>
+    <link rel="stylesheet" href="assets/vendor/fontawesome/css/all.min.css" />
+    <script src="utils/tauri-shim.js"></script>
+    <script src="utils/app-theme.js"></script>
+    <script src="utils/trophy-mode.js"></script>
+    <script src="utils/achievement-order.js"></script>
+    <script src="utils/overlay-opacity.js"></script>
+    <script src="utils/achievement-pins-view.js"></script>
+    <link rel="stylesheet" href="utils/achievement-pins.css" />
+    <script>
+      (() => {
+        let readyMarked = false;
+        const markReady = () => {
+          if (readyMarked) return;
+          readyMarked = true;
+          try {
+            document.documentElement.classList.add("fa-ready");
+          } catch {}
+        };
+        const isReady = () => {
+          try {
+            if (!document.fonts || typeof document.fonts.check !== "function") {
+              return true;
+            }
+            return (
+              document.fonts.check('16px "Font Awesome 6 Free"') ||
+              document.fonts.check("16px FontAwesome")
+            );
+          } catch {
+            return true;
+          }
+        };
+
+        const primeFonts = async () => {
+          try {
+            if (!document.fonts || typeof document.fonts.load !== "function") {
+              return;
+            }
+            await Promise.allSettled([
+              document.fonts.load('900 16px "Font Awesome 6 Free"'),
+              document.fonts.load('400 16px "Font Awesome 6 Free"'),
+            ]);
+          } catch {}
+        };
+
+        const bootstrap = async () => {
+          if (isReady()) {
+            markReady();
+            return;
+          }
+
+          await primeFonts();
+          if (isReady()) {
+            markReady();
+            return;
+          }
+
+          try {
+            if (document.fonts && document.fonts.ready) {
+              await Promise.race([
+                document.fonts.ready,
+                new Promise((resolve) => setTimeout(resolve, 1200)),
+              ]);
+            }
+          } catch {}
+
+          // Prevent permanent fallback mode if font checks lag or fail to report.
+          markReady();
+        };
+
+        bootstrap();
+      })();
+    </script>
+    <style>
+      :root,
+      :root[data-theme="dracula"] {
+        --app-bg: #282a36;
+        --app-surface: #44475a;
+        --app-text: #f8f8f2;
+        --app-muted: #98a6d9;
+        --app-accent: #bd93f9;
+        --app-accent-2: #8be9fd;
+        --app-success: #50fa7b;
+        --app-warning: #ffb86c;
+        --app-attention: #f1fa8c;
+        --app-danger: #ff5555;
+        --app-pink: #ff79c6;
+        --app-overlay-bg: rgba(40, 42, 54, 0.85);
+        --app-overlay-bg-strong: rgba(40, 42, 54, 0.88);
+        --app-overlay-surface: rgba(68, 71, 90, 0.8);
+        --app-overlay-surface-soft: rgba(68, 71, 90, 0.6);
+        --app-overlay-hover: rgba(68, 71, 90, 0.4);
+        --dracula-background: var(--app-bg);
+        --dracula-current-line: var(--app-surface);
+        --dracula-foreground: var(--app-text);
+        --dracula-comment: var(--app-muted);
+        --dracula-cyan: var(--app-accent-2);
+        --dracula-green: var(--app-success);
+        --dracula-orange: var(--app-warning);
+        --dracula-pink: var(--app-pink);
+        --dracula-purple: var(--app-accent);
+        --dracula-red: var(--app-danger);
+        --dracula-yellow: var(--app-attention);
+        --scrollbar-size: 8px;
+      }
+
+      :root[data-theme="dark"] {
+        --app-bg: #111318;
+        --app-surface: #242833;
+        --app-text: #eef2f8;
+        --app-muted: #8d98aa;
+        --app-accent: #7c9cff;
+        --app-accent-2: #63d7ff;
+        --app-success: #54d68a;
+        --app-warning: #f2b84b;
+        --app-attention: #f4dc62;
+        --app-danger: #ff6b6b;
+        --app-pink: #ff77c8;
+        --app-overlay-bg: rgba(17, 19, 24, 0.9);
+        --app-overlay-bg-strong: rgba(17, 19, 24, 0.94);
+        --app-overlay-surface: rgba(36, 40, 51, 0.86);
+        --app-overlay-surface-soft: rgba(36, 40, 51, 0.68);
+        --app-overlay-hover: rgba(124, 156, 255, 0.12);
+      }
+
+      :root[data-theme="light"] {
+        --app-bg: #f5f7fb;
+        --app-surface: #ffffff;
+        --app-text: #1d2430;
+        --app-muted: #647084;
+        --app-accent: #5b5bd6;
+        --app-accent-2: #087ea4;
+        --app-success: #208a4f;
+        --app-warning: #b96500;
+        --app-attention: #8a6a00;
+        --app-danger: #c83d4b;
+        --app-pink: #b23a8e;
+        --app-overlay-bg: rgba(255, 255, 255, 0.92);
+        --app-overlay-bg-strong: rgba(255, 255, 255, 0.96);
+        --app-overlay-surface: rgba(238, 242, 248, 0.92);
+        --app-overlay-surface-soft: rgba(238, 242, 248, 0.76);
+        --app-overlay-hover: rgba(91, 91, 214, 0.1);
+      }
+
+      :root[data-theme="oled"] {
+        --app-bg: #000000;
+        --app-surface: #101014;
+        --app-text: #f4f7fb;
+        --app-muted: #8f9aad;
+        --app-accent: #bd93f9;
+        --app-accent-2: #8be9fd;
+        --app-success: #50fa7b;
+        --app-warning: #ffb86c;
+        --app-attention: #f1fa8c;
+        --app-danger: #ff5555;
+        --app-pink: #ff79c6;
+        --app-overlay-bg: rgba(0, 0, 0, 0.92);
+        --app-overlay-bg-strong: rgba(0, 0, 0, 0.96);
+        --app-overlay-surface: rgba(16, 16, 20, 0.92);
+        --app-overlay-surface-soft: rgba(16, 16, 20, 0.76);
+        --app-overlay-hover: rgba(255, 255, 255, 0.07);
+      }
+
+      :root[data-theme="metro"] {
+        --app-bg: #f3f3f3;
+        --app-surface: #ffffff;
+        --app-text: #1a1a1a;
+        --app-muted: #5f5f5f;
+        --app-accent: #0078d4;
+        --app-accent-2: #005a9e;
+        --app-success: #107c10;
+        --app-warning: #ffb900;
+        --app-attention: #8a6d00;
+        --app-danger: #d13438;
+        --app-pink: #a42696;
+        --app-overlay-bg: rgba(255, 255, 255, 0.94);
+        --app-overlay-bg-strong: rgba(255, 255, 255, 0.97);
+        --app-overlay-surface: rgba(243, 243, 243, 0.94);
+        --app-overlay-surface-soft: rgba(243, 243, 243, 0.78);
+        --app-overlay-hover: rgba(0, 120, 212, 0.1);
+      }
+
+      :root[data-theme="metro-dark"] {
+        --app-bg: #202020;
+        --app-surface: #2b2b2b;
+        --app-text: #f3f3f3;
+        --app-muted: #c8c8c8;
+        --app-accent: #0078d4;
+        --app-accent-2: #4cc2ff;
+        --app-success: #6ccb5f;
+        --app-warning: #ffb900;
+        --app-attention: #ffd966;
+        --app-danger: #ff5f5f;
+        --app-pink: #d778d6;
+        --app-overlay-bg: rgba(32, 32, 32, 0.94);
+        --app-overlay-bg-strong: rgba(23, 23, 23, 0.96);
+        --app-overlay-surface: rgba(43, 43, 43, 0.94);
+        --app-overlay-surface-soft: rgba(58, 58, 58, 0.78);
+        --app-overlay-hover: rgba(0, 120, 212, 0.18);
+      }
+
+      :root[data-theme="aero"] {
+        --app-bg: #c9e4f8;
+        --app-surface: rgba(235, 247, 255, 0.78);
+        --app-text: #102033;
+        --app-muted: #4e657d;
+        --app-accent: #2d7dd2;
+        --app-accent-2: #0a5796;
+        --app-success: #216e3d;
+        --app-warning: #c47a00;
+        --app-attention: #8f6c00;
+        --app-danger: #b63a45;
+        --app-pink: #7e2d78;
+        --app-overlay-bg: rgba(226, 243, 255, 0.78);
+        --app-overlay-bg-strong: rgba(205, 229, 247, 0.86);
+        --app-overlay-surface: rgba(255, 255, 255, 0.7);
+        --app-overlay-surface-soft: rgba(218, 236, 250, 0.64);
+        --app-overlay-hover: rgba(91, 173, 235, 0.28);
+      }
+
+      :root[data-theme="aero-dark"] {
+        --app-bg: #142230;
+        --app-surface: rgba(35, 55, 74, 0.88);
+        --app-text: #eef7ff;
+        --app-muted: #b6c8d8;
+        --app-accent: #65b7ff;
+        --app-accent-2: #7ee6ff;
+        --app-success: #6fd18b;
+        --app-warning: #f4b861;
+        --app-attention: #f1d46b;
+        --app-danger: #ff7b86;
+        --app-pink: #e184d8;
+        --app-overlay-bg: rgba(23, 39, 55, 0.94);
+        --app-overlay-bg-strong: rgba(14, 26, 39, 0.96);
+        --app-overlay-surface: rgba(31, 50, 68, 0.9);
+        --app-overlay-surface-soft: rgba(10, 23, 35, 0.66);
+        --app-overlay-hover: rgba(91, 173, 235, 0.22);
+      }
+
+      html,
+      body {
+        background: transparent;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        user-select: none;
+        font-family: "Segoe UI Variable Text", "Inter", "Segoe UI", system-ui, sans-serif;
+        color: var(--dracula-foreground);
+        height: 100vh;
+        height: 100dvh;
+      }
+
+      body.overlay-hidden .overlay-shell {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      /* Custom scrollbar (global) */
+      *::-webkit-scrollbar {
+        width: var(--scrollbar-size) !important;
+        height: var(--scrollbar-size) !important;
+      }
+
+      *::-webkit-scrollbar-track {
+        background: transparent !important;
+      }
+
+      *::-webkit-scrollbar-thumb {
+        background: var(--dracula-purple) !important;
+        border-radius: 4px;
+      }
+
+      *::-webkit-scrollbar-thumb:hover {
+        background: var(--dracula-pink) !important;
+      }
+
+      .overlay-shell {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        height: 100dvh;
+      }
+
+      body.overlay-compact .overlay-shell {
+        height: calc(var(--overlay-top-height, 0px) + 240px);
+      }
+
+      .overlay-container {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        -ms-overflow-style: none;
+        scrollbar-color: var(--dracula-purple) var(--dracula-background);
+        background-color: color-mix(in srgb, var(--app-overlay-bg) var(--overlay-background-opacity, 100%), transparent);
+        border-radius: 0 0 12px 12px;
+        /* box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+        backdrop-filter: blur(8px); */
+        border: 1px solid color-mix(in srgb, var(--app-text) 12%, transparent);
+        border-top: 0;
+        position: relative;
+        z-index: 1;
+      }
+
+      body.overlay-compact .overlay-container {
+        max-height: 240px;
+        overflow-y: hidden;
+      }
+
+      .overlay-container::-webkit-scrollbar {
+        width: 6px;
+      }
+
+      .overlay-container::-webkit-scrollbar-thumb {
+        background-color: var(--dracula-purple);
+        border-radius: 3px;
+      }
+
+      .overlay-container::-webkit-scrollbar-track {
+        background-color: transparent;
+      }
+
+      .overlay-top {
+        flex: 0 0 auto;
+        z-index: 10;
+        background: color-mix(in srgb, var(--app-overlay-bg-strong) var(--overlay-background-opacity, 100%), transparent);
+        /* backdrop-filter: blur(8px); */
+        pointer-events: auto;
+        border-radius: 12px 12px 0 0;
+        border: 1px solid color-mix(in srgb, var(--app-text) 12%, transparent);
+        border-bottom: 0;
+        cursor: default;
+        touch-action: none;
+      }
+
+      .overlay-header {
+        background-color: color-mix(in srgb, var(--app-overlay-surface) var(--overlay-background-opacity, 100%), transparent);
+        padding: 12px 16px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-bottom: 1px solid color-mix(in srgb, var(--app-text) 12%, transparent);
+        border-top-left-radius: 12px;
+        border-top-right-radius: 12px;
+        z-index: 3;
+        cursor: move;
+        gap: 12px;
+      }
+
+      .overlay-header h2 {
+        margin: 0;
+        color: var(--dracula-purple);
+        font-size: 18px;
+        font-weight: 500;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+
+      #achievement-count {
+        flex-shrink: 0;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .overlay-filters {
+        position: relative;
+        z-index: 11;
+        flex: 0 0 auto;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        padding: 10px 16px;
+        background: color-mix(in srgb, var(--app-overlay-bg-strong) var(--overlay-background-opacity, 100%), transparent);
+        border: 1px solid color-mix(in srgb, var(--app-text) 12%, transparent);
+        border-top: 0;
+        border-bottom-color: color-mix(in srgb, var(--app-text) 10%, transparent);
+      }
+
+      .overlay-filters[hidden],
+      .overlay-filter-menu[hidden],
+      .overlay-filter-empty[hidden] {
+        display: none;
+      }
+
+      .overlay-filter {
+        position: relative;
+        min-width: 0;
+      }
+
+      .overlay-filter-trigger {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        min-height: 34px;
+        padding: 7px 9px;
+        border: 1px solid color-mix(in srgb, var(--app-text) 18%, transparent);
+        border-radius: 6px;
+        background: var(--app-overlay-surface-soft);
+        color: var(--dracula-foreground);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        text-align: left;
+      }
+
+      .overlay-filter-label {
+        color: var(--dracula-comment);
+        font-weight: 600;
+        flex-shrink: 0;
+      }
+
+      .overlay-filter-value {
+        min-width: 0;
+        flex: 1;
+        overflow-wrap: anywhere;
+      }
+
+      .overlay-filter-trigger::after {
+        content: "";
+        width: 5px;
+        height: 5px;
+        margin-left: auto;
+        border-right: 2px solid currentColor;
+        border-bottom: 2px solid currentColor;
+        transform: rotate(45deg);
+        flex-shrink: 0;
+      }
+
+      .overlay-filter-trigger:hover,
+      .overlay-filter-trigger[aria-expanded="true"],
+      .overlay-filter-trigger.is-active {
+        border-color: var(--dracula-purple);
+        background: var(--app-overlay-hover);
+      }
+
+      .overlay-filter-trigger:focus-visible,
+      .overlay-filter-option:focus-visible {
+        outline: 2px solid var(--dracula-cyan);
+        outline-offset: 2px;
+      }
+
+      .overlay-filter-menu {
+        position: absolute;
+        top: calc(100% + 4px);
+        left: 0;
+        right: 0;
+        z-index: 1;
+        max-height: min(240px, 40vh);
+        overflow-y: auto;
+        padding: 4px;
+        border: 1px solid var(--dracula-purple);
+        border-radius: 6px;
+        background: var(--app-bg);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+      }
+
+      .overlay-filter-option {
+        display: block;
+        width: 100%;
+        padding: 8px;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--dracula-foreground);
+        font: inherit;
+        font-size: 12px;
+        text-align: left;
+        overflow-wrap: anywhere;
+        cursor: pointer;
+      }
+
+      .overlay-filter-option:hover,
+      .overlay-filter-option.is-highlighted,
+      .overlay-filter-option[aria-checked="true"] {
+        background: var(--app-overlay-hover);
+        color: var(--dracula-cyan);
+      }
+
+      .overlay-filter-empty {
+        padding: 24px 16px;
+        color: var(--dracula-foreground);
+        text-align: center;
+        font-size: 14px;
+      }
+
+      .overlay-stats {
+        background-color: color-mix(in srgb, var(--app-overlay-surface-soft) var(--overlay-background-opacity, 100%), transparent);
+        padding: 10px 16px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        border-bottom: 1px solid var(--dracula-comment);
+        z-index: 3;
+      }
+
+      .stats-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .stats-item i {
+        color: var(--dracula-cyan);
+      }
+
+      .fa-fallback {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        line-height: 1;
+        font-family:
+          "Segoe UI Emoji", "Segoe UI Symbol", "Segoe UI", Tahoma, Geneva,
+          Verdana, sans-serif;
+      }
+
+      html:not(.fa-ready) .fa-icon {
+        display: none;
+      }
+
+      html.fa-ready .fa-fallback {
+        display: none;
+      }
+
+      .stats-item .value {
+        font-weight: bold;
+        color: var(--dracula-green);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .progress-bar {
+        height: 6px;
+        background-color: var(--dracula-current-line);
+        border-radius: 3px;
+        overflow: hidden;
+        margin-top: 4px;
+        width: 100%;
+      }
+
+      .progress-fill {
+        height: 100%;
+        background-color: var(--app-success, var(--dracula-green));
+        border-radius: 3px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .achievement-item,
+        .achievement-icon {
+          transition: background-color 100ms ease, border-color 100ms ease !important;
+        }
+      }
+
+      .progress-fill.no-transition {
+        transition: none !important;
+      }
+
+      .achievements-list {
+        padding: 0;
+        margin: 0;
+        list-style-type: none;
+      }
+
+      .achievement-item {
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--dracula-current-line);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        transition: background-color 0.2s ease;
+      }
+
+      .achievement-item:hover {
+        background-color: var(--app-overlay-hover);
+      }
+
+      .achievement-item.notification-navigation-target {
+        background-color: color-mix(
+          in srgb,
+          var(--dracula-purple) 28%,
+          transparent
+        );
+        box-shadow: inset 3px 0 0 var(--dracula-cyan);
+      }
+
+      .achievement-icon {
+        flex: 0 0 48px;
+        width: 48px;
+        height: 48px;
+        border-radius: 6px;
+        object-fit: cover;
+        border: 1px solid var(--dracula-comment);
+        transition: border-color 140ms ease-out;
+      }
+
+      .achievement-icon.rarity-tier-gold {
+        border-color: #f9c74f;
+        box-shadow:
+          0 0 0 1px rgba(249, 199, 79, 0.5),
+          0 0 12px rgba(249, 199, 79, 0.72);
+      }
+
+      .achievement-icon.rarity-tier-platinum {
+        border-color: #8fd8ec;
+        box-shadow:
+          0 0 0 1px rgba(143, 216, 236, 0.5),
+          0 0 12px rgba(143, 216, 236, 0.72);
+      }
+
+      .achievement-icon.rarity-tier-silver {
+        border-color: #c7d0d9;
+        box-shadow:
+          0 0 0 1px rgba(199, 208, 217, 0.5),
+          0 0 10px rgba(199, 208, 217, 0.62);
+      }
+
+      .achievement-icon.rarity-tier-bronze {
+        border-color: #cd7f32;
+        box-shadow:
+          0 0 0 1px rgba(205, 127, 50, 0.5),
+          0 0 10px rgba(205, 127, 50, 0.6);
+      }
+
+      .achievement-info {
+        flex: 1 1 0;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        line-height: 1.4;
+      }
+
+      .achievement-name {
+        font-weight: bold;
+        margin-bottom: 4px;
+        color: var(--dracula-foreground);
+      }
+
+      .achievement-description {
+        font-size: 0.9em;
+        color: var(--dracula-foreground);
+        opacity: 0.9;
+        margin-bottom: 4px;
+      }
+
+      .achievement-description .hidden-description-toggle {
+        display: inline;
+        padding: 0;
+        margin: 0;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        white-space: normal;
+        cursor: pointer;
+      }
+
+      .achievement-description .hidden-description-toggle:hover {
+        text-decoration: underline;
+      }
+
+      .achievement-description .hidden-description-toggle:focus-visible {
+        outline: 2px solid var(--dracula-cyan);
+        outline-offset: 2px;
+      }
+
+      .achievement-progress {
+        font-size: 0.8em;
+        color: var(--dracula-comment);
+      }
+
+      .achievement-progress-meter {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 4px;
+        max-width: 90%;
+      }
+
+      .achievement-progress-meter > .progress-bar {
+        flex: 1;
+        min-width: 0;
+        width: auto;
+        margin-top: 0;
+        height: 4px;
+      }
+
+      .achievement-progress-percent {
+        flex-shrink: 0;
+        min-width: 4ch;
+        text-align: right;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .achievement-status {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 4px;
+        flex: 0 0 118px;
+        min-width: 0;
+        max-width: 36%;
+        text-align: right;
+        overflow-wrap: anywhere;
+        line-height: 1.4;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .achievement-rarity {
+        color: var(--dracula-cyan);
+        font-size: 0.8em;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .trophy-tier-label {
+        font-weight: 600;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
+      }
+
+      .trophy-tier-label.trophy-tier-gold {
+        color: #f9c74f;
+      }
+
+      .trophy-tier-label.trophy-tier-silver {
+        color: #c7d0d9;
+      }
+
+      .trophy-tier-label.trophy-tier-bronze {
+        color: #cd7f32;
+      }
+
+      .trophy-tier-label.trophy-tier-platinum {
+        color: #8fd8ec;
+      }
+
+      :root:is([data-theme="light"], [data-theme="metro"], [data-theme="aero"]) .trophy-tier-label {
+        text-shadow: none;
+      }
+
+      :root:is([data-theme="light"], [data-theme="metro"], [data-theme="aero"]) .trophy-tier-label.trophy-tier-gold {
+        color: #7c5800;
+      }
+
+      :root:is([data-theme="light"], [data-theme="metro"], [data-theme="aero"]) .trophy-tier-label.trophy-tier-silver {
+        color: #4b5563;
+      }
+
+      :root:is([data-theme="light"], [data-theme="metro"], [data-theme="aero"]) .trophy-tier-label.trophy-tier-bronze {
+        color: #7c3d12;
+      }
+
+      :root:is([data-theme="light"], [data-theme="metro"], [data-theme="aero"]) .trophy-tier-label.trophy-tier-platinum {
+        color: #0e6078;
+      }
+
+      .status-locked {
+        color: var(--dracula-red);
+        font-weight: bold;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .status-unlocked {
+        color: var(--dracula-green);
+        font-weight: bold;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .achievement-time {
+        font-size: 0.8em;
+        color: var(--dracula-comment);
+      }
+
+      .empty-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 40px 20px;
+        text-align: center;
+        color: var(--dracula-comment);
+      }
+
+      .empty-state i {
+        font-size: 48px;
+        margin-bottom: 16px;
+        color: var(--dracula-purple);
+      }
+
+      .empty-state .fa-fallback {
+        font-size: 48px;
+        margin-bottom: 16px;
+        color: var(--dracula-purple);
+      }
+
+      .empty-state-message {
+        font-size: 16px;
+      }
+      .overlay-action-menu,
+      .overlay-action-panel,
+      .overlay-action-notice {
+        background: var(--dracula-background, #282a36);
+        color: var(--dracula-foreground, #f8f8f2);
+        border: 1px solid var(--dracula-purple, #bd93f9);
+        border-radius: 8px;
+        box-shadow: 0 6px 24px #0008;
+        box-sizing: border-box;
+      }
+      .overlay-action-menu {
+        position: fixed;
+        z-index: 100;
+        padding: 6px;
+        max-width: calc(100vw - 16px);
+        max-height: calc(100vh - 16px);
+        overflow: auto;
+      }
+      .overlay-action-menu button,
+      .overlay-action-buttons button {
+        color: inherit;
+        background: transparent;
+        border: 0;
+        border-radius: 5px;
+        padding: 10px 12px;
+        font: inherit;
+        cursor: pointer;
+        overflow-wrap: anywhere;
+      }
+      .overlay-action-menu button {
+        display: block;
+        width: 100%;
+        text-align: start;
+      }
+      .overlay-action-menu button:hover:not(:disabled),
+      .overlay-action-buttons button:hover:not(:disabled) {
+        background: var(--dracula-current-line, #44475a);
+      }
+      .achievement-item.overlay-action-selected {
+        outline: 1px solid var(--dracula-purple, #bd93f9);
+        outline-offset: -1px;
+      }
+      .overlay-action-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 101;
+        background: #0008;
+        display: grid;
+        place-items: center;
+        padding: 12px;
+      }
+      .overlay-action-panel {
+        padding: 16px;
+        width: 100%;
+        max-height: calc(100vh - 24px);
+        overflow: auto;
+      }
+      .overlay-action-panel h3 {
+        margin: 0 0 12px;
+        font-size: 17px;
+      }
+      .overlay-action-panel p {
+        margin: 12px 0;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .overlay-action-panel pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: inherit;
+        font-size: 12px;
+        max-height: 25vh;
+        overflow: auto;
+      }
+      .overlay-action-buttons {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+      .overlay-action-buttons button {
+        background: var(--dracula-current-line, #44475a);
+      }
+      .overlay-action-notice {
+        position: fixed;
+        z-index: 102;
+        bottom: 12px;
+        left: 12px;
+        right: 12px;
+        padding: 12px;
+        font-size: 13px;
+        pointer-events: none;
+      }
+      .overlay-action-notice.is-error {
+        border-color: var(--dracula-red, #ff5555);
+      }
+      #overlayAchievementMenu[hidden],
+      #overlayAchievementDialog[hidden],
+      #overlayAchievementNotice[hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+
+  <body class="overlay-hidden">
+    <div class="overlay-shell">
+      <div class="overlay-top">
+        <div class="overlay-header" data-tauri-drag-region>
+          <h2 id="overlayTitle">Achievements</h2>
+          <div id="achievement-count" class="stats-item">
+            <i class="fas fa-trophy fa-icon" aria-hidden="true"></i>
+            <span class="fa-fallback" aria-hidden="true">🏆</span>
+            <span class="value">0/0</span>
+          </div>
+        </div>
+
+        <div class="overlay-stats">
+          <div class="stats-item">
+            <i class="fas fa-chart-simple fa-icon" aria-hidden="true"></i>
+            <span class="fa-fallback" aria-hidden="true">📊</span>
+            <span id="overlayCompletionLabel">Completion:</span>
+            <span id="completion-percentage" class="value">0%</span>
+          </div>
+          <div class="progress-bar">
+            <div
+              id="progress-fill"
+              class="progress-fill"
+              style="width: 0%"
+            ></div>
+          </div>
+        </div>
+      </div>
+      <div id="overlayFilters" class="overlay-filters" hidden></div>
+      <div class="overlay-container">
+        <div id="empty-state" class="empty-state">
+          <i class="fas fa-gamepad fa-icon" aria-hidden="true"></i>
+          <span class="fa-fallback" aria-hidden="true">🎮</span>
+          <div id="overlayEmptyMessage" class="empty-state-message">
+            Select a game configuration to view achievements
+          </div>
+        </div>
+
+        <ul id="achievements-list" class="achievements-list"></ul>
+        <div
+          id="overlayFilterEmpty"
+          class="overlay-filter-empty"
+          role="status"
+          hidden
+        ></div>
+      </div>
+    </div>
+
+    <script src="utils/i18n-ui.js"></script>
+    <script src="utils/overlay-achievement-actions.js"></script>
+    <script>
+      let overlayLang = "english";
+      let overlayUiLang = "english";
+      let overlayPrefs = null;
+      let overlayPrefsLoaded = false;
+      const OVERLAY_ACH_TABLE_STATUS_SEQUENCE = ["all", "locked", "unlocked"];
+      const OVERLAY_ACH_TABLE_SORT_SEQUENCE = ["off", "asc", "desc"];
+      const OVERLAY_ACH_TABLE_STORE = {
+        status: "achTable:status",
+        nameSort: "achTable:nameSort",
+        timeSort: "achTable:timeSort",
+        raritySort: "achTable:raritySort",
+      };
+      function normalizeAppTheme(value) {
+        if (window.AppTheme?.normalizeAppTheme) {
+          return window.AppTheme.normalizeAppTheme(value);
+        }
+        return "dracula";
+      }
+      function applyAppTheme(value) {
+        if (window.AppTheme?.applyAppThemeToDocument) {
+          window.AppTheme.applyAppThemeToDocument(value);
+          return;
+        }
+        document.documentElement.dataset.theme = normalizeAppTheme(value);
+      }
+      function registerOverlayThemes(payload) {
+        if (
+          window.AppTheme?.registerAppThemes &&
+          Array.isArray(payload?.themes)
+        ) {
+          window.AppTheme.registerAppThemes(payload.themes);
+        }
+      }
+      async function loadOverlayThemes() {
+        try {
+          if (typeof window.api?.listAppThemes === "function") {
+            registerOverlayThemes(await window.api.listAppThemes());
+          }
+        } catch {}
+      }
+      const overlayAchievementTableViewState = {
+        status: "all",
+        nameSort: "off",
+        timeSort: "off",
+        raritySort: "off",
+      };
+      const tUi = (key, fallback) =>
+        window.i18nUi && typeof window.i18nUi.getString === "function"
+          ? window.i18nUi.getString(key, fallback)
+          : fallback;
+      const faWithFallback = (iconClasses, fallbackChar) =>
+        `<i class="${iconClasses} fa-icon" aria-hidden="true"></i><span class="fa-fallback" aria-hidden="true">${fallbackChar}</span>`;
+
+      const overlayFilterDefinitions = [
+        {
+          key: "status",
+          label: ["achievements.statusFilterLabel", "Status"],
+          title: ["aria.achFilterStatusBtn", "Status filter"],
+          options: [
+            ["all", "achievements.statusFilterAll", "All"],
+            ["locked", "achievements.statusFilterLocked", "Locked"],
+            ["unlocked", "achievements.statusFilterUnlocked", "Unlocked"],
+          ],
+        },
+        {
+          key: "timeSort",
+          label: ["achievements.sortDateLabel", "Date"],
+          title: ["aria.achSortTimeBtn", "Sort by unlock date"],
+          options: [
+            [
+              "off",
+              "settings.notificationCustomisation.category.default",
+              "Default",
+            ],
+            ["desc", "achievements.sortDirectionNewOld", "New-Old"],
+            ["asc", "achievements.sortDirectionOldNew", "Old-New"],
+          ],
+        },
+        {
+          key: "nameSort",
+          label: ["achievements.sortNameLabel", "Name"],
+          title: ["aria.achSortNameBtn", "Sort by name"],
+          options: [
+            [
+              "off",
+              "settings.notificationCustomisation.category.default",
+              "Default",
+            ],
+            ["asc", "", "A-Z"],
+            ["desc", "", "Z-A"],
+          ],
+        },
+        {
+          key: "raritySort",
+          label: ["achievements.raritySortLabel", "Rarity"],
+          title: ["aria.achSortRarityBtn", "Sort by rarity"],
+          options: [
+            ["off", "achievements.statusFilterAll", "All"],
+            ["asc", "achievements.sortDirectionRareCommon", "Rare-Common"],
+            ["desc", "achievements.sortDirectionCommonRare", "Common-Rare"],
+          ],
+        },
+      ];
+      const overlayFilterControls = new Map();
+      let overlayViewStateVersion = 0;
+
+      function closeOverlayFilterMenus(exceptKey = null) {
+        for (const [key, control] of overlayFilterControls) {
+          if (key === exceptKey) continue;
+          control.menu.hidden = true;
+          control.trigger.setAttribute("aria-expanded", "false");
+          control.trigger.removeAttribute("aria-activedescendant");
+          for (const option of control.menu.children)
+            option.classList.remove("is-highlighted");
+        }
+      }
+
+      function updateOverlayFilterControls() {
+        const list = document.getElementById("achievements-list");
+        const toolbar = document.getElementById("overlayFilters");
+        toolbar.hidden =
+          list.style.display === "none" ||
+          !list.querySelector("li.achievement-item");
+        if (toolbar.hidden) closeOverlayFilterMenus();
+        for (const definition of overlayFilterDefinitions) {
+          const control = overlayFilterControls.get(definition.key);
+          if (!control) continue;
+          const value = overlayAchievementTableViewState[definition.key];
+          control.label.textContent = tUi(...definition.label);
+          control.trigger.title = tUi(...definition.title);
+          control.trigger.classList.toggle(
+            "is-active",
+            value !== (definition.key === "status" ? "all" : "off"),
+          );
+          for (const [
+            index,
+            [optionValue, localeKey, fallback],
+          ] of definition.options.entries()) {
+            const text = localeKey ? tUi(localeKey, fallback) : fallback;
+            control.menu.children[index].textContent = text;
+            control.menu.children[index].setAttribute(
+              "aria-checked",
+              String(optionValue === value),
+            );
+            if (optionValue === value) control.value.textContent = text;
+          }
+          control.trigger.setAttribute(
+            "aria-label",
+            `${tUi(...definition.title)}: ${control.value.textContent}`,
+          );
+          control.menu.setAttribute("aria-label", tUi(...definition.title));
+        }
+        document.getElementById("overlayFilterEmpty").textContent = tUi(
+          "overlay.noFilterResults",
+          "No achievements match the selected filter.",
+        );
+      }
+
+      function chooseOverlayFilter(key, value) {
+        if (key === "status") {
+          overlayAchievementTableViewState.status =
+            normalizeOverlayAchievementTableStatus(value);
+        } else {
+          for (const sort of ["nameSort", "timeSort", "raritySort"])
+            overlayAchievementTableViewState[sort] = "off";
+          overlayAchievementTableViewState[key] =
+            normalizeOverlayAchievementTableSort(value);
+        }
+        overlayViewStateVersion += 1;
+        closeOverlayFilterMenus();
+        persistOverlayAchievementTableViewStateToStorage();
+        applyOverlayAchievementViewState();
+        window.api?.syncAchievementTableViewState?.({
+          ...overlayAchievementTableViewState,
+        });
+      }
+
+      function setupOverlayFilterControls() {
+        const toolbar = document.getElementById("overlayFilters");
+        for (const definition of overlayFilterDefinitions) {
+          const group = document.createElement("div");
+          group.className = "overlay-filter";
+          const trigger = document.createElement("button");
+          trigger.type = "button";
+          trigger.className = "overlay-filter-trigger";
+          trigger.setAttribute("aria-haspopup", "menu");
+          trigger.setAttribute("aria-expanded", "false");
+          const label = document.createElement("span"),
+            value = document.createElement("span");
+          label.className = "overlay-filter-label";
+          value.className = "overlay-filter-value";
+          trigger.append(label, value);
+          const menu = document.createElement("div");
+          menu.id = `overlayFilterMenu-${definition.key}`;
+          menu.className = "overlay-filter-menu";
+          menu.hidden = true;
+          menu.setAttribute("role", "menu");
+          trigger.setAttribute("aria-controls", menu.id);
+          for (const [optIndex, [optionValue]] of definition.options.entries()) {
+            const option = document.createElement("button");
+            option.id = `overlayFilterOption-${definition.key}-${optIndex}`;
+            option.type = "button";
+            option.className = "overlay-filter-option";
+            option.setAttribute("role", "menuitemradio");
+            option.addEventListener("click", () =>
+              chooseOverlayFilter(definition.key, optionValue),
+            );
+            menu.appendChild(option);
+          }
+          trigger.addEventListener("click", () => {
+            const open = menu.hidden;
+            closeOverlayFilterMenus();
+            menu.hidden = !open;
+            trigger.setAttribute("aria-expanded", String(open));
+          });
+          // These menus stay inside the existing non-focusable renderer. Do
+          // not activate a native popup or change the game's window focus.
+          group.addEventListener("pointerdown", (event) => {
+            if (event.button === 0) event.preventDefault();
+          });
+          group.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") {
+              closeOverlayFilterMenus();
+              event.preventDefault();
+            } else if (
+              ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)
+            ) {
+              const options = [...menu.children];
+              const current = options.findIndex((option) =>
+                option.classList.contains("is-highlighted"),
+              );
+              const next =
+                event.key === "Home"
+                  ? 0
+                  : event.key === "End"
+                    ? options.length - 1
+                    : current < 0
+                      ? event.key === "ArrowUp"
+                        ? options.length - 1
+                        : 0
+                      : (current +
+                          (event.key === "ArrowUp" ? -1 : 1) +
+                          options.length) %
+                        options.length;
+              closeOverlayFilterMenus(definition.key);
+              menu.hidden = false;
+              trigger.setAttribute("aria-expanded", "true");
+              options.forEach((option, index) => {
+                const active = index === next;
+                option.classList.toggle("is-highlighted", active);
+                if (active && option.id) {
+                  trigger.setAttribute("aria-activedescendant", option.id);
+                }
+              });
+              event.preventDefault();
+            } else if (!menu.hidden && ["Enter", " "].includes(event.key)) {
+              const highlighted = menu.querySelector(".is-highlighted");
+              if (highlighted) {
+                highlighted.click();
+                event.preventDefault();
+              }
+            }
+          });
+          group.append(trigger, menu);
+          toolbar.appendChild(group);
+          overlayFilterControls.set(definition.key, {
+            trigger,
+            label,
+            value,
+            menu,
+          });
+        }
+        document.addEventListener("pointerdown", (event) => {
+          if (!toolbar.contains(event.target)) closeOverlayFilterMenus();
+        });
+        updateOverlayFilterControls();
+      }
+
+      function readOverlayAchTableStore(key) {
+        try {
+          return localStorage.getItem(key);
+        } catch {
+          return null;
+        }
+      }
+
+      function writeOverlayAchTableStore(key, value) {
+        try {
+          localStorage.setItem(key, value);
+        } catch {}
+      }
+
+      function normalizeOverlayAchievementTableStatus(status) {
+        return OVERLAY_ACH_TABLE_STATUS_SEQUENCE.includes(status)
+          ? status
+          : "all";
+      }
+
+      function normalizeOverlayAchievementTableSort(sortState) {
+        return OVERLAY_ACH_TABLE_SORT_SEQUENCE.includes(sortState)
+          ? sortState
+          : "off";
+      }
+
+      function normalizeOverlayAchievementTableState(payload) {
+        if (!payload || typeof payload !== "object") return null;
+        return {
+          status: normalizeOverlayAchievementTableStatus(
+            String(payload.status || "")
+              .trim()
+              .toLowerCase(),
+          ),
+          nameSort: normalizeOverlayAchievementTableSort(
+            String(payload.nameSort || "")
+              .trim()
+              .toLowerCase(),
+          ),
+          timeSort: normalizeOverlayAchievementTableSort(
+            String(payload.timeSort || "")
+              .trim()
+              .toLowerCase(),
+          ),
+          raritySort: normalizeOverlayAchievementTableSort(
+            String(payload.raritySort || "")
+              .trim()
+              .toLowerCase(),
+          ),
+        };
+      }
+
+      function hydrateOverlayAchievementTableViewStateFromStorage() {
+        const stored = normalizeOverlayAchievementTableState({
+          status: readOverlayAchTableStore(OVERLAY_ACH_TABLE_STORE.status),
+          nameSort: readOverlayAchTableStore(OVERLAY_ACH_TABLE_STORE.nameSort),
+          timeSort: readOverlayAchTableStore(OVERLAY_ACH_TABLE_STORE.timeSort),
+          raritySort: readOverlayAchTableStore(
+            OVERLAY_ACH_TABLE_STORE.raritySort,
+          ),
+        });
+        if (!stored) return;
+        overlayAchievementTableViewState.status = stored.status;
+        overlayAchievementTableViewState.nameSort = stored.nameSort;
+        overlayAchievementTableViewState.timeSort = stored.timeSort;
+        overlayAchievementTableViewState.raritySort = stored.raritySort;
+      }
+
+      function persistOverlayAchievementTableViewStateToStorage() {
+        writeOverlayAchTableStore(
+          OVERLAY_ACH_TABLE_STORE.status,
+          overlayAchievementTableViewState.status,
+        );
+        writeOverlayAchTableStore(
+          OVERLAY_ACH_TABLE_STORE.nameSort,
+          overlayAchievementTableViewState.nameSort,
+        );
+        writeOverlayAchTableStore(
+          OVERLAY_ACH_TABLE_STORE.timeSort,
+          overlayAchievementTableViewState.timeSort,
+        );
+        writeOverlayAchTableStore(
+          OVERLAY_ACH_TABLE_STORE.raritySort,
+          overlayAchievementTableViewState.raritySort,
+        );
+      }
+
+      let overlayBackgroundRevision = 0;
+      function applyOverlayBackgroundTransparency(value) {
+        const transparency = window.OverlayOpacity.normalizeTransparency(value);
+        document.documentElement.style.setProperty("--overlay-background-opacity", `${100 - transparency}%`);
+      }
+      async function loadOverlayPrefs() {
+        if (overlayPrefsLoaded && overlayPrefs) return overlayPrefs;
+        const backgroundRevision = overlayBackgroundRevision;
+        try {
+          await loadOverlayThemes();
+          overlayPrefs = await window.api.loadPreferences?.();
+          if (backgroundRevision === overlayBackgroundRevision) applyOverlayBackgroundTransparency(overlayPrefs?.overlayBackgroundTransparency);
+          applyAppTheme(overlayPrefs?.appTheme);
+          overlayPrefsLoaded = true;
+        } catch (e) {
+          overlayPrefs = null;
+          overlayPrefsLoaded = false;
+          applyAppTheme(null);
+        }
+        return overlayPrefs || {};
+      }
+      loadOverlayPrefs().catch(() => {});
+
+      let currentConfigName = null;
+      let currentDataHash = null;
+      let isLoading = false;
+      let pendingConfigName = null;
+      let overlayLoadGeneration = 0;
+      let pendingNotificationNavigation = null;
+      const NOTIFICATION_NAVIGATION_TARGET_TIMEOUT_MS = 10000;
+      let notificationNavigationTargetTimer = null;
+      let pendingVisibilityAckPayload = null;
+      const overlayAchievementActions = window.createOverlayAchievementActions({
+        api: window.api,
+        list: document.getElementById("achievements-list"),
+        t: tUi,
+        closeFilters: closeOverlayFilterMenus,
+        reload: async (name) => {
+          currentDataHash = null;
+          await loadAchievements(name);
+        },
+      });
+      const achievementPinsView = window.createAchievementPinsView({
+        api: window.api, getConfig: () => currentConfigName,
+        rows: () => [...document.querySelectorAll(".achievement-item[data-achievement-name]")],
+        sort: () => applyOverlayAchievementViewState(), t: tUi,
+      });
+
+      let ackFrame = 0;
+      window.addEventListener("pagehide", () => cancelAnimationFrame(ackFrame), { once: true });
+      function dispatchOverlayVisibilityAck(payload, reason = "immediate") {
+        if (!payload) return;
+        const ackPayload = {
+          ...payload,
+          cssHidden: document.body.classList.contains("overlay-hidden"),
+          documentHidden: !!document.hidden,
+          reason,
+        };
+        cancelAnimationFrame(ackFrame);
+        ackFrame = requestAnimationFrame(() => {
+          ackFrame = 0;
+          try {
+            window.api?.overlayVisibilityAck?.(ackPayload);
+          } catch {}
+        });
+      }
+
+      function flushOverlayVisibilityAck(reason = "flush") {
+        if (!pendingVisibilityAckPayload) return;
+        if (pendingVisibilityAckPayload.visible && isLoading) return;
+        const payload = pendingVisibilityAckPayload;
+        pendingVisibilityAckPayload = null;
+        dispatchOverlayVisibilityAck(payload, reason);
+      }
+
+      function getAppIconUrl() {
+        const q = new URLSearchParams(location.search).get("icon");
+        return q ? decodeURIComponent(q) : "";
+      }
+      function resolveAchievementIcon(imgEl, cfgPath, rel) {
+        const FALLBACK = getAppIconUrl();
+        const r = String(rel || "");
+        const base = r.split(/[\\/]/).pop();
+
+        const candidates = []
+          .concat(r ? [`${cfgPath}\\${r}`] : [])
+          .concat([
+            `${cfgPath}\\achievement_images\\${base}`,
+            `${cfgPath}\\steam_settings\\achievement_images\\${base}`,
+            `${cfgPath}\\img\\${base}`,
+            `${cfgPath}\\images\\${base}`,
+          ])
+          .filter((v, i, a) => v && a.indexOf(v) === i)
+          .map((p) => window.api?.toMediaUrl ? window.api.toMediaUrl(p) : p);
+
+        let i = 0;
+        const tryNext = () => {
+          if (i >= candidates.length) {
+            imgEl.onerror = null;
+            if (FALLBACK) {
+              imgEl.src = FALLBACK;
+            } else {
+              imgEl.removeAttribute("src");
+            }
+            return;
+          }
+          imgEl.onerror = () => {
+            i++;
+            tryNext();
+          };
+          imgEl.src = candidates[i];
+        };
+        tryNext();
+      }
+
+      async function applyOverlayLanguage() {
+        const prefs = await loadOverlayPrefs();
+        const lang = prefs?.uiLanguage || prefs?.language || "english";
+        overlayUiLang = String(lang || "english");
+        if (
+          window.i18nUi &&
+          typeof window.i18nUi.setUiLanguage === "function"
+        ) {
+          await window.i18nUi.setUiLanguage(overlayUiLang);
+        }
+        updateOverlayFilterControls();
+      }
+
+      function getSafeLocalizedText(input, lang = "english") {
+        const hiddenFallback = tUi("overlay.hiddenFallback", "Hidden");
+        if (!input) return hiddenFallback;
+        if (typeof input === "string") return input.trim() || hiddenFallback;
+        if (typeof input === "object") {
+          const requestedLang = String(lang || "english").trim();
+          const requestedLower = requestedLang.toLowerCase();
+          if (
+            requestedLang &&
+            typeof input[requestedLang] === "string" &&
+            input[requestedLang].trim() !== ""
+          ) {
+            return input[requestedLang];
+          }
+          const caseInsensitiveKey = Object.keys(input).find((key) => {
+            return (
+              String(key || "").toLowerCase() === requestedLower &&
+              typeof input[key] === "string" &&
+              input[key].trim() !== ""
+            );
+          });
+          if (caseInsensitiveKey) {
+            return input[caseInsensitiveKey];
+          }
+          return (
+            input.english ||
+            Object.values(input).find(
+              (v) => typeof v === "string" && v.trim() !== "",
+            ) ||
+            hiddenFallback
+          );
+        }
+        return hiddenFallback;
+      }
+
+      function getEffectiveAchievementProgress(saved) {
+        const isEarned = saved?.earned === true || saved?.earned === 1;
+        const rawProgress = Number(saved?.progress);
+        const rawMax = Number(saved?.max_progress);
+        const hasProgress = Number.isFinite(rawProgress);
+        const hasMax = Number.isFinite(rawMax) && rawMax > 0;
+
+        if (!hasProgress || !hasMax) {
+          return {
+            show: false,
+            progress: null,
+            max: hasMax ? rawMax : null,
+            percent: null,
+          };
+        }
+
+        if (isEarned) {
+          return {
+            show: true,
+            progress: rawMax,
+            max: rawMax,
+            percent: 100,
+          };
+        }
+
+        return {
+          show: true,
+          progress: rawProgress,
+          max: rawMax,
+          percent: Math.max(
+            0,
+            Math.min(100, Math.round((rawProgress / rawMax) * 100)),
+          ),
+        };
+      }
+
+      function normalizeEarnedTime(raw) {
+        const t = Number(raw);
+        if (!Number.isFinite(t) || t <= 0) return 0;
+        const ms = String(Math.trunc(t)).length === 10 ? t * 1000 : t;
+        return ms >= 946684800000 ? ms : 0;
+      }
+
+      function formatTimestamp(timestamp) {
+        const ms = normalizeEarnedTime(timestamp);
+        if (!ms) return tUi("overlay.notAvailable", "N/A");
+        const d = new Date(ms);
+        return isNaN(d)
+          ? tUi("overlay.notAvailable", "N/A")
+          : d.toLocaleString(undefined, {
+              year: "2-digit",
+              month: "2-digit",
+              day: "2-digit",
+              hour: "2-digit",
+              minute: "2-digit",
+            });
+      }
+
+      function computeAchievementsHash(achievements, saved, lang) {
+        return achievements
+          .map((ach) => {
+            const name = ach.name;
+            const display = getSafeLocalizedText(ach.displayName, lang);
+            const rarity =
+              ach?.rarityPct ??
+              ach?.rarity_percent ??
+              ach?.unlockRate ??
+              ach?.unlock_rate ??
+              ach?.globalPercent ??
+              ach?.global_percent ??
+              ach?.percent ??
+              (typeof ach?.rarity === "object"
+                ? (ach?.rarity?.pct ??
+                  ach?.rarity?.percent ??
+                  ach?.rarity?.value ??
+                  "")
+                : (ach?.rarity ?? ""));
+            const trophyType = formatTrophyTypeAsRarity(
+              ach?.trophyType || ach?.trophy_type,
+            );
+            const savedData = saved?.achievements?.[name] || {};
+            const earned = savedData.earned ? "1" : "0";
+            const progress = savedData.progress ?? "";
+            const max = savedData.max_progress ?? "";
+            return `${name}-${display}-${rarity}-${trophyType}-${earned}-${progress}-${max}-${savedData.manual === true}-${savedData.earned_time || ""}`;
+          })
+          .join("|");
+      }
+
+      function parseRarityPercent(raw) {
+        if (raw === null || raw === undefined) return null;
+        if (typeof raw === "number" && Number.isFinite(raw)) {
+          return Math.min(100, Math.max(0, raw));
+        }
+        if (typeof raw === "string") {
+          const normalized = raw.replace(",", ".").trim();
+          if (!normalized) return null;
+          const m = normalized.match(/-?\d+(?:\.\d+)?/);
+          if (!m) return null;
+          const n = Number(m[0]);
+          if (!Number.isFinite(n)) return null;
+          return Math.min(100, Math.max(0, n));
+        }
+        return null;
+      }
+
+      function resolveRarityPercent(achievement) {
+        const rarityObj = achievement?.rarity;
+        if (rarityObj && typeof rarityObj === "object") {
+          const nested =
+            parseRarityPercent(rarityObj.pct) ??
+            parseRarityPercent(rarityObj.percent) ??
+            parseRarityPercent(rarityObj.value);
+          if (nested !== null) return nested;
+        }
+        const candidates = [
+          achievement?.rarityPct,
+          achievement?.rarity_percent,
+          achievement?.unlockRate,
+          achievement?.unlock_rate,
+          achievement?.globalPercent,
+          achievement?.global_percent,
+          achievement?.percent,
+          typeof achievement?.rarity === "number" ||
+          typeof achievement?.rarity === "string"
+            ? achievement.rarity
+            : null,
+        ];
+        for (const candidate of candidates) {
+          const parsed = parseRarityPercent(candidate);
+          if (parsed !== null) return parsed;
+        }
+        return null;
+      }
+
+      function mapTrophyTypeToRaritySortValue(rawType) {
+        const normalized = String(rawType || "")
+          .trim()
+          .toLowerCase();
+        if (!normalized || normalized === "unknown") return null;
+        if (normalized === "p" || normalized === "platinum") return 0;
+        if (normalized === "g" || normalized === "gold") return 1;
+        if (normalized === "s" || normalized === "silver") return 2;
+        if (normalized === "b" || normalized === "bronze") return 3;
+        return null;
+      }
+
+      function resolveRaritySortValue(
+        achievement,
+        { useTrophyTypeRaritySortFallback = false } = {},
+      ) {
+        const rarityPercent = resolveRarityPercent(achievement);
+        if (rarityPercent !== null) return rarityPercent;
+        if (!useTrophyTypeRaritySortFallback) return null;
+        return mapTrophyTypeToRaritySortValue(
+          achievement?.trophyType || achievement?.trophy_type,
+        );
+      }
+
+      function resolveTrophyModeDisplayTier(
+        achievement,
+        { useNativeTrophyType = false } = {},
+      ) {
+        if (
+          mapTrophyTypeToRaritySortValue(
+            achievement?.trophyType || achievement?.trophy_type,
+          ) === 0
+        )
+          return "platinum";
+        if (useNativeTrophyType) {
+          const nativeTier = formatTrophyTypeAsRarity(
+            achievement?.trophyType || achievement?.trophy_type,
+          ).toLowerCase();
+          if (["bronze", "silver", "gold", "platinum"].includes(nativeTier)) {
+            return nativeTier;
+          }
+        }
+        return TrophyMode.resolveTrophyModeTier({
+          rarityPct: resolveRarityPercent(achievement),
+          ...TrophyMode.normalizeTrophyModeThresholds(overlayPrefs),
+        }).tier;
+      }
+
+      function getTrophyModeTierLabel(tier) {
+        const labels = {
+          gold: ["trophyTier.gold", "Gold"],
+          silver: ["trophyTier.silver", "Silver"],
+          bronze: ["trophyTier.bronze", "Bronze"],
+        };
+        const entry = labels[tier];
+        return entry ? tUi(entry[0], entry[1]) : "";
+      }
+
+      function resolveRarityGlowTierClass(
+        achievement,
+        { trophyModeEnabled = false, useNativeTrophyType = false } = {},
+      ) {
+        if (
+          mapTrophyTypeToRaritySortValue(
+            achievement?.trophyType || achievement?.trophy_type,
+          ) === 0
+        ) {
+          return "rarity-tier-platinum";
+        }
+        if (trophyModeEnabled) {
+          const tier = resolveTrophyModeDisplayTier(achievement, {
+            useNativeTrophyType,
+          });
+          return `rarity-tier-${tier}`;
+        }
+        const rarityPct = resolveRarityPercent(achievement);
+        if (rarityPct === null) return "";
+        if (rarityPct <= 1) return "rarity-tier-gold";
+        if (rarityPct <= 5) return "rarity-tier-silver";
+        if (rarityPct <= 10) return "rarity-tier-bronze";
+        return "";
+      }
+
+      function formatTrophyTypeAsRarity(rawType) {
+        const normalized = String(rawType || "")
+          .trim()
+          .toLowerCase();
+        if (!normalized || normalized === "unknown") return "";
+        if (normalized === "p" || normalized === "platinum") return "Platinum";
+        if (normalized === "g" || normalized === "gold") return "Gold";
+        if (normalized === "s" || normalized === "silver") return "Silver";
+        if (normalized === "b" || normalized === "bronze") return "Bronze";
+        return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+      }
+
+      function formatRarityPercent(
+        achievement,
+        { includeNativeTrophyType = true } = {},
+      ) {
+        const rarityPct = resolveRarityPercent(achievement);
+        const trophyType = includeNativeTrophyType
+          ? formatTrophyTypeAsRarity(
+              achievement?.trophyType || achievement?.trophy_type,
+            )
+          : "";
+        if (rarityPct !== null) {
+          const rounded = Number.isInteger(rarityPct)
+            ? String(rarityPct)
+            : String(rarityPct.toFixed(2)).replace(/\.?0+$/, "");
+          if (trophyType) return `${trophyType} · ${rounded}%`;
+          return `${rounded}%`;
+        }
+        if (trophyType) return trophyType;
+        return "N/A";
+      }
+
+      function getOverlayAchievementItemDefaultIndex(item) {
+        const n = Number(item?.dataset?.defaultIndex);
+        return Number.isFinite(n) ? n : 0;
+      }
+
+      function getOverlayAchievementItemNumericValue(item, key) {
+        const raw = item?.dataset?.[key];
+        if (raw === undefined || raw === null || raw === "") return null;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : null;
+      }
+
+      function compareNullableOverlayAchievementValues(
+        a,
+        b,
+        direction = "asc",
+      ) {
+        if (a === null && b === null) return 0;
+        if (a === null) return 1;
+        if (b === null) return -1;
+        return direction === "desc" ? b - a : a - b;
+      }
+
+      function compareOverlayAchievementItemsByCurrentSort(itemA, itemB) {
+        const pinOrder = Number(itemB?.dataset?.pinned === "1") - Number(itemA?.dataset?.pinned === "1");
+        if (pinOrder) return pinOrder;
+        const fallback =
+          getOverlayAchievementItemDefaultIndex(itemA) -
+          getOverlayAchievementItemDefaultIndex(itemB);
+
+        if (overlayAchievementTableViewState.nameSort !== "off") {
+          const aName = String(itemA?.dataset?.sortName || "");
+          const bName = String(itemB?.dataset?.sortName || "");
+          const cmp = aName.localeCompare(bName, undefined, {
+            sensitivity: "base",
+          });
+          if (cmp !== 0) {
+            return overlayAchievementTableViewState.nameSort === "desc"
+              ? -cmp
+              : cmp;
+          }
+          return fallback;
+        }
+
+        if (overlayAchievementTableViewState.timeSort !== "off") {
+          const aValue = getOverlayAchievementItemNumericValue(
+            itemA,
+            "sortEarnedTime",
+          );
+          const bValue = getOverlayAchievementItemNumericValue(
+            itemB,
+            "sortEarnedTime",
+          );
+          const cmp = compareNullableOverlayAchievementValues(
+            aValue,
+            bValue,
+            overlayAchievementTableViewState.timeSort,
+          );
+          if (cmp !== 0) return cmp;
+          return fallback;
+        }
+
+        if (overlayAchievementTableViewState.raritySort !== "off") {
+          const aPlatinum = itemA?.dataset?.platinum === "1";
+          const bPlatinum = itemB?.dataset?.platinum === "1";
+          if (aPlatinum || bPlatinum) {
+            return (
+              AchievementOrder.comparePlatinumRarity(
+                aPlatinum,
+                bPlatinum,
+                overlayAchievementTableViewState.raritySort,
+              ) || fallback
+            );
+          }
+          const aValue = getOverlayAchievementItemNumericValue(
+            itemA,
+            "sortRarity",
+          );
+          const bValue = getOverlayAchievementItemNumericValue(
+            itemB,
+            "sortRarity",
+          );
+          const cmp = compareNullableOverlayAchievementValues(
+            aValue,
+            bValue,
+            overlayAchievementTableViewState.raritySort,
+          );
+          if (cmp !== 0) return cmp;
+          return fallback;
+        }
+
+        return fallback;
+      }
+
+      function applyOverlayAchievementViewState() {
+        const achievementsList = document.getElementById("achievements-list");
+        if (!achievementsList) return;
+        const items = Array.from(
+          achievementsList.querySelectorAll("li.achievement-item"),
+        );
+        updateOverlayFilterControls();
+        const filteredEmpty = document.getElementById("overlayFilterEmpty");
+        filteredEmpty.hidden = true;
+        if (!items.length) return;
+
+        items.sort(compareOverlayAchievementItemsByCurrentSort);
+        const frag = document.createDocumentFragment();
+        items.forEach((item) => frag.appendChild(item));
+        achievementsList.appendChild(frag);
+
+        let visibleCount = 0;
+        items.forEach((item) => {
+          const isUnlocked = item?.dataset?.sortUnlocked === "1";
+          const statusMatches =
+            overlayAchievementTableViewState.status === "all" ||
+            (overlayAchievementTableViewState.status === "locked" &&
+              !isUnlocked) ||
+            (overlayAchievementTableViewState.status === "unlocked" &&
+              isUnlocked);
+          item.style.display = statusMatches ? "" : "none";
+          if (statusMatches) visibleCount += 1;
+        });
+        filteredEmpty.hidden =
+          visibleCount > 0 || achievementsList.style.display === "none";
+      }
+
+      function clearNotificationNavigationTarget() {
+        if (notificationNavigationTargetTimer) {
+          clearTimeout(notificationNavigationTargetTimer);
+          notificationNavigationTargetTimer = null;
+        }
+        document
+          .querySelectorAll(
+            "#achievements-list .notification-navigation-target",
+          )
+          .forEach((item) =>
+            item.classList.remove("notification-navigation-target"),
+          );
+      }
+
+      function reportNotificationNavigationResult(
+        pending,
+        success,
+        reason = "",
+      ) {
+        if (!pending) return;
+        try {
+          window.api?.overlayNavigationResult?.({
+            requestId: String(pending.requestId || ""),
+            success: success === true,
+            reason: String(reason || ""),
+            configName: String(pending.configName || currentConfigName || ""),
+            achievementId: String(pending.achievementId || ""),
+          });
+        } catch {}
+      }
+
+      function flushPendingNotificationNavigation() {
+        const pending = pendingNotificationNavigation;
+        if (!pending || isLoading) return false;
+        if (
+          String(pending.configName || "") !== String(currentConfigName || "")
+        ) {
+          // On the first presentation the navigation IPC can arrive as soon as
+          // this renderer declares itself ready, just before main sends the
+          // initial config. Keep the route pending; loadAchievements() flushes
+          // it after that config and its rows are ready.
+          window.api?.logOverlayEvent?.(
+            "debug",
+            "notification-navigation:overlay-renderer-waiting",
+            {
+              reason: "config-not-ready",
+              currentConfig: currentConfigName || null,
+              notificationConfig: pending.configName || null,
+            },
+          );
+          return false;
+        }
+        const achievementId = String(pending.achievementId || "").trim();
+        const item = Array.from(
+          document.querySelectorAll("#achievements-list li.achievement-item"),
+        ).find(
+          (candidate) =>
+            String(candidate?.dataset?.achievementName || "") === achievementId,
+        );
+        pendingNotificationNavigation = null;
+        if (!item || item.style.display === "none") {
+          reportNotificationNavigationResult(
+            pending,
+            false,
+            item ? "achievement-filtered" : "achievement-not-found",
+          );
+          window.api?.logOverlayEvent?.(
+            "info",
+            "notification-navigation:overlay-renderer-failed",
+            {
+              reason: item ? "achievement-filtered" : "achievement-not-found",
+              configName: currentConfigName || null,
+              achievementId,
+            },
+          );
+          return false;
+        }
+        clearNotificationNavigationTarget();
+        item.classList.add("notification-navigation-target");
+        notificationNavigationTargetTimer = setTimeout(() => {
+          clearNotificationNavigationTarget();
+        }, NOTIFICATION_NAVIGATION_TARGET_TIMEOUT_MS);
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            try {
+              item.scrollIntoView({
+                behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth",
+                block: "center",
+                inline: "nearest",
+              });
+            } catch {}
+          });
+        });
+        window.api?.logOverlayEvent?.(
+          "info",
+          "notification-navigation:overlay-renderer-complete",
+          {
+            configName: currentConfigName || null,
+            achievementId,
+          },
+        );
+        reportNotificationNavigationResult(pending, true);
+        return true;
+      }
+
+      function applyOverlayAchievementTableViewState(payload) {
+        const normalized = normalizeOverlayAchievementTableState(payload);
+        if (!normalized) return;
+        overlayViewStateVersion += 1;
+        overlayAchievementTableViewState.status = normalized.status;
+        overlayAchievementTableViewState.nameSort = normalized.nameSort;
+        overlayAchievementTableViewState.timeSort = normalized.timeSort;
+        overlayAchievementTableViewState.raritySort = normalized.raritySort;
+        persistOverlayAchievementTableViewStateToStorage();
+        applyOverlayAchievementViewState();
+      }
+
+      hydrateOverlayAchievementTableViewStateFromStorage();
+      setupOverlayFilterControls();
+
+      function updateStats(achievements, savedData) {
+        achievements = achievements.filter(
+          (achievement) => achievement.synthetic_platinum !== true,
+        );
+        const total = achievements.length;
+        const unlocked = achievements.reduce((count, ach) => {
+          const saved = savedData?.achievements?.[ach.name];
+          return count + (saved?.earned ? 1 : 0);
+        }, 0);
+
+        const percentage = total > 0 ? Math.round((unlocked / total) * 100) : 0;
+        const fillEl = document.getElementById("progress-fill");
+        if (!fillEl) return;
+
+        if (percentage === 0) {
+          const prevTransition = fillEl.style.transition;
+          fillEl.style.transition = "none";
+          fillEl.style.width = "0%";
+          void fillEl.offsetWidth;
+          requestAnimationFrame(() => {
+            fillEl.style.transition = prevTransition;
+          });
+        } else {
+          fillEl.style.width = `${percentage}%`;
+        }
+
+        document
+          .getElementById("achievement-count")
+          .querySelector(".value").textContent = `${unlocked}/${total}`;
+        document.getElementById("completion-percentage").textContent =
+          `${percentage}%`;
+      }
+
+      async function loadAchievements(configName) {
+        const achievementsList = document.getElementById("achievements-list");
+        const emptyState = document.getElementById("empty-state");
+
+        if (!configName) return;
+
+        if (isLoading) {
+          pendingConfigName = configName;
+          return;
+        }
+        isLoading = true;
+        pendingConfigName = null;
+        const loadGeneration = overlayLoadGeneration;
+        const isStale = () => loadGeneration !== overlayLoadGeneration ||
+          currentConfigName !== configName ||
+          (pendingConfigName && pendingConfigName !== configName);
+
+        try {
+          await applyOverlayLanguage();
+          if (isStale()) return;
+          const configMeta = await window.api.getConfigByName?.(configName);
+          if (isStale()) return;
+          const platformForRaritySort = String(configMeta?.platform || "")
+            .trim()
+            .toLowerCase();
+          const useTrophyTypeRaritySortFallback =
+            platformForRaritySort === "rpcs3" ||
+            platformForRaritySort === "shadps4" ||
+            platformForRaritySort === "ps3recomp" ||
+            platformForRaritySort === "ps4recomp" ||
+            platformForRaritySort === "kytyps5";
+          const achievementsDataObj = await window.api.loadAchievementData(
+            configName,
+            {
+              includeRarity: true,
+            },
+          );
+          if (isStale()) return;
+          const savedAchievementsObj =
+            await window.api.loadSavedAchievements(configName);
+          if (isStale()) return;
+          const lang = overlayLang;
+          const prefs = await loadOverlayPrefs();
+          if (isStale()) return;
+          const trophyModeEnabled = prefs?.trophyModeEnabled === true;
+
+          if (!Array.isArray(achievementsDataObj.achievements)) {
+            emptyState.style.display = "flex";
+            achievementsList.style.display = "none";
+            updateOverlayFilterControls();
+            document.getElementById("overlayFilterEmpty").hidden = true;
+            updateStats([], null);
+            document.body.classList.add("overlay-compact");
+            currentConfigName = configName;
+            currentDataHash = null;
+            overlayAchievementActions.setData(configName, {});
+            return;
+          }
+
+          const newHash = computeAchievementsHash(
+            achievementsDataObj.achievements,
+            savedAchievementsObj,
+            lang,
+          );
+          const isSameConfig = currentConfigName === configName;
+          const isSameHash = currentDataHash === newHash;
+          if (isSameConfig && isSameHash) {
+            if (achievementPinsView.setData(configName, savedAchievementsObj?.achievementPins)) achievementPinsView.refresh();
+            flushPendingNotificationNavigation();
+            return;
+          }
+
+          emptyState.style.display = "none";
+          achievementsList.style.display = "block";
+          achievementsList.replaceChildren();
+          document.body.classList.remove("overlay-compact");
+
+          const uniqueAchievements = new Set();
+          const achievements = [];
+
+          achievementsDataObj.achievements.forEach((achievement) => {
+            if (!achievement.name || uniqueAchievements.has(achievement.name))
+              return;
+            uniqueAchievements.add(achievement.name);
+            achievements.push(achievement);
+          });
+
+          // Update stats
+          updateStats(achievements, savedAchievementsObj);
+
+          // Same source-order Platinum and unlocked/locked grouping as the table.
+          achievements.sort((a, b) => {
+            const aUnlocked = savedAchievementsObj?.achievements?.[a.name]
+              ?.earned
+              ? 1
+              : 0;
+            const bUnlocked = savedAchievementsObj?.achievements?.[b.name]
+              ?.earned
+              ? 1
+              : 0;
+            return AchievementOrder.compareDefaultOrder(
+              a,
+              b,
+              aUnlocked,
+              bUnlocked,
+            );
+          });
+
+          let defaultItemIndex = 0;
+          achievements.forEach((achievement) => {
+            const displayName = getSafeLocalizedText(
+              achievement.displayName,
+              lang,
+            );
+            const description = getSafeLocalizedText(
+              achievement.description,
+              lang,
+            );
+            const iconGray = achievement.icon_gray || achievement.icongray;
+            const icon = achievement.icon || iconGray;
+            const isHidden = Number(achievement.hidden) === 1;
+
+            let statusHTML = `<div class="status-locked">${faWithFallback(
+              "fas fa-lock",
+              "🔒",
+            )} ${tUi("overlay.statusLocked", "Locked")}</div>`;
+            let earnedTimeHTML = "";
+            let progressHTML = "";
+            const trophyModeTier = trophyModeEnabled
+              ? resolveTrophyModeDisplayTier(achievement, {
+                  useNativeTrophyType: useTrophyTypeRaritySortFallback,
+                })
+              : "";
+            const hasNativeTrophyType =
+              (useTrophyTypeRaritySortFallback ||
+                mapTrophyTypeToRaritySortValue(
+                  achievement?.trophyType || achievement?.trophy_type,
+                ) === 0) &&
+              mapTrophyTypeToRaritySortValue(
+                achievement?.trophyType || achievement?.trophy_type,
+              ) !== null;
+            const trophyModeLabel =
+              trophyModeEnabled && !hasNativeTrophyType
+                ? getTrophyModeTierLabel(trophyModeTier)
+                : "";
+            const rarityText = formatRarityPercent(achievement, {
+              includeNativeTrophyType:
+                !trophyModeEnabled || hasNativeTrophyType,
+            });
+            const trophyModeHTML = trophyModeLabel
+              ? `${resolveRarityPercent(achievement) !== null ? `${rarityText} - ` : ""}<span class="trophy-tier-label trophy-tier-${trophyModeTier}">${trophyModeLabel}</span>`
+              : "";
+            const nativeTrophyTier = hasNativeTrophyType
+              ? resolveTrophyModeDisplayTier(achievement, {
+                  useNativeTrophyType: true,
+                })
+              : "";
+            const nativeTrophyHTML = hasNativeTrophyType
+              ? `<span class="trophy-tier-label trophy-tier-${nativeTrophyTier}">${rarityText}</span>`
+              : rarityText;
+            const rarityHTML = `<div class="achievement-rarity">${trophyModeHTML || nativeTrophyHTML}</div>`;
+            const saved =
+              savedAchievementsObj?.achievements?.[achievement.name];
+            const isUnlocked = !!saved?.earned;
+            const rel = isUnlocked ? icon : iconGray;
+            const showHidden = prefs?.showHiddenDescription === true;
+            const effectiveProgress = getEffectiveAchievementProgress(saved);
+            const isDescriptionMasked = isHidden && !isUnlocked && !showHidden;
+            const hiddenLabel = tUi("overlay.hiddenFallback", "Hidden");
+            const hasDescription =
+              typeof achievement.description === "string"
+                ? achievement.description.trim().length > 0
+                : achievement.description &&
+                  typeof achievement.description === "object" &&
+                  Object.values(achievement.description).some(
+                    (value) =>
+                      typeof value === "string" && value.trim().length > 0,
+                  );
+            const descText = isDescriptionMasked ? hiddenLabel : description;
+            const rarityPercentValue = resolveRarityPercent(achievement);
+
+            if (saved?.earned) {
+              statusHTML = `<div class="status-unlocked">${faWithFallback(
+                "fas fa-unlock",
+                "🔓",
+              )} ${tUi("overlay.statusUnlocked", "Unlocked")}</div>`;
+              earnedTimeHTML = `<div class="achievement-time">${formatTimestamp(
+                saved.earned_time,
+              )}</div>`;
+            }
+
+            if (effectiveProgress.show) {
+              progressHTML = `
+                    <div class="achievement-progress">
+                    ${tUi("overlay.progressLabel", "Progress")}: ${effectiveProgress.progress} / ${effectiveProgress.max}
+                    <div class="achievement-progress-meter">
+                    <div class="progress-bar">
+                        <div class="progress-fill" style="width: ${effectiveProgress.percent}%;"></div>
+                    </div>
+                    <span class="achievement-progress-percent">${effectiveProgress.percent}%</span>
+                    </div>
+                    </div>`;
+            }
+
+            const listItem = document.createElement("li");
+            listItem.className = "achievement-item";
+            listItem.dataset.achievementName = String(achievement.name);
+            listItem.dataset.platinum = AchievementOrder.isPlatinum(achievement)
+              ? "1"
+              : "0";
+            const rarityGlowTierClass = resolveRarityGlowTierClass(
+              achievement,
+              {
+                trophyModeEnabled,
+                useNativeTrophyType: useTrophyTypeRaritySortFallback,
+              },
+            );
+            listItem.dataset.defaultIndex = String(defaultItemIndex++);
+            listItem.dataset.sortName = String(
+              displayName || achievement.name || "",
+            )
+              .trim()
+              .replace(/\s+/g, " ")
+              .toLowerCase();
+            listItem.dataset.sortUnlocked = isUnlocked ? "1" : "0";
+            const earnedTimeValue = Number(saved?.earned_time);
+            listItem.dataset.sortEarnedTime =
+              Number.isFinite(earnedTimeValue) && earnedTimeValue > 0
+                ? String(earnedTimeValue)
+                : "";
+            const raritySortValue = resolveRaritySortValue(achievement, {
+              useTrophyTypeRaritySortFallback,
+            });
+            listItem.dataset.sortRarity =
+              raritySortValue === null ? "" : String(raritySortValue);
+            listItem.innerHTML = `
+          <img class="achievement-icon" alt="Icon">
+            <div class="achievement-info">
+              <div class="achievement-name"></div>
+            <div class="achievement-description"></div>
+            ${progressHTML}
+          </div>
+          <div class="achievement-status">
+            ${statusHTML}
+            ${earnedTimeHTML}
+            ${rarityHTML}
+          </div>
+        `;
+            const nameEl = listItem.querySelector(".achievement-name");
+            if (nameEl) nameEl.textContent = displayName;
+            const descriptionEl = listItem.querySelector(
+              ".achievement-description",
+            );
+            if (isDescriptionMasked && hasDescription) {
+              const toggle = document.createElement("button");
+              toggle.type = "button";
+              toggle.className = "hidden-description-toggle";
+              toggle.textContent = hiddenLabel;
+              toggle.setAttribute("aria-pressed", "false");
+              toggle.addEventListener("click", () => {
+                const revealed = toggle.getAttribute("aria-pressed") === "true";
+                toggle.setAttribute(
+                  "aria-pressed",
+                  revealed ? "false" : "true",
+                );
+                toggle.textContent = revealed ? hiddenLabel : description;
+              });
+              descriptionEl.appendChild(toggle);
+            } else {
+              descriptionEl.textContent = descText;
+            }
+            achievementsList.appendChild(listItem);
+
+            const imgEl = listItem.querySelector("img.achievement-icon");
+            if (imgEl && rarityGlowTierClass) {
+              imgEl.classList.add(rarityGlowTierClass);
+            }
+            resolveAchievementIcon(imgEl, achievementsDataObj.config_path, rel);
+          });
+          achievementPinsView.setData(configName, savedAchievementsObj?.achievementPins);
+          applyOverlayAchievementViewState();
+
+          currentConfigName = configName;
+          currentDataHash = newHash;
+          overlayAchievementActions.setData(
+            configName,
+            savedAchievementsObj?.achievements,
+          );
+          flushPendingNotificationNavigation();
+        } finally {
+          isLoading = false;
+          const next = pendingConfigName;
+          pendingConfigName = null;
+          if (next) {
+            loadAchievements(next);
+          } else {
+            flushPendingNotificationNavigation();
+            flushOverlayVisibilityAck("loadAchievements:finally");
+          }
+        }
+      }
+
+      window.api.onSetLanguage((payload) => {
+        let contentLanguageChanged = false;
+        let uiLanguageChanged = false;
+        if (payload && typeof payload === "object") {
+          if (payload.language) {
+            const nextOverlayLang = String(payload.language || "english");
+            contentLanguageChanged = nextOverlayLang !== overlayLang;
+            overlayLang = nextOverlayLang;
+          }
+          if (payload.uiLanguage) {
+            const nextUiLanguage = String(payload.uiLanguage || "english");
+            uiLanguageChanged = nextUiLanguage !== overlayUiLang;
+            overlayUiLang = nextUiLanguage;
+            overlayPrefs = {
+              ...(overlayPrefs || {}),
+              uiLanguage: overlayUiLang,
+            };
+            if (
+              window.i18nUi &&
+              typeof window.i18nUi.setUiLanguage === "function"
+            ) {
+              window.i18nUi
+                .setUiLanguage(overlayUiLang)
+                .then(updateOverlayFilterControls)
+                .catch(console.error);
+            }
+          }
+        } else {
+          const nextOverlayLang = String(payload || "english");
+          contentLanguageChanged = nextOverlayLang !== overlayLang;
+          overlayLang = nextOverlayLang;
+        }
+        if (uiLanguageChanged || contentLanguageChanged) {
+          currentDataHash = null;
+        }
+        if (
+          currentConfigName &&
+          (uiLanguageChanged || contentLanguageChanged)
+        ) {
+          loadAchievements(currentConfigName);
+        }
+      });
+
+      window.api.onLoadOverlayData((configName) => {
+        overlayLoadGeneration++;
+        overlayAchievementActions.setConfig(configName);
+        const achievementsList = document.getElementById("achievements-list");
+        const emptyState = document.getElementById("empty-state");
+
+        if (!configName) {
+          clearNotificationNavigationTarget();
+          pendingNotificationNavigation = null;
+          achievementsList.replaceChildren();
+          emptyState.style.display = "flex";
+          achievementsList.style.display = "none";
+          updateOverlayFilterControls();
+          document.getElementById("overlayFilterEmpty").hidden = true;
+          updateStats([], null);
+          document.body.classList.add("overlay-compact");
+          currentConfigName = null;
+          currentDataHash = null;
+          pendingConfigName = null;
+          return;
+        }
+
+        if (configName !== currentConfigName) {
+          closeOverlayFilterMenus();
+          clearNotificationNavigationTarget();
+          currentDataHash = null;
+        }
+        currentConfigName = configName;
+        pendingConfigName = null;
+
+        loadAchievements(configName);
+      });
+
+      window.api.onRefreshAchievementsTable(() => {
+        if (currentConfigName) {
+          loadAchievements(currentConfigName);
+        }
+      });
+
+      window.api.on("ach-table:view-state", (payload) => {
+        applyOverlayAchievementTableViewState(payload);
+      });
+
+      window.api.on("overlay:navigate-achievement", (payload) => {
+        if (!payload || typeof payload !== "object") return;
+        pendingNotificationNavigation = {
+          requestId: String(payload.requestId || ""),
+          configName: String(payload.configName || ""),
+          achievementId: String(payload.achievementId || ""),
+        };
+        flushPendingNotificationNavigation();
+      });
+      window.api.overlayNavigationReady?.();
+
+      window.api.on("overlay-preferences-updated", (payload) => {
+        if (!payload || typeof payload !== "object") return;
+        if (Object.prototype.hasOwnProperty.call(payload, "overlayBackgroundTransparency")) {
+          overlayBackgroundRevision++;
+          overlayPrefs = { ...(overlayPrefs || {}), overlayBackgroundTransparency: window.OverlayOpacity.normalizeTransparency(payload.overlayBackgroundTransparency) };
+          applyOverlayBackgroundTransparency(overlayPrefs.overlayBackgroundTransparency);
+        }
+        if (Object.prototype.hasOwnProperty.call(payload, "appTheme")) {
+          registerOverlayThemes(payload);
+          overlayPrefs = {
+            ...(overlayPrefs || {}),
+            appTheme: normalizeAppTheme(payload.appTheme),
+          };
+          overlayPrefsLoaded = true;
+          applyAppTheme(overlayPrefs.appTheme);
+        }
+        if (
+          Object.prototype.hasOwnProperty.call(payload, "showHiddenDescription")
+        ) {
+          overlayPrefs = {
+            ...(overlayPrefs || {}),
+            showHiddenDescription: payload.showHiddenDescription === true,
+          };
+          overlayPrefsLoaded = true;
+          currentDataHash = null;
+          if (currentConfigName) {
+            loadAchievements(currentConfigName);
+          }
+        }
+        if (
+          [
+            "trophyModeEnabled",
+            "trophyModeGoldThreshold",
+            "trophyModeSilverThreshold",
+          ].some((key) => Object.prototype.hasOwnProperty.call(payload, key))
+        ) {
+          overlayPrefs = {
+            ...(overlayPrefs || {}),
+            trophyModeEnabled: payload.trophyModeEnabled === true,
+            ...TrophyMode.normalizeTrophyModeThresholds({
+              ...overlayPrefs,
+              ...payload,
+            }),
+          };
+          overlayPrefsLoaded = true;
+          currentDataHash = null;
+          if (currentConfigName) {
+            loadAchievements(currentConfigName);
+          }
+        }
+      });
+
+      function setOverlayVisible(visible, source = null) {
+        overlayAchievementActions.setVisible(!!visible);
+        if (!visible) closeOverlayFilterMenus();
+        document.body.classList.toggle("overlay-hidden", !visible);
+        const ackPayload = {
+          visible: !!visible,
+          source: source || null,
+        };
+        try {
+          window.api?.logOverlayEvent?.(
+            "debug",
+            "overlay:renderer:set-visible",
+            {
+              ...ackPayload,
+              cssHidden: document.body.classList.contains("overlay-hidden"),
+              documentHidden: !!document.hidden,
+              deferred: !!visible && isLoading,
+            },
+          );
+        } catch {}
+        if (visible && isLoading) {
+          pendingVisibilityAckPayload = ackPayload;
+          return;
+        }
+        pendingVisibilityAckPayload = null;
+        dispatchOverlayVisibilityAck(ackPayload, "setOverlayVisible");
+      }
+
+      window.api.on("overlay:set-visible", (payload) => {
+        const visible =
+          payload && typeof payload === "object" ? payload.visible : payload;
+        const source =
+          payload && typeof payload === "object" && payload.source
+            ? String(payload.source)
+            : null;
+        setOverlayVisible(!!visible, source);
+      });
+
+      window.api.on("overlay:interactive-state", (payload) => {
+        overlayAchievementActions.setInteractive(payload?.interactive === true);
+        if (payload?.interactive === false) closeOverlayFilterMenus();
+      });
+
+      function setupOverlayDrag() {
+        const dragHandle = document.querySelector(".overlay-header");
+        if (!dragHandle) return;
+        if (
+          !window.api ||
+          typeof window.api.getWindowPosition !== "function" ||
+          typeof window.api.setWindowPosition !== "function" ||
+          typeof window.api.startOverlayDrag !== "function" ||
+          typeof window.api.endOverlayDrag !== "function"
+        ) {
+          return;
+        }
+
+        let dragActive = false;
+
+        const endDrag = () => {
+          if (!dragActive) return;
+          dragActive = false;
+          window.api.endOverlayDrag();
+          try {
+            window.removeEventListener("mouseup", endDrag, true);
+            document.removeEventListener("mouseup", endDrag, true);
+          } catch {}
+        };
+
+        const startDrag = async (event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          if (dragActive) return;
+
+          let winX = Number(window.screenX);
+          let winY = Number(window.screenY);
+          try {
+            const pos = await window.api.getWindowPosition();
+            if (Array.isArray(pos) && pos.length >= 2) {
+              const px = Number(pos[0]);
+              const py = Number(pos[1]);
+              if (Number.isFinite(px) && Number.isFinite(py)) {
+                winX = px;
+                winY = py;
+              }
+            } else if (pos && typeof pos === "object") {
+              const px = Number(pos.x);
+              const py = Number(pos.y);
+              if (Number.isFinite(px) && Number.isFinite(py)) {
+                winX = px;
+                winY = py;
+              }
+            }
+          } catch {}
+
+          if (!Number.isFinite(winX) || !Number.isFinite(winY)) return;
+
+          const sx = Number(event.screenX);
+          const sy = Number(event.screenY);
+          const cx = Number(event.clientX);
+          const cy = Number(event.clientY);
+          const screenX = Number.isFinite(sx) ? sx : winX + cx;
+          const screenY = Number.isFinite(sy) ? sy : winY + cy;
+
+          if (!Number.isFinite(screenX) || !Number.isFinite(screenY)) return;
+
+          const offsetX = screenX - winX;
+          const offsetY = screenY - winY;
+          if (!Number.isFinite(offsetX) || !Number.isFinite(offsetY)) return;
+
+          dragActive = true;
+          window.api.startOverlayDrag({ offsetX, offsetY });
+          window.addEventListener("mouseup", endDrag, true);
+          document.addEventListener("mouseup", endDrag, true);
+        };
+
+        dragHandle.addEventListener("mousedown", startDrag, true);
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) endDrag();
+        });
+      }
+
+      function setupOverlayKeyboardScroll() {
+        if (!window.api || typeof window.api.on !== "function") return;
+        const container = document.querySelector(".overlay-container");
+        if (!container) return;
+
+        window.api.on("overlay:scroll-page", (payload) => {
+          closeOverlayFilterMenus();
+          const dir =
+            payload && typeof payload === "object"
+              ? payload.direction
+              : payload;
+          const direction = String(dir || "").toLowerCase();
+          const page = Math.max(120, Math.round(container.clientHeight * 0.85));
+          const scrollBehavior = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth";
+          if (direction === "up") {
+            container.scrollBy({ top: -page, behavior: scrollBehavior });
+            return;
+          }
+          if (direction === "down") {
+            container.scrollBy({ top: page, behavior: scrollBehavior });
+          }
+        });
+      }
+
+      function setupOverlayDragRegion() {
+        if (
+          !window.api ||
+          typeof window.api.setOverlayDragRegionHeight !== "function"
+        ) {
+          return;
+        }
+        const top = document.querySelector(".overlay-top");
+        if (!top) return;
+
+        const sendHeight = () => {
+          const rect = top.getBoundingClientRect();
+          if (rect && rect.height) {
+            window.api.setOverlayDragRegionHeight(Math.round(rect.height));
+          }
+        };
+
+        try {
+          const ro = new ResizeObserver(() => sendHeight());
+          ro.observe(top);
+          window.addEventListener("pagehide", () => ro.disconnect(), { once: true });
+        } catch {
+          window.addEventListener("resize", sendHeight);
+        }
+
+        sendHeight();
+      }
+
+      const initOverlayOnReady = (() => {
+        let initialized = false;
+        return () => {
+          if (initialized) return;
+          initialized = true;
+        const version = overlayViewStateVersion;
+        Promise.resolve(window.api.getAchievementTableViewState?.())
+          .then((state) => {
+            if (state && version === overlayViewStateVersion)
+              applyOverlayAchievementTableViewState(state);
+          })
+          .catch(console.error);
+        Promise.resolve(window.api.requestCurrentConfig?.())
+          .then((snap) => {
+            if (!snap || typeof snap !== "object") return;
+            if (snap.visible === true && document.body.classList.contains("overlay-hidden")) {
+              setOverlayVisible(true, "onload-pull");
+            }
+            if (snap.configName && currentConfigName !== snap.configName) {
+              currentConfigName = snap.configName;
+              pendingConfigName = null;
+              overlayAchievementActions.setConfig(snap.configName);
+              loadAchievements(snap.configName);
+            }
+          })
+          .catch(() => {});
+        setupOverlayKeyboardScroll();
+        setupOverlayDragRegion();
+        };
+      })();
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", initOverlayOnReady, { once: true });
+      } else {
+        initOverlayOnReady();
+      }
+    </script>
+  </body>
+</html>

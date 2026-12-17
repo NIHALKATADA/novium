@@ -640,7 +640,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     return window.__dashboardOpen && !panel.closest("[inert]") &&
       !document.documentElement.classList.contains("settings-open") && !window.__dashboardContextMenuOpen &&
       !window.__dashboardContextMenuIgnoreClick && !window.GameArtworkControls?.isOpen() && !window.AchievementMediaViewer?.isOpen() &&
-      !panel.querySelector("#dashboardViewMode[open],#dashboardSortMenu[open],select[data-sel-open='1']");
+      !panel.querySelector("#dashboardViewMode[open],#dashboardSortMenu[open],#dashboardPlatformMenu[open],select[data-sel-open='1']");
   }
   function previewTarget(card, hover = false) {
     if (!card || !canFollow()) return;
@@ -679,7 +679,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     if (card) void preview(card.dataset.name, false, false, { keepFocus: true });
   }
   function previewFromShortcut() {
-    if (!preferences.dashboardPreviewEnabled || !window.__dashboardOpen || panel.closest("[inert]") || document.documentElement.classList.contains("settings-open") || window.__dashboardContextMenuOpen || panel.querySelector("#dashboardViewMode[open],#dashboardSortMenu[open],select[data-sel-open='1']")) return;
+    if (!preferences.dashboardPreviewEnabled || !window.__dashboardOpen || panel.closest("[inert]") || document.documentElement.classList.contains("settings-open") || window.__dashboardContextMenuOpen || panel.querySelector("#dashboardViewMode[open],#dashboardSortMenu[open],#dashboardPlatformMenu[open],select[data-sel-open='1']")) return;
     const card = window.DashboardNavigation?.focusedCard();
     if (preferences.dashboardPreviewAlwaysVisible) {
       cancelFollow();
@@ -790,15 +790,19 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       copy.classList.toggle("selected", source.classList.contains("selected"));
       copy.setAttribute("aria-selected", source.getAttribute("aria-selected") || "false");
       copy.dataset.blacklisted = source.dataset.blacklisted || "0";
+      copy.dataset.finished = source.dataset.finished || "0";
       const label = copy.querySelector(".dash-name"), originalLabel = source.querySelector(".dash-name");
       if (label && originalLabel && label.innerHTML !== originalLabel.innerHTML) label.innerHTML = originalLabel.innerHTML;
-      for (const selector of [".dash-play", ".dash-block", ".dash-preview"]) {
+      for (const selector of [".dash-play", ".dash-block", ".dash-preview", ".dash-finish"]) {
         const control = copy.querySelector(selector), original = source.querySelector(selector); if (!control || !original) continue;
         control.className = original.className; control.classList.remove("force-show"); control.disabled = original.disabled; control.hidden = original.hidden;
-        for (const attribute of ["title", "aria-label", "aria-disabled", "tabindex"]) {
+        for (const attribute of ["title", "aria-label", "aria-pressed", "aria-disabled", "tabindex"]) {
           if (original.hasAttribute(attribute)) control.setAttribute(attribute, original.getAttribute(attribute)); else control.removeAttribute(attribute);
         }
       }
+      const sourceBadge = source.querySelector(".dash-finished-badge"), copyBadge = copy.querySelector(".dash-finished-badge");
+      if (sourceBadge && !copyBadge) copy.appendChild(sourceBadge.cloneNode(true));
+      else if (!sourceBadge && copyBadge) copyBadge.remove();
     }
   }
   // Cloned markup shares the existing card actions; it never creates another launch/config pipeline.
@@ -808,9 +812,11 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     event.preventDefault(); event.stopImmediatePropagation();
     if (window.__dashboardContextMenuOpen || window.__dashboardContextMenuIgnoreClick) return;
     const control = event.target.closest("button");
-    const selector = control?.matches(".dash-play") ? ".dash-play" : control?.matches(".dash-block") ? ".dash-block" : null;
-    if (selector) source.querySelector(selector)?.click();
-    else source.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey }));
+    const selector = control?.matches(".dash-play") ? ".dash-play" : control?.matches(".dash-block") ? ".dash-block" : control?.matches(".dash-finish") ? ".dash-finish" : null;
+    if (selector) {
+      if (selector === ".dash-finish" && event.detail > 0) control.blur();
+      source.querySelector(selector)?.click();
+    } else source.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey }));
   });
   shelfHost.addEventListener("contextmenu", event => {
     const copy = event.target.closest(".dashboard-shelf-card"), source = cardFor(copy?.dataset.name);
@@ -967,23 +973,26 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
   }
   document.addEventListener("keydown", event => {
     if (preferences.dashboardControllerHints) { gamepadId = ""; refreshHints(); }
-    const menu = document.getElementById("dashboardViewMode");
-    if (window.__dashboardOpen && menu?.open && !menu.closest("[inert]") && !document.documentElement.classList.contains("settings-open") && menu.contains(event.target) && ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+    const activeMenu = ["dashboardViewMode", "dashboardPlatformMenu"].map(id => document.getElementById(id)).find(el => el?.open);
+    if (window.__dashboardOpen && activeMenu && !activeMenu.closest("[inert]") && !document.documentElement.classList.contains("settings-open") && activeMenu.contains(event.target) && ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
       event.preventDefault(); event.stopImmediatePropagation();
-      viewAction({ ArrowUp: "UP", ArrowDown: "DOWN", Home: "HOME", End: "END" }[event.key]); return;
+      menuAction(activeMenu, { ArrowUp: "UP", ArrowDown: "DOWN", Home: "HOME", End: "END" }[event.key]); return;
     }
   }, true);
-  function viewAction(action) {
-    const menu = document.getElementById("dashboardViewMode");
+  function menuAction(menu, action) {
     if (!window.__dashboardOpen || !menu?.open || menu.closest("[inert]") || window.__dashboardContextMenuOpen) return false;
     if (action === "BACK") { menu.open = false; menu.querySelector("summary").focus({ preventScroll: true }); return true; }
-    const controls = [...menu.querySelectorAll("[data-view]")], current = controls.indexOf(document.activeElement);
+    const controls = [...menu.querySelectorAll("button[data-view], button[data-platform]")], current = controls.indexOf(document.activeElement);
     if (action === "CONFIRM") { if (current >= 0) controls[current].click(); else controls[0]?.focus(); return true; }
     if (["UP", "DOWN", "HOME", "END"].includes(action)) {
       const index = action === "HOME" ? 0 : action === "END" ? controls.length - 1 : (current + (action === "UP" ? -1 : 1) + controls.length) % controls.length;
       controls[index]?.focus({ preventScroll: true }); return true;
     }
     return false;
+  }
+  function viewAction(action) {
+    const activeMenu = ["dashboardPlatformMenu", "dashboardViewMode"].map(id => document.getElementById(id)).find(el => el?.open);
+    return menuAction(activeMenu, action);
   }
   window.DashboardExperience = {
     hydrate, localize, readPreferences: () => ({ ...preferences }), preview, refreshLayout: layout.refresh,

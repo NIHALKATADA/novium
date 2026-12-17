@@ -6,8 +6,8 @@ use tauri::http::{Method, Request, Response, StatusCode};
 use url::Url;
 
 const ALLOWED_MEDIA_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "avif", "ttf", "otf", "woff", "woff2",
-    "mp3", "wav", "ogg",
+    "png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "avif", "ico", "ttf", "otf", "woff", "woff2",
+    "mp3", "wav", "ogg", "mp4", "mkv", "webm", "mov",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +164,7 @@ pub fn mime_for_path(path: &Path) -> &'static str {
         "svg" => "image/svg+xml",
         "bmp" => "image/bmp",
         "avif" => "image/avif",
+        "ico" => "image/x-icon",
         "ttf" => "font/ttf",
         "otf" => "font/otf",
         "woff" => "font/woff",
@@ -171,6 +172,10 @@ pub fn mime_for_path(path: &Path) -> &'static str {
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
         "ogg" => "audio/ogg",
+        "mp4" => "video/mp4",
+        "mkv" => "video/x-matroska",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
         _ => "application/octet-stream",
     }
 }

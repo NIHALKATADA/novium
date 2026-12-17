@@ -1,3 +1,4 @@
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
@@ -5,6 +6,19 @@ use serde_json::{Map, Value};
 
 use crate::commands::prefs::{load_or_init_prefs, load_or_init_ui_state};
 use crate::paths::AppPaths;
+
+#[derive(Debug, Clone)]
+pub struct PendingNotification {
+    pub kind: String,
+    pub request: Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveNotification {
+    pub label: String,
+    pub building: bool,
+    pub started_at: std::time::Instant,
+}
 
 pub struct AppState {
     pub paths: AppPaths,
@@ -16,6 +30,13 @@ pub struct AppState {
     pub active_config: Mutex<Option<String>>,
     pub dashboard_open: AtomicBool,
     pub notification_popup: Mutex<Option<Value>>,
+    pub notification_payloads: Mutex<HashMap<String, Value>>,
+    pub notification_queue: Mutex<VecDeque<PendingNotification>>,
+    pub active_notification_label: Mutex<Option<ActiveNotification>>,
+    pub exe_search_cancel: AtomicBool,
+    pub generation_progress: Mutex<Option<Value>>,
+    pub pending_restore_tokens: Mutex<HashMap<String, std::path::PathBuf>>,
+    pub ach_table_view_state: Mutex<Value>,
 }
 
 impl AppState {
@@ -30,6 +51,13 @@ impl AppState {
             active_config: Mutex::new(None),
             dashboard_open: AtomicBool::new(false),
             notification_popup: Mutex::new(None),
+            notification_payloads: Mutex::new(HashMap::new()),
+            notification_queue: Mutex::new(VecDeque::new()),
+            active_notification_label: Mutex::new(None),
+            exe_search_cancel: AtomicBool::new(false),
+            generation_progress: Mutex::new(None),
+            pending_restore_tokens: Mutex::new(HashMap::new()),
+            ach_table_view_state: Mutex::new(Value::Null),
         }
     }
 

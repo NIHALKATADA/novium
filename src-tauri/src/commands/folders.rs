@@ -1,0 +1,1530 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use reqwest::Client;
+use serde_json::{json, Map, Value};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::Semaphore;
+
+use crate::app_state::AppState;
+use crate::commands::configs::{is_app_blacklisted, load_configs_from, sanitize_config_name};
+use crate::commands::prefs::preferences_update;
+use crate::commands::{atomic_write_json, read_json_safe};
+use crate::paths::AppPaths;
+
+fn normalize_path_key(raw: &str) -> String {
+    raw.trim()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+fn read_string_list(prefs: &Value, key: &str) -> Vec<String> {
+    let Some(arr) = prefs.get(key).and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in arr {
+        match item {
+            Value::String(s) => {
+                let t = s.trim();
+                if !t.is_empty() {
+                    out.push(t.to_string());
+                }
+            }
+            Value::Object(obj) => {
+                if let Some(p) = obj.get("path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                    out.push(p.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn build_watched_folders_payload(prefs: &Value) -> Vec<Value> {
+    let blocked: HashSet<String> = read_string_list(prefs, "blockedWatchedFolders")
+        .into_iter()
+        .map(|s| normalize_path_key(&s))
+        .collect();
+
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+
+    if let Some(items) = prefs.get("watchedFolders").and_then(Value::as_array) {
+        for item in items {
+            let (raw_path, enabled) = match item {
+                Value::String(s) => (s.trim().to_string(), true),
+                Value::Object(obj) => (
+                    obj.get("path").and_then(Value::as_str).unwrap_or("").trim().to_string(),
+                    obj.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+                ),
+                _ => continue,
+            };
+            if raw_path.is_empty() {
+                continue;
+            }
+            let key = normalize_path_key(&raw_path);
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let is_blocked = blocked.contains(&key);
+            let exists = Path::new(&raw_path).is_dir();
+            out.push(json!({
+                "path": raw_path,
+                "enabled": enabled && !is_blocked,
+                "blocked": is_blocked,
+                "exists": exists,
+                "missing": !exists,
+                "source": "user",
+            }));
+        }
+    }
+
+    for blocked_path in read_string_list(prefs, "blockedWatchedFolders") {
+        let key = normalize_path_key(&blocked_path);
+        if seen.insert(key) {
+            let exists = Path::new(&blocked_path).is_dir();
+            out.push(json!({
+                "path": blocked_path,
+                "enabled": false,
+                "blocked": true,
+                "exists": exists,
+                "missing": !exists,
+                "source": "blocked",
+            }));
+        }
+    }
+
+    out
+}
+
+#[derive(Debug, Clone)]
+struct DiscoveredGame {
+    game_dir: PathBuf,
+    save_dir: PathBuf,
+    schema_dir: Option<PathBuf>,
+    appid: String,
+    executable: Option<PathBuf>,
+}
+
+fn should_skip_scan_dir(name_lc: &str) -> bool {
+    matches!(
+        name_lc,
+        "$recycle.bin"
+            | "system volume information"
+            | "windows"
+            | "windowsapps"
+            | "wpsystem"
+            | "program files"
+            | "program files (x86)"
+            | "programdata"
+            | "node_modules"
+            | "__pycache__"
+            | "content"
+            | "paks"
+            | "shaders"
+            | "intermediate"
+            | "saved"
+            | "assets"
+            | "movies"
+            | "audio"
+            | "sounds"
+            | "textures"
+            | "datasets"
+            | "models"
+            | "archives"
+            | "academic_ebooks"
+            | "game recordings"
+            | "steamlibrary"
+            | "xboxgames"
+            | "launcher"
+            | "_commonredist"
+            | "msocache"
+            | "recovery"
+            | "shadercache"
+            | "crashdumps"
+    ) || name_lc.starts_with('.')
+}
+
+fn is_numeric_appid(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    !trimmed.is_empty() && trimmed.len() <= 12 && trimmed.chars().all(|c| c.is_ascii_digit())
+}
+
+fn read_steam_appid_txt(path: &Path) -> Option<String> {
+    let txt = fs::read_to_string(path).ok()?;
+    let trimmed = txt.trim();
+    is_numeric_appid(trimmed).then(|| trimmed.to_string())
+}
+
+fn infer_appid_from_save_dir(dir: &Path) -> String {
+    for cur in [Some(dir), dir.parent()] {
+        let Some(p) = cur else { continue };
+        for candidate in [p.join("steam_appid.txt"), p.join("steam_settings").join("steam_appid.txt")] {
+            if let Some(id) = read_steam_appid_txt(&candidate) {
+                return id;
+            }
+        }
+        if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+            if is_numeric_appid(name) {
+                return name.trim().to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+fn infer_appid_from_ini(ini_path: &Path) -> Option<String> {
+    let txt = fs::read_to_string(ini_path).ok()?;
+    for line in txt.lines() {
+        let trimmed = line.trim();
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let kl = k.trim().to_ascii_lowercase();
+            if matches!(kl.as_str(), "appid" | "app_id" | "gameid" | "steamappid") {
+                let val = v.trim().trim_matches('"');
+                if is_numeric_appid(val) {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn resolve_game_root_from_steam_settings(steam_settings_dir: &Path) -> PathBuf {
+    let mut cur = steam_settings_dir.parent().unwrap_or(steam_settings_dir);
+    for _ in 0..8 {
+        let Some(name_lc) = cur
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_ascii_lowercase)
+        else {
+            break;
+        };
+        let is_wrapper = matches!(
+            name_lc.as_str(),
+            "win64"
+                | "win32"
+                | "x64"
+                | "x86"
+                | "bin"
+                | "binaries"
+                | "thirdparty"
+                | "steamworks"
+                | "engine"
+                | "platform"
+                | "steam"
+                | "plugins"
+                | "redist"
+                | "stats"
+        ) || name_lc.starts_with("steamv");
+        if !is_wrapper {
+            return cur.to_path_buf();
+        }
+        match cur.parent() {
+            Some(parent) if parent.parent().is_some() => cur = parent,
+            _ => break,
+        }
+    }
+    steam_settings_dir
+        .parent()
+        .unwrap_or(steam_settings_dir)
+        .to_path_buf()
+}
+
+fn find_primary_game_exe(game_dir: &Path, depth: usize) -> Option<PathBuf> {
+    if depth > 2 || !game_dir.is_dir() {
+        return None;
+    }
+    let Ok(entries) = fs::read_dir(game_dir) else {
+        return None;
+    };
+    let mut candidates = Vec::new();
+    let mut subdirs = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            let nl = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !should_skip_scan_dir(&nl) && nl != "steam_settings" {
+                subdirs.push(p);
+            }
+            continue;
+        }
+        if p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        {
+            let stem_lc = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if matches!(
+                stem_lc.as_str(),
+                "unins000" | "uninstall" | "crashreportclient" | "unitycrashhandler64" | "unitycrashhandler32"
+            ) || stem_lc.contains("prereq")
+                || stem_lc.contains("crash")
+                || stem_lc.contains("cefsubprocess")
+                || stem_lc.contains("dxsetup")
+                || stem_lc.contains("vcredist")
+                || stem_lc.contains("launcher")
+            {
+                continue;
+            }
+            let size = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            candidates.push((size, p));
+        }
+    }
+    if let Some((_, best)) = candidates.into_iter().max_by_key(|(sz, _)| *sz) {
+        return Some(best);
+    }
+    for sub in subdirs {
+        if let Some(found) = find_primary_game_exe(&sub, depth + 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn resolve_gse_save_dir(appid: &str, fallback_dir: &Path) -> PathBuf {
+    if is_numeric_appid(appid) {
+        if let Some(appdata) = dirs::config_dir() {
+            let gse_root = appdata.join("GSE Saves");
+            let gse_app = gse_root.join(appid);
+            if gse_app.is_dir() || gse_root.join("settings").is_dir() {
+                return gse_app;
+            }
+            let goldberg_root = appdata.join("Goldberg SteamEmu Saves");
+            let goldberg_app = goldberg_root.join(appid);
+            if goldberg_app.is_dir() {
+                return goldberg_app;
+            }
+        }
+    }
+    fallback_dir.to_path_buf()
+}
+
+fn is_official_steam_tree(dir: &Path) -> bool {
+    let lc = normalize_path_key(&dir.to_string_lossy());
+    lc.contains("\\steamlibrary\\steamapps\\") || lc.contains("\\steam\\steamapps\\")
+}
+
+fn discover_unofficial_games_in_folder(
+    dir: &Path,
+    depth: usize,
+    explicit_root: bool,
+    out: &mut Vec<DiscoveredGame>,
+) {
+    if depth > 9 {
+        return;
+    }
+    let dir_name_lc = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if depth > 0 && should_skip_scan_dir(&dir_name_lc) {
+        return;
+    }
+    if !explicit_root && is_official_steam_tree(dir) {
+        return;
+    }
+
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+
+    let mut subdirs = Vec::new();
+    let mut has_ach_json = false;
+    let mut ach_ini_path: Option<PathBuf> = None;
+
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            let name_lc = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if name_lc == "steam_settings" {
+                let ach_json = p.join("achievements.json");
+                let appid_file = p.join("steam_appid.txt");
+                let has_emu_marker = p.join("configs.user.ini").is_file()
+                    || p.join("configs.app.ini").is_file()
+                    || p.join("settings").is_dir()
+                    || ach_json.is_file();
+                if ach_json.is_file() || (has_emu_marker && appid_file.is_file()) {
+                    let appid = read_steam_appid_txt(&appid_file)
+                        .or_else(|| read_steam_appid_txt(&dir.join("steam_appid.txt")))
+                        .unwrap_or_default();
+                    let game_root = resolve_game_root_from_steam_settings(&p);
+                    let save_dir = if ach_json.is_file() {
+                        p.clone()
+                    } else {
+                        resolve_gse_save_dir(&appid, &p)
+                    };
+                    let schema_dir = ach_json.is_file().then(|| p.clone());
+                    let executable = find_primary_game_exe(&game_root, 0);
+                    out.push(DiscoveredGame {
+                        game_dir: game_root,
+                        save_dir,
+                        schema_dir,
+                        appid,
+                        executable,
+                    });
+                    return;
+                }
+            } else if !should_skip_scan_dir(&name_lc) {
+                subdirs.push(p);
+            }
+        } else if p.is_file() {
+            let fname_lc = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if fname_lc == "achievements.json" {
+                has_ach_json = true;
+            } else if matches!(fname_lc.as_str(), "achievements.ini" | "user_stats.ini") {
+                ach_ini_path = Some(p);
+            }
+        }
+    }
+
+    if has_ach_json {
+        let appid = infer_appid_from_save_dir(dir);
+        let save_dir = dir.to_path_buf();
+        let game_dir = resolve_game_root_from_steam_settings(dir);
+        out.push(DiscoveredGame {
+            game_dir,
+            save_dir: save_dir.clone(),
+            schema_dir: Some(save_dir),
+            appid,
+            executable: None,
+        });
+        return;
+    }
+
+    if let Some(ini_path) = ach_ini_path {
+        let mut appid = infer_appid_from_save_dir(dir);
+        if appid.is_empty() {
+            appid = infer_appid_from_ini(&ini_path).unwrap_or_default();
+        }
+        if is_numeric_appid(&appid) {
+            let save_dir = if dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("stats"))
+            {
+                dir.parent().unwrap_or(dir).to_path_buf()
+            } else {
+                dir.to_path_buf()
+            };
+            out.push(DiscoveredGame {
+                game_dir: save_dir.clone(),
+                save_dir,
+                schema_dir: None,
+                appid,
+                executable: None,
+            });
+            return;
+        }
+    }
+
+    for sub in subdirs {
+        discover_unofficial_games_in_folder(&sub, depth + 1, explicit_root, out);
+    }
+}
+
+pub fn collect_auto_discovery_roots(prefs: &Value) -> Vec<(PathBuf, bool)> {
+    let blocked: HashSet<String> = read_string_list(prefs, "blockedWatchedFolders")
+        .into_iter()
+        .map(|s| normalize_path_key(&s))
+        .collect();
+
+    let mut roots: Vec<(PathBuf, bool)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for item in build_watched_folders_payload(prefs) {
+        if item["enabled"].as_bool() == Some(true) && item["blocked"].as_bool() != Some(true) {
+            if let Some(p) = item["path"].as_str() {
+                let k = normalize_path_key(p);
+                if !k.is_empty() && seen.insert(k) {
+                    roots.push((PathBuf::from(p), true));
+                }
+            }
+        }
+    }
+
+    let mut default_paths: Vec<PathBuf> = vec![
+        PathBuf::from(r"C:\Users\Public\Documents\Steam\RUNE"),
+        PathBuf::from(r"C:\Users\Public\Documents\Steam\CODEX"),
+        PathBuf::from(r"C:\Users\Public\Documents\EMPRESS"),
+        PathBuf::from(r"C:\Users\Public\Documents\OnlineFix"),
+        PathBuf::from(r"C:\Users\Public\Documents\Goldberg SteamEmu Saves"),
+        PathBuf::from(r"C:\Games"),
+    ];
+    if let Some(appdata) = dirs::config_dir() {
+        default_paths.push(appdata.join("GSE Saves"));
+        default_paths.push(appdata.join("Goldberg SteamEmu Saves"));
+    }
+    if let Some(local_appdata) = dirs::data_local_dir() {
+        default_paths.push(local_appdata.join("SKIDROW"));
+    }
+    for letter in b'D'..=b'Z' {
+        let drive = format!("{}:\\", letter as char);
+        let dp = PathBuf::from(&drive);
+        if dp.is_dir() {
+            default_paths.push(dp);
+        }
+    }
+
+    for p in default_paths {
+        if !p.is_dir() {
+            continue;
+        }
+        let k = normalize_path_key(&p.to_string_lossy());
+        if !k.is_empty() && !blocked.contains(&k) && seen.insert(k) {
+            roots.push((p, false));
+        }
+    }
+
+    roots
+}
+
+fn lookup_steamdb_names(paths: &AppPaths, needed_appids: &HashSet<String>) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    if needed_appids.is_empty() {
+        return out;
+    }
+    for dir in [&paths.write_user_data_dir, &paths.read_user_data_dir] {
+        let db_path = dir.join("steamdb.json");
+        if !db_path.is_file() {
+            continue;
+        }
+        let Some(Value::Array(items)) = read_json_safe(&db_path) else {
+            continue;
+        };
+        for item in items {
+            let aid = item
+                .get("appid")
+                .and_then(|v| {
+                    v.as_u64()
+                        .map(|n| n.to_string())
+                        .or_else(|| v.as_str().map(str::to_string))
+                })
+                .unwrap_or_default();
+            if !aid.is_empty() && needed_appids.contains(&aid) {
+                if let Some(name) = item
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    out.entry(aid).or_insert_with(|| name.to_string());
+                }
+            }
+        }
+        if out.len() >= needed_appids.len() {
+            break;
+        }
+    }
+    out
+}
+
+fn scan_and_seed_folder_configs(
+    paths: &AppPaths,
+    prefs: &Value,
+    roots: &[(PathBuf, bool)],
+) -> (usize, usize, Vec<String>) {
+    let existing = load_configs_from(paths, prefs).unwrap_or_default();
+    let mut existing_paths: HashSet<String> = HashSet::new();
+    let mut existing_names: HashSet<String> = HashSet::new();
+    let mut existing_appids_unofficial: HashSet<String> = HashSet::new();
+
+    for cfg in &existing {
+        for key in ["config_path", "save_path"] {
+            if let Some(p) = cfg[key].as_str().filter(|s| !s.trim().is_empty()) {
+                existing_paths.insert(normalize_path_key(p));
+            }
+        }
+        if let Some(name) = cfg["name"].as_str().filter(|s| !s.trim().is_empty()) {
+            existing_names.insert(name.trim().to_ascii_lowercase());
+            let sanitized = sanitize_config_name(name);
+            if !sanitized.is_empty() {
+                existing_names.insert(sanitized.to_ascii_lowercase());
+            }
+        }
+        let aid = cfg["appid"].as_str().unwrap_or("").trim();
+        let plat = cfg["platform"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+        if !aid.is_empty() && (plat.is_empty() || plat == "steam") {
+            existing_appids_unofficial.insert(aid.to_string());
+        }
+    }
+
+    let tombstones: HashSet<String> = read_json_safe(&paths.write_configs_dir.join(".deleted_configs.json"))
+        .and_then(|v| v.as_array().cloned())
+        .map(|arr| {
+            arr.into_iter()
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_ascii_lowercase()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut discovered = Vec::new();
+    for (root, explicit) in roots {
+        if root.is_dir() {
+            discover_unofficial_games_in_folder(root, 0, *explicit, &mut discovered);
+        }
+    }
+
+    let needed_appids: HashSet<String> = discovered
+        .iter()
+        .filter(|d| is_numeric_appid(&d.appid))
+        .map(|d| d.appid.clone())
+        .collect();
+    let steamdb_names = lookup_steamdb_names(paths, &needed_appids);
+
+    let mut created = 0usize;
+    let mut skipped = 0usize;
+    let mut seeded_names = Vec::new();
+
+    for item in discovered {
+        let save_key = normalize_path_key(&item.save_dir.to_string_lossy());
+        let game_key = normalize_path_key(&item.game_dir.to_string_lossy());
+        if (!save_key.is_empty() && existing_paths.contains(&save_key))
+            || (!game_key.is_empty() && existing_paths.contains(&game_key))
+        {
+            skipped += 1;
+            continue;
+        }
+        if !item.appid.is_empty()
+            && (existing_appids_unofficial.contains(&item.appid)
+                || is_app_blacklisted(prefs, &item.appid, "steam"))
+        {
+            skipped += 1;
+            continue;
+        }
+
+        let display_name = steamdb_names
+            .get(&item.appid)
+            .cloned()
+            .unwrap_or_else(|| {
+                item.game_dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Game")
+                    .to_string()
+            });
+
+        let safe_name = sanitize_config_name(&display_name);
+        if safe_name.is_empty() {
+            continue;
+        }
+        let stem_lc = safe_name.to_ascii_lowercase();
+        if existing_names.contains(&stem_lc) || tombstones.contains(&stem_lc) {
+            skipped += 1;
+            continue;
+        }
+
+        let target_file = paths.write_configs_dir.join(format!("{safe_name}.json"));
+        if target_file.exists() || paths.configs_dir.join(format!("{safe_name}.json")).exists() {
+            skipped += 1;
+            continue;
+        }
+
+        let schema_path = item.schema_dir.clone().unwrap_or_else(|| {
+            if is_numeric_appid(&item.appid) {
+                paths.write_schema_dir.join("steam").join(&item.appid)
+            } else {
+                item.save_dir.clone()
+            }
+        });
+        let exe_str = item
+            .executable
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let proc_str = item
+            .executable
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+
+        let mut obj = Map::new();
+        obj.insert("name".to_string(), json!(safe_name));
+        obj.insert("displayName".to_string(), json!(display_name));
+        obj.insert("appid".to_string(), json!(item.appid));
+        obj.insert("platform".to_string(), json!("steam"));
+        obj.insert("blacklisted".to_string(), json!(false));
+        obj.insert("platinum".to_string(), json!(false));
+        obj.insert("native_platinum".to_string(), json!(false));
+        obj.insert("config_path".to_string(), json!(schema_path.to_string_lossy().to_string()));
+        obj.insert("save_path".to_string(), json!(item.save_dir.to_string_lossy().to_string()));
+        obj.insert("executable".to_string(), json!(exe_str));
+        obj.insert("arguments".to_string(), json!(""));
+        obj.insert("process_name".to_string(), json!(proc_str));
+        obj.insert("custom_cover_path".to_string(), json!(""));
+        obj.insert("custom_header_path".to_string(), json!(""));
+        obj.insert("addedAt".to_string(), json!(chrono::Utc::now().to_rfc3339()));
+
+        if atomic_write_json(&target_file, &Value::Object(obj)).is_ok() {
+            existing_names.insert(stem_lc);
+            if !save_key.is_empty() {
+                existing_paths.insert(save_key);
+            }
+            if !item.appid.is_empty() {
+                existing_appids_unofficial.insert(item.appid);
+            }
+            seeded_names.push(safe_name);
+            created += 1;
+        } else {
+            skipped += 1;
+        }
+    }
+
+    (created, skipped, seeded_names)
+}
+
+async fn download_steam_icon_if_missing(client: &Client, url: &str, dest: &Path) -> bool {
+    if dest.is_file() && fs::metadata(dest).is_ok_and(|m| m.len() > 0) {
+        return true;
+    }
+    let Ok(res) = client.get(url).send().await else {
+        return false;
+    };
+    if !res.status().is_success() {
+        return false;
+    }
+    let Ok(bytes) = res.bytes().await else {
+        return false;
+    };
+    if bytes.is_empty() {
+        return false;
+    }
+    if let Some(parent) = dest.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::write(dest, &bytes).is_ok()
+}
+
+fn is_emulator_steam_settings_dir(dir: &Path, expected_appid: &str) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let has_marker = dir.join("configs.user.ini").is_file()
+        || dir.join("configs.app.ini").is_file()
+        || dir.join("steam_appid.txt").is_file()
+        || dir.join("settings").is_dir()
+        || dir.join("achievements.json").is_file()
+        || dir.parent().is_some_and(|p| {
+            p.join("steam_api64.dll").is_file()
+                || p.join("steam_api.dll").is_file()
+                || p.join("steam_api64.rne").is_file()
+        });
+    if !has_marker {
+        return false;
+    }
+    if !expected_appid.is_empty() {
+        let local_appid = read_steam_appid_txt(&dir.join("steam_appid.txt"))
+            .or_else(|| dir.parent().and_then(|p| read_steam_appid_txt(&p.join("steam_appid.txt"))));
+        if let Some(found) = local_appid {
+            return found == expected_appid;
+        }
+    }
+    true
+}
+
+fn collect_steam_settings_recursive(
+    dir: &Path,
+    depth: usize,
+    expected_appid: &str,
+    out: &mut Vec<PathBuf>,
+) {
+    if depth > 6 || !dir.is_dir() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let nl = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if nl == "steam_settings" {
+            if is_emulator_steam_settings_dir(&p, expected_appid) && !out.contains(&p) {
+                out.push(p);
+            }
+            continue;
+        }
+        if should_skip_scan_dir(&nl) || matches!(nl.as_str(), "directx" | "redist" | "vcredist") {
+            continue;
+        }
+        collect_steam_settings_recursive(&p, depth + 1, expected_appid, out);
+    }
+}
+
+fn is_external_appdata_or_official_root(p: &Path) -> bool {
+    let lc = normalize_path_key(&p.to_string_lossy());
+    is_official_steam_tree(p)
+        || lc.contains("\\appdata\\roaming\\achievements")
+        || lc.contains("\\gse saves")
+        || lc.contains("\\goldberg steamemu saves")
+}
+
+fn walk_to_game_install_root(start_dir: &Path) -> PathBuf {
+    let mut cur = start_dir;
+    for _ in 0..3 {
+        let Some(nl) = cur
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_ascii_lowercase)
+        else {
+            break;
+        };
+        let is_wrapper = matches!(
+            nl.as_str(),
+            "win64" | "win32" | "x64" | "x86" | "bin" | "binaries" | "thirdparty" | "steamworks" | "engine" | "platform" | "steam"
+        ) || nl.starts_with("steamv");
+        if !is_wrapper {
+            return cur.to_path_buf();
+        }
+        match cur.parent() {
+            Some(parent) if parent.parent().is_some() => cur = parent,
+            _ => break,
+        }
+    }
+    start_dir.to_path_buf()
+}
+
+fn find_game_steam_settings_dirs(cfg: &Value, expected_appid: &str) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(exe) = cfg
+        .get("executable")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(parent) = Path::new(exe).parent() {
+            if parent.is_dir() && !is_external_appdata_or_official_root(parent) {
+                let root = walk_to_game_install_root(parent);
+                if root.is_dir() && !is_external_appdata_or_official_root(&root) && !roots.contains(&root) {
+                    roots.push(root);
+                }
+                if !roots.contains(&parent.to_path_buf()) {
+                    roots.push(parent.to_path_buf());
+                }
+            }
+        }
+    }
+    for key in ["save_path", "config_path"] {
+        if let Some(raw) = cfg.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            let p = PathBuf::from(raw);
+            if p.is_dir() && !is_external_appdata_or_official_root(&p) {
+                let candidate = if p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("steam_settings"))
+                {
+                    p
+                } else {
+                    p.join("steam_settings")
+                };
+                if is_emulator_steam_settings_dir(&candidate, expected_appid) && !roots.contains(&candidate) {
+                    roots.push(candidate);
+                }
+            }
+        }
+    }
+
+    let mut found = Vec::new();
+    for root in roots {
+        if root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.eq_ignore_ascii_case("steam_settings"))
+        {
+            if is_emulator_steam_settings_dir(&root, expected_appid) && !found.contains(&root) {
+                found.push(root);
+            }
+        } else {
+            collect_steam_settings_recursive(&root, 0, expected_appid, &mut found);
+        }
+    }
+    found
+}
+
+/// Seeds `<game>/.../steam_settings/achievements.json` from the cached schema when missing or empty so GSE/Goldberg records unlocks.
+pub fn seed_steam_settings_achievements_if_missing(cfg: &Value, appid: &str, schema_dir: &Path) -> usize {
+    let schema_file = schema_dir.join("achievements.json");
+    let Some(schema_val) = read_json_safe(&schema_file) else {
+        return 0;
+    };
+    if !schema_val.as_array().is_some_and(|arr| !arr.is_empty()) {
+        return 0;
+    }
+
+    let mut seeded = 0usize;
+    for settings_dir in find_game_steam_settings_dirs(cfg, appid) {
+        let dest = settings_dir.join("achievements.json");
+        let already_valid = read_json_safe(&dest)
+            .and_then(|v| v.as_array().map(|a| !a.is_empty()))
+            .unwrap_or(false);
+        if already_valid {
+            continue;
+        }
+        if atomic_write_json(&dest, &schema_val).is_ok() {
+            seeded += 1;
+        }
+    }
+    seeded
+}
+
+pub async fn fetch_and_write_steam_schema(
+    client: &Client,
+    appid: &str,
+    dest_dir: &Path,
+) -> Result<(usize, Vec<(String, PathBuf)>), String> {
+    let id = appid.trim();
+    if !is_numeric_appid(id) {
+        return Err("invalid Steam appid".to_string());
+    }
+    let url = format!(
+        "https://api.steampowered.com/IPlayerService/GetGameAchievements/v1/?appid={id}&language=english"
+    );
+    let res = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("Steam API status {}", res.status().as_u16()));
+    }
+    let body: Value = res.json().await.map_err(|e| e.to_string())?;
+    let rows = body
+        .get("response")
+        .and_then(|r| r.get("achievements"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| "missing achievements array".to_string())?;
+    if rows.is_empty() {
+        return Ok((0, Vec::new()));
+    }
+
+    let img_dir = dest_dir.join("img");
+    let _ = fs::create_dir_all(&img_dir);
+    let mut schema_out = Vec::with_capacity(rows.len());
+    let mut pct_out = Vec::with_capacity(rows.len());
+    let mut deferred_icons = Vec::new();
+
+    for row in rows {
+        let api_name = row
+            .get("internal_name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if api_name.is_empty() {
+            continue;
+        }
+        let display_name = row
+            .get("localized_name")
+            .and_then(Value::as_str)
+            .unwrap_or(&api_name)
+            .to_string();
+        let desc = row
+            .get("localized_desc")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let hidden = row.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+        let icon_file = row
+            .get("icon")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let icon_gray_file = row
+            .get("icon_gray")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+
+        if let Some(pct) = row
+            .get("player_percent_unlocked")
+            .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())))
+        {
+            pct_out.push(json!({ "name": api_name, "percent": pct }));
+        }
+
+        let mut icon_rel = String::new();
+        if !icon_file.is_empty() && !icon_file.contains('/') && !icon_file.contains('\\') {
+            icon_rel = format!("img/{icon_file}");
+            let dest = img_dir.join(&icon_file);
+            let u = format!("https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/{id}/{icon_file}");
+            deferred_icons.push((u, dest));
+        }
+
+        let mut gray_rel = String::new();
+        if !icon_gray_file.is_empty() && !icon_gray_file.contains('/') && !icon_gray_file.contains('\\') {
+            gray_rel = format!("img/{icon_gray_file}");
+            let dest = img_dir.join(&icon_gray_file);
+            let u = format!("https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/{id}/{icon_gray_file}");
+            deferred_icons.push((u, dest));
+        }
+
+        schema_out.push(json!({
+            "name": api_name,
+            "displayName": { "english": display_name },
+            "description": { "english": desc },
+            "hidden": if hidden { 1 } else { 0 },
+            "icon": icon_rel,
+            "icon_gray": if gray_rel.is_empty() { icon_rel } else { gray_rel },
+        }));
+    }
+
+    let count = schema_out.len();
+    if count == 0 {
+        return Ok((0, Vec::new()));
+    }
+    atomic_write_json(&dest_dir.join("achievements.json"), &Value::Array(schema_out))
+        .map_err(|e| e.to_string())?;
+    let _ = atomic_write_json(
+        &dest_dir.join("achievementpercentages.json"),
+        &json!({ "achievementpercentages": { "achievements": pct_out } }),
+    );
+    Ok((count, deferred_icons))
+}
+
+pub fn spawn_steam_icon_downloads(client: Client, deferred_icons: Vec<(String, PathBuf)>) {
+    if deferred_icons.is_empty() {
+        return;
+    }
+    let sem = Arc::new(Semaphore::new(16));
+    tauri::async_runtime::spawn(async move {
+        let mut img_tasks = Vec::with_capacity(deferred_icons.len());
+        for (u, dest) in deferred_icons {
+            if dest.is_file() && fs::metadata(&dest).is_ok_and(|m| m.len() > 0) {
+                continue;
+            }
+            let c = client.clone();
+            let s = Arc::clone(&sem);
+            img_tasks.push(tokio::spawn(async move {
+                let _permit = s.acquire().await.ok();
+                download_steam_icon_if_missing(&c, &u, &dest).await;
+            }));
+        }
+        for t in img_tasks {
+            let _ = t.await;
+        }
+    });
+}
+
+/// Fetches missing Steam achievement schemas and percentages for unofficial Steam configs.
+pub async fn ensure_steam_schemas_for_configs(
+    paths: &AppPaths,
+    prefs: &Value,
+    target_names: Option<&[String]>,
+) -> Vec<String> {
+    let configs = load_configs_from(paths, prefs).unwrap_or_default();
+    let filter_set: Option<HashSet<String>> = target_names
+        .map(|names| names.iter().map(|n| n.to_ascii_lowercase()).collect());
+
+    let mut todo: Vec<(Value, String, PathBuf)> = Vec::new();
+    let mut updated_names = Vec::new();
+    for cfg in configs {
+        let name = cfg.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if name.is_empty() || cfg.get("blacklisted").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        if let Some(ref set) = filter_set {
+            if !set.contains(&name.to_ascii_lowercase()) {
+                continue;
+            }
+        }
+        let plat = cfg.get("platform").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+        if !plat.is_empty() && plat != "steam" {
+            continue;
+        }
+        let appid = cfg.get("appid").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if !is_numeric_appid(&appid) {
+            continue;
+        }
+        let cfg_path_raw = cfg.get("config_path").and_then(Value::as_str).unwrap_or("").trim();
+        let schema_dir = if cfg_path_raw.is_empty() {
+            paths.write_schema_dir.join("steam").join(&appid)
+        } else {
+            PathBuf::from(cfg_path_raw)
+        };
+        let has_valid_schema = read_json_safe(&schema_dir.join("achievements.json"))
+            .and_then(|v| v.as_array().map(|a| !a.is_empty()))
+            .unwrap_or(false)
+            || read_json_safe(&schema_dir.join("steam_settings").join("achievements.json"))
+                .and_then(|v| v.as_array().map(|a| !a.is_empty()))
+                .unwrap_or(false);
+        if has_valid_schema {
+            let effective_dir = if read_json_safe(&schema_dir.join("achievements.json"))
+                .and_then(|v| v.as_array().map(|a| !a.is_empty()))
+                .unwrap_or(false)
+            {
+                schema_dir
+            } else {
+                schema_dir.join("steam_settings")
+            };
+            if seed_steam_settings_achievements_if_missing(&cfg, &appid, &effective_dir) > 0 {
+                updated_names.push(name);
+            }
+            continue;
+        }
+        let dest_dir = paths.write_schema_dir.join("steam").join(&appid);
+        todo.push((cfg, appid, dest_dir));
+    }
+
+    if todo.is_empty() {
+        return updated_names;
+    }
+
+    let Ok(client) = Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent("Achievements/1.3")
+        .build()
+    else {
+        return updated_names;
+    };
+
+    let mut deferred_icons: Vec<(String, PathBuf)> = Vec::new();
+
+    for (cfg, appid, dest_dir) in todo {
+        let name = cfg.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let Ok((count, icons)) = fetch_and_write_steam_schema(&client, &appid, &dest_dir).await else {
+            continue;
+        };
+        if count == 0 {
+            continue;
+        }
+        deferred_icons.extend(icons);
+        let _ = seed_steam_settings_achievements_if_missing(&cfg, &appid, &dest_dir);
+        let mut next_cfg = cfg.clone();
+        if let Some(obj) = next_cfg.as_object_mut() {
+            obj.insert("config_path".to_string(), json!(dest_dir.to_string_lossy()));
+        }
+        let safe_stem = sanitize_config_name(&name);
+        let _ = atomic_write_json(&paths.write_configs_dir.join(format!("{safe_stem}.json")), &next_cfg);
+        updated_names.push(name);
+    }
+
+    spawn_steam_icon_downloads(client, deferred_icons);
+
+    updated_names
+}
+
+/// Discovers newly added unofficial Steam/emulator games and populates missing Steam schemas.
+pub async fn sync_unofficial_games_background(app: AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let paths = state.paths.clone();
+    let prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let roots = collect_auto_discovery_roots(&prefs);
+    let paths_scan = paths.clone();
+    let prefs_scan = prefs.clone();
+    let (created, _skipped, seeded_names) = tokio::task::spawn_blocking(move || {
+        scan_and_seed_folder_configs(&paths_scan, &prefs_scan, &roots)
+    })
+    .await
+    .unwrap_or((0, 0, Vec::new()));
+
+    let schema_updated = ensure_steam_schemas_for_configs(&paths, &prefs, None).await;
+    let mut touched = seeded_names;
+    for s in schema_updated {
+        if !touched.iter().any(|existing| existing.eq_ignore_ascii_case(&s)) {
+            touched.push(s);
+        }
+    }
+
+    // Ensure Steam covers (including hashed store assets) are cached for unofficial Steam games.
+    let mut cover_updated = false;
+    if let Ok(all_cfgs) = load_configs_from(&paths, &prefs) {
+        for cfg in all_cfgs {
+            let plat = cfg.get("platform").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+            if !plat.is_empty() && plat != "steam" {
+                continue;
+            }
+            let appid = cfg.get("appid").and_then(Value::as_str).unwrap_or("").trim();
+            if is_numeric_appid(appid)
+                && crate::commands::artwork::ensure_steam_cover_if_missing(&paths, "steam", appid).await
+            {
+                cover_updated = true;
+            }
+        }
+    }
+
+    if !touched.is_empty() {
+        let _ = crate::commands::dashboard::refresh_summary_entries_on_disk(&paths, &prefs, &touched);
+    }
+    if created > 0 || !touched.is_empty() || cover_updated {
+        let _ = app.emit(
+            "configs:changed",
+            json!({ "source": "unofficial-auto-sync", "created": created, "updated": touched.len() }),
+        );
+    }
+}
+
+#[tauri::command]
+pub fn folders_list(state: State<'_, AppState>) -> Value {
+    let prefs = state
+        .prefs
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| json!({}));
+    json!({
+        "ok": true,
+        "folders": build_watched_folders_payload(&prefs),
+    })
+}
+
+#[tauri::command]
+pub fn folders_add(dir_path: String, state: State<'_, AppState>) -> Value {
+    let trimmed = dir_path.trim().to_string();
+    if trimmed.is_empty() || !Path::new(&trimmed).is_dir() {
+        return json!({ "ok": false, "errorCode": "folderNotFound", "error": "Folder does not exist." });
+    }
+    let canonical = fs::canonicalize(&trimmed)
+        .ok()
+        .map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string())
+        .unwrap_or(trimmed);
+    let key = normalize_path_key(&canonical);
+
+    let prefs_now = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let blocked: HashSet<String> = read_string_list(&prefs_now, "blockedWatchedFolders")
+        .into_iter()
+        .map(|s| normalize_path_key(&s))
+        .collect();
+    if blocked.contains(&key) {
+        return json!({
+            "ok": false,
+            "errorCode": "folderBlocked",
+            "folders": build_watched_folders_payload(&prefs_now),
+        });
+    }
+
+    let mut cur = read_string_list(&prefs_now, "watchedFolders");
+    if !cur.iter().any(|p| normalize_path_key(p) == key) {
+        cur.push(canonical);
+    }
+    let updated = preferences_update(json!({ "watchedFolders": cur }), state).unwrap_or(prefs_now);
+    json!({
+        "ok": true,
+        "folders": build_watched_folders_payload(&updated),
+    })
+}
+
+#[tauri::command]
+pub fn folders_remove(dir_path: String, state: State<'_, AppState>) -> Value {
+    let key = normalize_path_key(&dir_path);
+    if key.is_empty() {
+        return json!({ "ok": false, "errorCode": "folderPathInvalid" });
+    }
+    let prefs_now = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let cur: Vec<String> = read_string_list(&prefs_now, "watchedFolders")
+        .into_iter()
+        .filter(|p| normalize_path_key(p) != key)
+        .collect();
+    let updated = preferences_update(json!({ "watchedFolders": cur }), state).unwrap_or(prefs_now);
+    json!({
+        "ok": true,
+        "folders": build_watched_folders_payload(&updated),
+    })
+}
+
+#[tauri::command]
+pub fn folders_block(dir_path: String, state: State<'_, AppState>) -> Value {
+    let trimmed = dir_path.trim().to_string();
+    let key = normalize_path_key(&trimmed);
+    if key.is_empty() {
+        return json!({ "ok": false, "errorCode": "folderPathInvalid" });
+    }
+    let prefs_now = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let mut blocked = read_string_list(&prefs_now, "blockedWatchedFolders");
+    if !blocked.iter().any(|p| normalize_path_key(p) == key) {
+        blocked.push(trimmed);
+    }
+    let cur: Vec<String> = read_string_list(&prefs_now, "watchedFolders")
+        .into_iter()
+        .filter(|p| normalize_path_key(p) != key)
+        .collect();
+    let updated = preferences_update(
+        json!({ "blockedWatchedFolders": blocked, "watchedFolders": cur }),
+        state,
+    )
+    .unwrap_or(prefs_now);
+    json!({
+        "ok": true,
+        "folders": build_watched_folders_payload(&updated),
+    })
+}
+
+#[tauri::command]
+pub fn folders_unblock(dir_path: String, state: State<'_, AppState>) -> Value {
+    let trimmed = dir_path.trim().to_string();
+    let key = normalize_path_key(&trimmed);
+    if key.is_empty() {
+        return json!({ "ok": false, "errorCode": "folderPathInvalid" });
+    }
+    let prefs_now = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let blocked: Vec<String> = read_string_list(&prefs_now, "blockedWatchedFolders")
+        .into_iter()
+        .filter(|p| normalize_path_key(p) != key)
+        .collect();
+    let mut cur = read_string_list(&prefs_now, "watchedFolders");
+    if Path::new(&trimmed).is_dir() && !cur.iter().any(|p| normalize_path_key(p) == key) {
+        cur.push(trimmed);
+    }
+    let updated = preferences_update(
+        json!({ "blockedWatchedFolders": blocked, "watchedFolders": cur }),
+        state,
+    )
+    .unwrap_or(prefs_now);
+    json!({
+        "ok": true,
+        "folders": build_watched_folders_payload(&updated),
+    })
+}
+
+#[tauri::command]
+pub async fn folders_rescan(
+    payload: Option<Value>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let prefs_now = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let folders_payload = build_watched_folders_payload(&prefs_now);
+    let selected_paths: Option<HashSet<String>> = payload
+        .as_ref()
+        .and_then(|v| v.get("selectedPaths").and_then(Value::as_array))
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(normalize_path_key)
+                .filter(|s| !s.is_empty())
+                .collect()
+        });
+
+    let roots: Vec<PathBuf> = folders_payload
+        .iter()
+        .filter(|f| f["enabled"].as_bool() == Some(true) && f["blocked"].as_bool() != Some(true))
+        .filter_map(|f| f["path"].as_str())
+        .filter(|p| {
+            selected_paths
+                .as_ref()
+                .is_none_or(|set| set.contains(&normalize_path_key(p)))
+        })
+        .map(PathBuf::from)
+        .collect();
+
+    let paths = state.paths.clone();
+    let prefs_for_scan = prefs_now.clone();
+    let roots_tagged: Vec<(PathBuf, bool)> = if selected_paths.is_some() {
+        roots.into_iter().map(|p| (p, true)).collect()
+    } else {
+        collect_auto_discovery_roots(&prefs_now)
+    };
+    let (created, skipped, seeded_names) = tokio::task::spawn_blocking(move || {
+        scan_and_seed_folder_configs(&paths, &prefs_for_scan, &roots_tagged)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let schema_updated = ensure_steam_schemas_for_configs(
+        &state.paths,
+        &prefs_now,
+        if seeded_names.is_empty() { None } else { Some(&seeded_names) },
+    )
+    .await;
+    if !seeded_names.is_empty() || !schema_updated.is_empty() {
+        let mut all_touched = seeded_names;
+        for s in schema_updated {
+            if !all_touched.iter().any(|x| x.eq_ignore_ascii_case(&s)) {
+                all_touched.push(s);
+            }
+        }
+        let _ = crate::commands::dashboard::refresh_summary_entries_on_disk(&state.paths, &prefs_now, &all_touched);
+    }
+
+    if created > 0 {
+        let _ = app.emit("configs:changed", json!({ "source": "folders-rescan", "created": created }));
+    }
+
+    Ok(json!({
+        "ok": true,
+        "created": created,
+        "skipped": skipped,
+        "folders": folders_payload,
+    }))
+}
+
+#[tauri::command]
+pub async fn generate_auto_configs(
+    folder_path: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let trimmed = folder_path.trim().to_string();
+    let root = PathBuf::from(&trimmed);
+    if trimmed.is_empty() || !root.is_dir() {
+        return Ok(json!({ "success": false, "message": "Selected folder does not exist." }));
+    }
+
+    if let Ok(mut g) = state.generation_progress.lock() {
+        *g = Some(json!({
+            "active": true,
+            "title": "Scanning folder for games",
+            "item": trimmed,
+            "percent": 20,
+        }));
+    }
+    let _ = app.emit(
+        "show-progress",
+        json!({ "title": "Scanning folder for games", "item": trimmed, "percent": 20 }),
+    );
+
+    let paths = state.paths.clone();
+    let prefs_now = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let prefs_for_scan = prefs_now.clone();
+    let (created, skipped, seeded_names) = tokio::task::spawn_blocking(move || {
+        scan_and_seed_folder_configs(&paths, &prefs_for_scan, &[(root, true)])
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if !seeded_names.is_empty() {
+        let _ = ensure_steam_schemas_for_configs(&state.paths, &prefs_now, Some(&seeded_names)).await;
+        let _ = crate::commands::dashboard::refresh_summary_entries_on_disk(&state.paths, &prefs_now, &seeded_names);
+    }
+
+    if let Ok(mut g) = state.generation_progress.lock() {
+        *g = None;
+    }
+    let _ = app.emit(
+        "show-progress",
+        json!({ "title": "Auto-config scan finished", "item": "", "percent": 100, "done": true }),
+    );
+    if created > 0 {
+        let _ = app.emit("configs:changed", json!({ "source": "auto-config", "created": created }));
+    }
+
+    Ok(json!({
+        "success": true,
+        "created": created,
+        "skipped": skipped,
+        "message": format!("Scan complete: {created} config(s) added, {skipped} already tracked."),
+    }))
+}
+
+#[tauri::command]
+pub fn generation_progress_get_active(state: State<'_, AppState>) -> Value {
+    state
+        .generation_progress
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .unwrap_or(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::resolve_app_paths;
+
+    #[test]
+    fn test_folders_list_and_auto_config_seed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let game_dir = root.join("Games/Hollow Knight");
+        fs::create_dir_all(game_dir.join("steam_settings")).unwrap();
+        fs::write(game_dir.join("steam_settings/achievements.json"), "[]").unwrap();
+        fs::write(game_dir.join("steam_settings/steam_appid.txt"), "367520").unwrap();
+
+        let paths = resolve_app_paths(root.join("res"), root.join("roaming"), false);
+        let prefs = json!({
+            "watchedFolders": [root.join("Games").to_string_lossy()],
+            "blockedWatchedFolders": ["C:\\Windows"]
+        });
+
+        let payload = build_watched_folders_payload(&prefs);
+        assert_eq!(payload.len(), 2);
+        assert_eq!(payload[0]["exists"], true);
+        assert_eq!(payload[0]["blocked"], false);
+        assert_eq!(payload[1]["blocked"], true);
+
+        let (created, _, _) = scan_and_seed_folder_configs(&paths, &prefs, &[(root.join("Games"), true)]);
+        assert_eq!(created, 1);
+        assert!(paths.write_configs_dir.join("Hollow Knight.json").is_file());
+    }
+
+    #[test]
+    fn test_discover_gse_steam_settings_and_ini() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let wukong_settings = root.join("Black-Myth-Wukong/Black Myth Wukong/Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64/steam_settings");
+        fs::create_dir_all(&wukong_settings).unwrap();
+        fs::write(wukong_settings.join("steam_appid.txt"), "2358720").unwrap();
+        fs::write(wukong_settings.join("configs.user.ini"), "[user::general]\naccount_name=STEAMRIP\n").unwrap();
+
+        let rune_dir = root.join("RUNE/2277560");
+        fs::create_dir_all(&rune_dir).unwrap();
+        fs::write(rune_dir.join("achievements.ini"), "[SteamAchievements]\n00001=1\n").unwrap();
+
+        let paths = resolve_app_paths(root.join("res"), root.join("roaming"), false);
+        let prefs = json!({});
+        let (created, _, seeded) = scan_and_seed_folder_configs(
+            &paths,
+            &prefs,
+            &[(root.join("Black-Myth-Wukong"), false), (root.join("RUNE"), false)],
+        );
+        assert_eq!(created, 2);
+        assert!(seeded.iter().any(|s| s == "Black Myth Wukong"));
+    }
+
+    #[test]
+    fn test_seed_steam_settings_achievements_if_missing_repairs_gse_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        let exe_path = root.join("Black Myth Wukong/Black Myth Wukong.exe");
+        let steam_settings = root.join("Black Myth Wukong/Engine/Binaries/ThirdParty/Steamworks/Steamv151/Win64/steam_settings");
+        fs::create_dir_all(&steam_settings).unwrap();
+        fs::write(&exe_path, b"exe").unwrap();
+        fs::write(steam_settings.join("steam_appid.txt"), "2358720").unwrap();
+        fs::write(steam_settings.join("configs.user.ini"), "[user::general]\naccount_name=Test\n").unwrap();
+
+        let schema_dir = root.join("schema/steam/2358720");
+        fs::create_dir_all(&schema_dir).unwrap();
+        fs::write(schema_dir.join("achievements.json"), r#"[{"name":"ACH_1"}]"#).unwrap();
+
+        let cfg = json!({
+            "name": "Black Myth Wukong",
+            "appid": "2358720",
+            "executable": exe_path.to_string_lossy(),
+            "save_path": root.join("GSE Saves/2358720").to_string_lossy(),
+            "config_path": schema_dir.to_string_lossy(),
+        });
+
+        let seeded = super::seed_steam_settings_achievements_if_missing(&cfg, "2358720", &schema_dir);
+        assert_eq!(seeded, 1);
+        assert!(steam_settings.join("achievements.json").is_file());
+    }
+}

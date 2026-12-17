@@ -18,10 +18,13 @@ pub fn default_preferences() -> Value {
         ("achievementLanguageManual", json!(false)),
         ("disableHardwareAcceleration", json!(true)),
         ("disablePlaytime", json!(false)),
-        ("showDashboardOnStart", json!(false)),
+        ("autoSaveBackupOnExit", json!(true)),
+        ("showDashboardOnStart", json!(true)),
+        ("finishedGames", json!([])),
         ("startMaximized", json!(false)),
         ("closeToTray", json!(false)),
         ("startInTray", json!(false)),
+        ("launchOnGameStart", json!(true)),
         ("minimizeToTrayOnPlay", json!(false)),
         ("settingsCompactMode", json!(true)),
         ("showHiddenDescription", json!(false)),
@@ -35,6 +38,10 @@ pub fn default_preferences() -> Value {
         ("disableProcessNameWatcher", json!(false)),
         ("lumaPlayWatcherEnabled", json!(false)),
         ("forceGlobalOverlayShortcuts", json!(false)),
+        ("overlayControllerSupportEnabled", json!(false)),
+        ("overlayControllerBackend", json!("auto")),
+        ("overlayControllerToggleBinding", json!(["BACK", "START"])),
+        ("overlayControllerControlModeBinding", json!(["LB", "RB"])),
         ("showCreateManualConfig", json!(false)),
         ("showNotificationRarityPercentage", json!(true)),
         ("trophyModeEnabled", json!(false)),
@@ -357,7 +364,10 @@ pub fn load_preferences(state: State<'_, AppState>) -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub fn preferences_update(patch: Value, state: State<'_, AppState>) -> Result<Value, String> {
+pub fn preferences_update(
+    patch: Value,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
     let committed = persist_state_update(
         &state.prefs,
         &state.prefs_write_lock,
@@ -368,6 +378,14 @@ pub fn preferences_update(patch: Value, state: State<'_, AppState>) -> Result<Va
         "preferences state",
         "preferences patch must be a JSON object",
     )?;
+    if let Some(obj) = patch.as_object() {
+        if obj.keys().any(|k| k.starts_with("overlayController")) {
+            crate::commands::controller::sync_controller_prefs_global(&committed);
+        }
+        if obj.keys().any(|k| k == "disableAchievementRecords" || k.starts_with("record")) {
+            crate::commands::media_capture::sync_recorder_state(&state.paths, &committed);
+        }
+    }
     Ok(sanitize_preferences_for_renderer(&committed))
 }
 

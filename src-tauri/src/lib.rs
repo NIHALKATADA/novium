@@ -8,11 +8,62 @@ pub mod commands;
 pub mod paths;
 pub mod protocol;
 pub mod tray;
+pub mod watchers;
 pub mod window_mgr;
+
+fn configure_webview2_browser_args(live_appdata: bool) {
+    let roaming_dir = dirs::config_dir()
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let paths = paths::resolve_app_paths(PathBuf::from("."), roaming_dir, live_appdata);
+    let disable_hw_accel = commands::read_json_safe(&paths.preferences_write_path)
+        .or_else(|| commands::read_json_safe(&paths.preferences_read_path))
+        .and_then(|v| v.get("disableHardwareAcceleration").and_then(serde_json::Value::as_bool))
+        .unwrap_or(true);
+
+    let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+    let next = build_webview2_browser_args(&existing, disable_hw_accel);
+    if !next.is_empty() {
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", next);
+    }
+}
+
+fn build_webview2_browser_args(existing: &str, disable_hw_accel: bool) -> String {
+    let mut parts: Vec<String> = existing
+        .split_whitespace()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    let mut desired = vec![
+        "--renderer-process-limit=1",
+        "--js-flags=--max-old-space-size=96",
+        "--disk-cache-size=1048576",
+        "--media-cache-size=1048576",
+        "--disable-background-networking",
+        "--disable-component-update",
+    ];
+    if disable_hw_accel {
+        desired.insert(0, "--disable-gpu");
+    }
+    for flag in desired {
+        let key = flag.split('=').next().unwrap_or(flag);
+        if !parts.iter().any(|p| p.split('=').next().unwrap_or(p) == key) {
+            parts.push(flag.to_string());
+        }
+    }
+    parts.join(" ")
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let live_appdata = std::env::args().any(|arg| arg == "--live-appdata");
+    if std::env::args().any(|arg| arg == "--game-watcher") {
+        watchers::run_headless_game_watcher(live_appdata);
+        return;
+    }
+    let force_start_in_tray = std::env::args().any(|arg| arg == "--start-in-tray");
+    let _main_app_mutex = watchers::acquire_main_app_mutex();
+    configure_webview2_browser_args(live_appdata);
 
     let app = tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("achmedia", |_ctx, request, responder| {
@@ -21,8 +72,10 @@ pub fn run() {
                 responder.respond(response);
             });
         })
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            let _ = window_mgr::ensure_main_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if !argv.iter().any(|a| a == "--start-in-tray") {
+                let _ = window_mgr::ensure_main_window(app);
+            }
         }))
         .setup(move |app| {
             let resource_dir = app
@@ -36,14 +89,70 @@ pub fn run() {
             let resolved_paths = paths::resolve_app_paths(resource_dir, roaming_dir, live_appdata);
             let state = app_state::AppState::new(resolved_paths);
             state.hydrate_from_disk();
+            let start_in_tray = force_start_in_tray
+                || state
+                    .prefs
+                    .lock()
+                    .ok()
+                    .and_then(|p| p.get("startInTray").and_then(serde_json::Value::as_bool))
+                    .unwrap_or(false);
+            let overlay_shortcut = state
+                .prefs
+                .lock()
+                .ok()
+                .and_then(|p| p.get("overlayShortcut").and_then(serde_json::Value::as_str).map(str::to_string))
+                .unwrap_or_default();
+            let initial_prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| serde_json::json!({}));
+            let _ = commands::playtime::sync_steam_localconfig_playtime(&state.paths, &initial_prefs);
+            let launch_on_game_start = initial_prefs
+                .get("launchOnGameStart")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
+            if launch_on_game_start {
+                let _ = commands::system_data::sync_game_watcher_daemon(true, &state.paths);
+            }
             app.manage(state);
             tray::init_tray(app.handle())?;
+            watchers::spawn_background_watchers(app.handle().clone());
+            let epic_boot_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                commands::epic::sync_epic_official_configs_background(epic_boot_handle, "startup")
+                    .await;
+            });
+            let unofficial_boot_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                commands::folders::sync_unofficial_games_background(unofficial_boot_handle).await;
+            });
+            commands::controller::sync_controller_prefs(app.handle(), &initial_prefs);
+            commands::controller::spawn_controller_watcher(app.handle().clone());
+            if !overlay_shortcut.trim().is_empty() {
+                commands::overlay::spawn_overlay_hotkey_listener(app.handle().clone(), &overlay_shortcut);
+            }
+
+            if let Some(main_win) = app.get_webview_window(window_mgr::MAIN_WINDOW_LABEL) {
+                if start_in_tray {
+                    window_mgr::schedule_destroy_main_window(app.handle());
+                } else {
+                    window_mgr::apply_main_window_prefs(&main_win, app.handle(), false);
+                    window_mgr::create_splash_window(app.handle());
+                    let fallback_handle = app.handle().clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(6500));
+                        window_mgr::reveal_main_and_close_splash(&fallback_handle);
+                    });
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
             if window.label() == window_mgr::MAIN_WINDOW_LABEL {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     let app_handle = window.app_handle().clone();
+                    if let Some(win) = app_handle.get_webview_window(window_mgr::MAIN_WINDOW_LABEL) {
+                        window_mgr::save_main_window_bounds(&app_handle, &win);
+                    }
                     let allow_exit = app_handle
                         .try_state::<app_state::AppState>()
                         .map(|s| s.allow_exit.load(Ordering::SeqCst))
@@ -63,6 +172,10 @@ pub fn run() {
             window_mgr::maximize_window,
             window_mgr::close_window,
             window_mgr::tray_action,
+            window_mgr::set_window_zoom,
+            window_mgr::get_window_position,
+            window_mgr::get_display_workarea,
+            window_mgr::boot_reveal_main_window,
             commands::prefs::boot_init,
             commands::prefs::load_preferences,
             commands::prefs::preferences_update,
@@ -71,6 +184,7 @@ pub fn run() {
             commands::prefs::app_get_version,
             commands::themes::themes_list,
             commands::themes::themes_reload,
+            commands::themes::themes_save_custom,
             commands::configs::load_configs,
             commands::configs::get_config_by_name,
             commands::configs::blacklist_list,
@@ -78,10 +192,28 @@ pub fn run() {
             commands::configs::config_select_active,
             commands::configs::config_clear_active,
             commands::configs::config_get_active_selection,
+            commands::configs::save_config,
+            commands::configs::rename_and_save_config,
+            commands::configs::delete_config,
+            commands::configs::config_blacklist,
+            commands::configs::blacklist_add_manual,
+            commands::configs::blacklist_reset,
+            commands::configs::blacklist_check,
+            commands::configs::config_get_by_appid,
+            commands::configs::config_set_achievement_language,
+            commands::configs::x360recomp_set_profile,
             commands::achievements::load_achievement_data,
             commands::achievements::load_saved_achievements,
+            commands::achievements::achievement_manual_state,
+            commands::achievements::achievement_pins_set,
+            commands::achievements::platinum_manual,
+            commands::achievements::rarity_refresh_selected_config,
+            commands::achievements::platinum_find_selected_config,
+            commands::achievements::schema_regenerate,
             commands::dashboard::dashboard_summary_bootstrap,
             commands::dashboard::dashboard_summary_validate,
+            commands::dashboard::dashboard_summary_upsert_many,
+            commands::dashboard::dashboard_summary_invalidate_platform,
             commands::dashboard::dashboard_artwork,
             commands::dashboard::check_local_game_image_meta,
             commands::dashboard::check_local_game_header_meta,
@@ -93,7 +225,14 @@ pub fn run() {
             commands::media::load_presets,
             commands::media::load_san_presets,
             commands::media::collections_list,
-            commands::media::folders_list,
+            commands::folders::folders_list,
+            commands::folders::folders_add,
+            commands::folders::folders_remove,
+            commands::folders::folders_block,
+            commands::folders::folders_unblock,
+            commands::folders::folders_rescan,
+            commands::folders::generate_auto_configs,
+            commands::folders::generation_progress_get_active,
             commands::media::playtime_get_totals,
             commands::media::playtime_last_played,
             commands::presets::load_native_preset_draft,
@@ -108,19 +247,141 @@ pub fn run() {
             commands::notifications::reveal_notification_popup,
             commands::notifications::get_notification_popup_payload,
             commands::notifications::close_notification_popup,
+            commands::epic::epic_official_status,
+            commands::epic::epic_official_connect,
+            commands::epic::epic_official_disconnect,
+            commands::epic::epic_official_import_library,
+            commands::epic::resolve_epic_store_url,
+            commands::epic::open_external_url,
+            commands::dialogs::select_folder,
+            commands::dialogs::select_screenshot_folder,
+            commands::dialogs::get_default_screenshot_folder,
+            commands::dialogs::select_record_folder,
+            commands::dialogs::get_default_record_folder,
+            commands::dialogs::select_file,
+            commands::dialogs::select_image_file,
+            commands::dialogs::select_executable,
+            commands::dialogs::read_local_image_data_url,
+            commands::dialogs::choose_san_preset_asset,
+            commands::launch_store::launch_executable,
+            commands::launch_store::find_game_executable,
+            commands::launch_store::find_all_game_executables,
+            commands::launch_store::cancel_executable_search,
+            commands::launch_store::open_ea_app,
+            commands::launch_store::resolve_gog_store_url,
+            commands::launch_store::resolve_playstation_store_url,
+            commands::launch_store::uplay_steam_appid,
+            commands::artwork::config_set_custom_cover_path,
+            commands::artwork::config_set_custom_header_path,
+            commands::artwork::artwork_sources,
+            commands::artwork::artwork_download,
+            commands::artwork::artwork_ensure,
+            commands::artwork::ensure_game_header,
+            commands::artwork::redownload_game_header,
+            commands::artwork::save_game_image,
+            commands::artwork::dashboard_ensure_artwork,
+            commands::artwork::dashboard_refresh_game_details,
+            commands::artwork::covers_steam_product_assets,
+            commands::artwork::covers_steamdb,
+            commands::artwork::covers_steamgriddb,
+            commands::artwork::covers_epic_catalog_images,
+            commands::collections::collections_create,
+            commands::collections::collections_update,
+            commands::collections::collections_delete,
+            commands::collections::collections_pick_image,
+            commands::collections::collections_choose_image,
+            commands::collections::collections_remove_image,
+            commands::collections::collections_add_games,
+            commands::collections::collections_remove_games,
+            commands::system_data::startup_get_start_with_windows,
+            commands::system_data::startup_set_start_with_windows,
+            commands::system_data::startup_get_launch_on_game_start,
+            commands::system_data::startup_set_launch_on_game_start,
+            commands::system_data::settings_changelogs_list,
+            commands::system_data::settings_logs_list_sources,
+            commands::system_data::settings_logs_subscribe,
+            commands::system_data::settings_logs_unsubscribe,
+            commands::system_data::settings_logs_open_folder,
+            commands::system_data::profile_backup_export,
+            commands::system_data::profile_backup_choose_restore,
+            commands::system_data::profile_backup_restore,
+            commands::system_data::tray_recent_games,
+            commands::system_data::tray_recent_game,
+            commands::playtime::playtime_get_total,
+            commands::playtime::playtime_set_total,
+            commands::save_parsers::parse_stats_bin,
+            commands::overlay::toggle_overlay,
+            commands::overlay::overlay_preview_opacity,
+            commands::overlay::overlay_preview_background_transparency,
+            commands::overlay::overlay_request_focus,
+            commands::overlay::overlay_drag_region,
+            commands::overlay::set_window_position,
+            commands::overlay::ach_table_view_state,
+            commands::overlay::ach_table_get_view_state,
+            commands::overlay::request_current_config,
+            commands::overlay::update_overlay_shortcut,
+            commands::media_capture::achievement_media_list,
+            commands::media_capture::achievement_media_gallery,
+            commands::media_capture::open_achievement_media,
+            commands::media_capture::record_replay_status,
+            commands::media_capture::notification_screenshot_ready,
+            commands::media_capture::notification_record_visible,
+            commands::controller::overlay_controller_get_state,
+            commands::accounts::steam_official_list_accounts,
+            commands::accounts::retroachievements_status,
+            commands::accounts::retroachievements_connect,
+            commands::accounts::retroachievements_disconnect,
+            commands::accounts::retroachievements_import_library,
+            commands::accounts::xbox_pc_status,
+            commands::accounts::xbox_pc_connect,
+            commands::accounts::xbox_pc_disconnect,
+            commands::accounts::xbox_pc_import_library,
+            commands::achievement_enabler::achievement_enabler_open,
+            commands::achievement_enabler::achievement_enabler_command,
+            commands::system_data::app_update_download,
+            commands::system_data::app_update_install,
+            commands::save_backups::save_backup_status,
+            commands::save_backups::save_backup_run,
+            commands::save_backups::save_backup_restore,
+            commands::save_backups::save_backup_cloud_sync,
+            commands::save_backups::save_backup_open_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| {
-        if let RunEvent::ExitRequested { api, .. } = event {
-            let allow_exit = app_handle
-                .try_state::<app_state::AppState>()
-                .map(|s| s.allow_exit.load(Ordering::SeqCst))
-                .unwrap_or(false);
-            if !allow_exit {
-                api.prevent_exit();
+        match event {
+            RunEvent::ExitRequested { api, .. } => {
+                let allow_exit = app_handle
+                    .try_state::<app_state::AppState>()
+                    .map(|s| s.allow_exit.load(Ordering::SeqCst))
+                    .unwrap_or(false);
+                if !allow_exit {
+                    api.prevent_exit();
+                } else {
+                    commands::media_capture::shutdown_recorder();
+                }
             }
+            RunEvent::Exit => {
+                commands::media_capture::shutdown_recorder();
+            }
+            _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_webview2_browser_args;
+
+    #[test]
+    fn preserves_existing_cdp_port_and_applies_memory_flags() {
+        let args = build_webview2_browser_args("--remote-debugging-port=9229", true);
+        assert!(args.contains("--remote-debugging-port=9229"));
+        assert!(args.contains("--disable-gpu"));
+        assert!(args.contains("--renderer-process-limit=1"));
+        let args_gpu = build_webview2_browser_args("--remote-debugging-port=9229", false);
+        assert!(!args_gpu.contains("--disable-gpu"));
+        assert!(args_gpu.contains("--remote-debugging-port=9229"));
+    }
 }

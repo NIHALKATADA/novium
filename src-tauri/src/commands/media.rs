@@ -353,7 +353,12 @@ pub fn scan_san_presets(paths: &AppPaths) -> Value {
 }
 
 pub fn read_collections(paths: &AppPaths) -> Result<Value, String> {
-    let Some(raw) = read_json_safe(&paths.collections_path) else {
+    let source = if paths.write_collections_path.is_file() {
+        &paths.write_collections_path
+    } else {
+        &paths.collections_path
+    };
+    let Some(raw) = read_json_safe(source) else {
         return Ok(json!({ "collections": [] }));
     };
 
@@ -411,6 +416,8 @@ pub fn read_watched_folders(prefs: &Value) -> Vec<Value> {
 
 pub fn read_playtime_totals(paths: &AppPaths) -> Value {
     for candidate in [
+        paths.write_user_data_dir.join("playtime-totals.json"),
+        paths.write_user_data_dir.join("playtime.json"),
         paths.read_user_data_dir.join("playtime.json"),
         paths.read_user_data_dir.join("playtime-totals.json"),
     ] {
@@ -424,7 +431,7 @@ pub fn read_playtime_totals(paths: &AppPaths) -> Value {
     json!({})
 }
 
-fn value_as_pos_u64(val: &Value) -> Option<u64> {
+pub(crate) fn value_as_pos_u64(val: &Value) -> Option<u64> {
     match val {
         Value::Number(n) => n
             .as_u64()
@@ -446,49 +453,60 @@ fn value_as_pos_u64(val: &Value) -> Option<u64> {
     }
 }
 
-pub fn read_playtime_last_played(paths: &AppPaths) -> Value {
-    for candidate in [
-        paths.read_user_data_dir.join("last-played.json"),
-        paths.read_user_data_dir.join("playtime-last-played.json"),
-    ] {
-        if let Some(Value::Object(obj)) = read_json_safe(&candidate) {
-            if let Some(lp) = obj.get("lastPlayed").and_then(Value::as_object) {
-                return Value::Object(lp.clone());
-            }
-            return Value::Object(obj);
-        }
+fn insert_max_ts(merged: &mut Map<String, Value>, name: &str, ts: u64) {
+    if ts == 0 {
+        return;
     }
+    let cur = merged.get(name).and_then(value_as_pos_u64).unwrap_or(0);
+    if ts > cur {
+        merged.insert(name.to_string(), Value::from(ts));
+    }
+}
+
+fn extract_entry_last_played(val: &Value) -> Option<u64> {
+    if let Some(ts) = value_as_pos_u64(val) {
+        return Some(ts);
+    }
+    val.as_object().and_then(|entry_obj| {
+        ["lastPlayed", "last_played", "lastPlayedAt", "updatedAt"]
+            .iter()
+            .find_map(|k| entry_obj.get(*k).and_then(value_as_pos_u64))
+    })
+}
+
+pub fn read_playtime_last_played(paths: &AppPaths) -> Value {
+    let mut merged = Map::new();
 
     for candidate in [
+        paths.write_user_data_dir.join("playtime-last-played.json"),
+        paths.write_user_data_dir.join("playtime.json"),
+        paths.write_user_data_dir.join("playtime-totals.json"),
+        paths.read_user_data_dir.join("last-played.json"),
+        paths.read_user_data_dir.join("playtime-last-played.json"),
         paths.read_user_data_dir.join("playtime.json"),
         paths.read_user_data_dir.join("playtime-totals.json"),
     ] {
         if let Some(Value::Object(obj)) = read_json_safe(&candidate) {
             if let Some(lp) = obj.get("lastPlayed").and_then(Value::as_object) {
-                return Value::Object(lp.clone());
+                for (name, val) in lp {
+                    if let Some(ts) = extract_entry_last_played(val) {
+                        insert_max_ts(&mut merged, name, ts);
+                    }
+                }
             }
             let source = obj
                 .get("totals")
                 .and_then(Value::as_object)
                 .unwrap_or(&obj);
-            let mut derived = Map::new();
             for (name, val) in source {
-                if let Some(entry_obj) = val.as_object() {
-                    if let Some(ts) = ["lastPlayed", "last_played", "lastPlayedAt", "updatedAt"]
-                        .iter()
-                        .find_map(|k| entry_obj.get(*k).and_then(value_as_pos_u64))
-                    {
-                        derived.insert(name.clone(), Value::from(ts));
-                    }
+                if let Some(ts) = extract_entry_last_played(val) {
+                    insert_max_ts(&mut merged, name, ts);
                 }
-            }
-            if !derived.is_empty() {
-                return Value::Object(derived);
             }
         }
     }
 
-    json!({})
+    Value::Object(merged)
 }
 
 #[tauri::command]
@@ -501,8 +519,11 @@ pub fn resolve_icon_url(
 }
 
 #[tauri::command]
-pub fn get_sound_files(state: State<'_, AppState>) -> Vec<String> {
-    list_sound_files(&state.paths)
+pub async fn get_sound_files(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || list_sound_files(&paths))
+        .await
+        .map_err(|e| format!("get_sound_files join failed: {e}"))
 }
 
 #[tauri::command]
@@ -511,28 +532,24 @@ pub fn get_sound_path(file_name: String, state: State<'_, AppState>) -> String {
 }
 
 #[tauri::command]
-pub fn load_presets(state: State<'_, AppState>) -> Value {
-    scan_presets(&state.paths)
+pub async fn load_presets(state: State<'_, AppState>) -> Result<Value, String> {
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || scan_presets(&paths))
+        .await
+        .map_err(|e| format!("load_presets join failed: {e}"))
 }
 
 #[tauri::command]
-pub fn load_san_presets(state: State<'_, AppState>) -> Value {
-    scan_san_presets(&state.paths)
+pub async fn load_san_presets(state: State<'_, AppState>) -> Result<Value, String> {
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || scan_san_presets(&paths))
+        .await
+        .map_err(|e| format!("load_san_presets join failed: {e}"))
 }
 
 #[tauri::command]
 pub fn collections_list(state: State<'_, AppState>) -> Result<Value, String> {
     read_collections(&state.paths)
-}
-
-#[tauri::command]
-pub fn folders_list(state: State<'_, AppState>) -> Vec<Value> {
-    let prefs = state
-        .prefs
-        .lock()
-        .map(|g| g.clone())
-        .unwrap_or_else(|_| json!({}));
-    read_watched_folders(&prefs)
 }
 
 #[tauri::command]

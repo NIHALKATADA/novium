@@ -56,7 +56,7 @@
         window.__dashboardContextMenuOpen || window.__dashboardContextMenuIgnoreClick ||
         window.OnScreenKeyboard?.isOpen() || window.ConfigListSearch?.isOpen() ||
         window.GameArtworkControls?.isOpen() || window.AchievementMediaViewer?.isOpen() ||
-        panel?.querySelector("#dashboardViewMode[open],#dashboardSortMenu[open],select[data-sel-open='1']")) return null;
+        panel?.querySelector("#dashboardViewMode[open],#dashboardSortMenu[open],#dashboardPlatformMenu[open],select[data-sel-open='1']")) return null;
     return focused;
   }
   const analog = value => {

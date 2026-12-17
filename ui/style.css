@@ -3622,6 +3622,28 @@ body.profile-importing #bootLoading {
   min-width: 150px;
 }
 
+.settings-save-backup-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.settings-save-backup-meta {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--settings-muted-text, var(--app-muted));
+}
+
+.settings-save-backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-save-backup-actions button {
+  min-width: 0;
+}
+
 .settings-backup-warning {
   margin: 0;
   padding: 10px 12px;
