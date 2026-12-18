@@ -6,7 +6,7 @@ use std::time::UNIX_EPOCH;
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use serde_json::{json, Map, Value};
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::app_state::AppState;
 use crate::commands::achievements::{read_achievement_data, read_saved_achievements};
@@ -341,11 +341,12 @@ pub fn compute_dashboard_summary_bootstrap(
             let Some(name) = cfg["name"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
                 continue;
             };
-            if !summary_map.contains_key(name) {
-                if let Some(computed) = compute_summary_entry(paths, prefs, name) {
-                    summary_map.insert(name.to_string(), computed);
-                    imported += 1;
-                }
+            if summary_map.contains_key(name) {
+                continue;
+            }
+            if let Some(computed) = compute_summary_entry(paths, prefs, name) {
+                summary_map.insert(name.to_string(), computed);
+                imported += 1;
             }
         }
     }
@@ -423,16 +424,37 @@ pub fn compute_dashboard_summary_validate(
             .collect()
     };
 
+    let summary_write_path = paths.write_user_data_dir.join("dashboard-summary.json");
+    let source_path = if summary_write_path.is_file() {
+        summary_write_path.clone()
+    } else {
+        paths.read_user_data_dir.join("dashboard-summary.json")
+    };
+    let mut disk_map = read_json_safe(&source_path)
+        .and_then(|v| extract_entries_object(&v).cloned())
+        .unwrap_or_default();
+
     let mut validated = Map::new();
+    let mut changed = Map::new();
     for name in target_names {
         if let Some(entry) = compute_summary_entry(paths, prefs, &name) {
+            if disk_map.get(&name) != Some(&entry) {
+                disk_map.insert(name.clone(), entry.clone());
+                changed.insert(name.clone(), entry.clone());
+            }
             validated.insert(name, entry);
         }
+    }
+
+    if !changed.is_empty() {
+        let payload = json!({ "entries": Value::Object(disk_map) });
+        let _ = atomic_write_json(&summary_write_path, &payload);
     }
 
     Ok(json!({
         "ok": true,
         "entries": Value::Object(validated),
+        "changed": Value::Object(changed),
     }))
 }
 
@@ -795,6 +817,7 @@ pub async fn dashboard_summary_bootstrap(
 #[tauri::command]
 pub async fn dashboard_summary_validate(
     names: Vec<String>,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
     let paths = state.paths.clone();
@@ -803,9 +826,15 @@ pub async fn dashboard_summary_validate(
         .lock()
         .map_err(|_| "failed to lock preferences state".to_string())?
         .clone();
-    tokio::task::spawn_blocking(move || compute_dashboard_summary_validate(&paths, &prefs, &names))
+    let res = tokio::task::spawn_blocking(move || compute_dashboard_summary_validate(&paths, &prefs, &names))
         .await
-        .map_err(|e| format!("dashboard_summary_validate join failed: {e}"))?
+        .map_err(|e| format!("dashboard_summary_validate join failed: {e}"))??;
+    if let Some(changed) = res.get("changed").and_then(Value::as_object) {
+        if !changed.is_empty() {
+            let _ = app.emit("dashboard:summary-updated", json!({ "entries": changed }));
+        }
+    }
+    Ok(res)
 }
 
 #[tauri::command]

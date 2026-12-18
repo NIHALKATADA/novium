@@ -320,7 +320,7 @@ fn merge_saved_value(
     }
 }
 
-fn normalize_platform_token(raw: &str) -> String {
+pub fn normalize_platform_token(raw: &str) -> String {
     let lc = raw.trim().to_ascii_lowercase();
     if lc.is_empty() {
         "steam".to_string()
@@ -546,6 +546,11 @@ pub fn read_saved_achievements(
         }
     }
 
+    let schema_rows = read_achievement_data(paths, prefs, config_name, Some(&json!({ "includeRarity": false })))
+        .ok()
+        .and_then(|v| v.get("achievements").and_then(Value::as_array).cloned())
+        .unwrap_or_default();
+
     // 2. Read <save_path>/achievements.json or binary/INI emulator save formats.
     if !save_path_str.is_empty() {
         let sp = Path::new(&save_path_str);
@@ -558,13 +563,28 @@ pub fn read_saved_achievements(
             if let Some(raw_save) = read_json_safe(&save_json) {
                 merge_saved_value(&mut saved_map, &raw_save, true);
             }
-        } else {
-            let schema_rows = read_achievement_data(paths, prefs, config_name, Some(&json!({ "includeRarity": false })))
-                .ok()
-                .and_then(|v| v.get("achievements").and_then(Value::as_array).cloned())
-                .unwrap_or_default();
-            if let Some(parsed_map) = save_parsers::read_platform_save_snapshot(sp, &schema_rows) {
-                merge_saved_value(&mut saved_map, &Value::Object(parsed_map), true);
+        } else if let Some(parsed_map) = save_parsers::read_platform_save_snapshot(sp, &schema_rows) {
+            merge_saved_value(&mut saved_map, &Value::Object(parsed_map), true);
+        }
+    }
+
+    // 2b. Modular per-game & engine save-file parsers (merge only un-earned entries).
+    let parser_eval = save_parsers::evaluate_game_save_parsers_for_rules(paths, &config, &schema_rows);
+    if let Some(inferred_map) = parser_eval.get("inferred").and_then(Value::as_object) {
+        if !inferred_map.is_empty() {
+            let mut filtered = Map::new();
+            for (k, v) in inferred_map {
+                let already_earned = saved_map
+                    .get(k)
+                    .and_then(|cur| cur.get("earned"))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                if !already_earned {
+                    filtered.insert(k.clone(), v.clone());
+                }
+            }
+            if !filtered.is_empty() {
+                merge_saved_value(&mut saved_map, &Value::Object(filtered), true);
             }
         }
     }

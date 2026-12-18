@@ -55,6 +55,8 @@ const EPIC_PRODUCT_MAPPING_URL: &str =
     "https://store-content.ak.epicgames.com/api/content/productmapping/";
 const EPIC_STORE_CONTENT_BASE: &str =
     "https://store-content.ak.epicgames.com/api/en-US/content/products";
+const EPIC_DATASTORAGE_SAVESYNC_BASE: &str =
+    "https://datastorage-public-service-prod.ol.epicgames.com/api/v1/access/egstore/savesync";
 
 const EPIC_AUTH_WINDOW_PREFIX: &str = "epic-official-auth-";
 const EPIC_AUTH_CALLBACK_HOST: &str = "epic-auth-callback.localhost";
@@ -179,7 +181,7 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn build_http_client(timeout_secs: u64) -> Result<Client, String> {
+pub(crate) fn build_http_client(timeout_secs: u64) -> Result<Client, String> {
     Client::builder()
         .timeout(Duration::from_secs(timeout_secs.max(5)))
         .user_agent(EPIC_LAUNCHER_USER_AGENT)
@@ -187,7 +189,7 @@ fn build_http_client(timeout_secs: u64) -> Result<Client, String> {
         .map_err(|e| format!("Failed to initialize HTTP client: {e}"))
 }
 
-fn atomic_write_bytes(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn atomic_write_bytes(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -358,7 +360,7 @@ fn extract_auth_result_from_url(raw_url: &Url, cfg: &EpicAuthConfig) -> Option<R
     None
 }
 
-fn token_secret() -> String {
+pub(crate) fn token_secret() -> String {
     let env_secret = env_trimmed("EPIC_TOKEN_SECRET");
     if env_secret.is_empty() {
         DEFAULT_EPIC_TOKEN_SECRET.to_string()
@@ -367,7 +369,7 @@ fn token_secret() -> String {
     }
 }
 
-fn encrypt_tokens(payload: &Value, secret: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn encrypt_tokens(payload: &Value, secret: &str) -> Result<Vec<u8>, String> {
     let mut salt = [0u8; 16];
     let mut iv = [0u8; 12];
     rand::thread_rng().fill_bytes(&mut salt);
@@ -394,7 +396,7 @@ fn encrypt_tokens(payload: &Value, secret: &str) -> Result<Vec<u8>, String> {
     serde_json::to_vec(&envelope).map_err(|e| e.to_string())
 }
 
-fn decrypt_tokens(raw: &[u8], secret: &str) -> Result<Value, String> {
+pub(crate) fn decrypt_tokens(raw: &[u8], secret: &str) -> Result<Value, String> {
     let envelope: Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
     let salt = B64
         .decode(envelope["s"].as_str().unwrap_or(""))
@@ -3958,6 +3960,269 @@ pub async fn resolve_epic_store_url(input: Value) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
+fn extract_epic_savesync_files(payload: &Value) -> Vec<(String, String)> {
+    let Some(files) = payload.get("files").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = files
+        .iter()
+        .filter_map(|(name, meta)| {
+            let link = meta.get("readLink").and_then(Value::as_str)?.trim();
+            if link.is_empty() {
+                None
+            } else {
+                Some((name.clone(), link.to_string()))
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+fn find_legendary_exe() -> Option<PathBuf> {
+    if let Some(path_env) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_env) {
+            let cand = dir.join("legendary.exe");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    if let Some(local_app) = dirs::data_local_dir() {
+        for cand in [
+            local_app.join("Programs").join("Heroic").join("resources").join("app.asar.unpacked").join("build").join("bin").join("x64").join("win32").join("legendary.exe"),
+            local_app.join("legendary").join("legendary.exe"),
+        ] {
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+async fn fetch_epic_savesync_listing(
+    client: &Client,
+    paths: &AppPaths,
+    account_id: &str,
+    app_name: &str,
+    manifests: bool,
+) -> Result<Value, String> {
+    let suffix = if manifests { "manifests/" } else { "" };
+    let url = format!("{EPIC_DATASTORAGE_SAVESYNC_BASE}/{account_id}/{app_name}/{suffix}");
+    for force_refresh in [false, true] {
+        let token = ensure_epic_access_token(client, paths, force_refresh).await?;
+        let access = token
+            .get("access_token")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if access.is_empty() {
+            return Err("epic-token-missing".to_string());
+        }
+        let resp = client
+            .get(&url)
+            .header("Authorization", format!("bearer {access}"))
+            .send()
+            .await
+            .map_err(|e| format!("Epic cloud save lookup failed: {e}"))?;
+        let status = resp.status();
+        if matches!(status.as_u16(), 401 | 403) && !force_refresh {
+            continue;
+        }
+        if status.as_u16() == 404 {
+            return Ok(json!({ "files": {} }));
+        }
+        if !status.is_success() {
+            return Err(format!("Epic cloud save HTTP {}", status.as_u16()));
+        }
+        return resp
+            .json::<Value>()
+            .await
+            .map_err(|e| format!("Invalid Epic cloud save listing: {e}"));
+    }
+    Err("Epic authentication rejected cloud save request.".to_string())
+}
+
+#[tauri::command]
+pub async fn epic_official_pull_cloud_saves(
+    payload: Value,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let config_name = payload
+        .get("configName")
+        .or_else(|| payload.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if config_name.is_empty() {
+        return Ok(json!({ "ok": false, "error": "configName is required." }));
+    }
+
+    let prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let paths = state.paths.clone();
+    let cfg = match crate::commands::configs::find_config_by_name(&paths, &prefs, &config_name) {
+        Ok(c) => c,
+        Err(err) => return Ok(json!({ "ok": false, "error": err })),
+    };
+
+    let epic_app_name = cfg
+        .get("epic_app_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    if epic_app_name.is_empty() {
+        return Ok(json!({ "ok": false, "error": "Game is missing Epic app metadata." }));
+    }
+
+    let client = build_http_client(30)?;
+    let token_val = match ensure_epic_access_token(&client, &paths, false).await {
+        Ok(t) => t,
+        Err(err) => {
+            return Ok(json!({
+                "ok": false,
+                "needsAuth": true,
+                "error": if err.contains("missing") {
+                    "Connect Epic Games in Settings -> Accounts first."
+                } else {
+                    "Epic sign-in expired. Reconnect Epic Games in Settings."
+                }
+            }));
+        }
+    };
+
+    let account_id = normalize_epic_account_id(
+        cfg.get("epic_account_id")
+            .and_then(Value::as_str)
+            .or_else(|| token_val.get("account_id").and_then(Value::as_str)),
+    );
+    if account_id.is_empty() {
+        return Ok(json!({ "ok": false, "needsAuth": true, "error": "Epic account ID not found." }));
+    }
+
+    let listing = fetch_epic_savesync_listing(&client, &paths, &account_id, &epic_app_name, false).await?;
+    let all_entries = extract_epic_savesync_files(&listing);
+    let direct_files: Vec<(String, String)> = all_entries
+        .iter()
+        .filter(|(rel, _)| !rel.ends_with(".manifest") && !rel.ends_with(".manifest.tmp"))
+        .cloned()
+        .collect();
+
+    let safe_folder = sanitize_file_segment(&epic_app_name);
+    let staging_dir = paths
+        .write_user_data_dir
+        .join("cloud-saves")
+        .join("epic")
+        .join(if safe_folder.is_empty() { "epic-game" } else { &safe_folder });
+
+    let mut downloaded = 0usize;
+    if !direct_files.is_empty() {
+        fs::create_dir_all(&staging_dir).map_err(|e| format!("Failed to prepare save staging dir: {e}"))?;
+        for (rel_raw, url) in &direct_files {
+            let trimmed_rel = rel_raw
+                .strip_prefix(&format!("{epic_app_name}/"))
+                .unwrap_or(rel_raw.as_str());
+            let Some(rel_path) = crate::commands::save_backups::sanitize_cloud_relative_path(trimmed_rel) else {
+                continue;
+            };
+            let dest = staging_dir.join(rel_path);
+            let bytes = client
+                .get(url)
+                .send()
+                .await
+                .map_err(|e| format!("Failed downloading Epic cloud save file: {e}"))?
+                .bytes()
+                .await
+                .map_err(|e| format!("Failed reading Epic cloud save bytes: {e}"))?;
+            atomic_write_bytes(&dest, &bytes)
+                .map_err(|e| format!("Failed writing staged save file: {e}"))?;
+            downloaded += 1;
+        }
+    } else {
+        let manifests_listing = if all_entries.is_empty() {
+            fetch_epic_savesync_listing(&client, &paths, &account_id, &epic_app_name, true).await?
+        } else {
+            listing
+        };
+        let manifest_entries = extract_epic_savesync_files(&manifests_listing);
+        if manifest_entries.is_empty() {
+            return Ok(json!({
+                "ok": false,
+                "error": "No Epic Cloud saves found for this game on your account."
+            }));
+        }
+        let Some(legendary_exe) = find_legendary_exe() else {
+            return Ok(json!({
+                "ok": false,
+                "manifestOnly": true,
+                "error": "Epic stores this game's cloud saves as compressed Launcher manifests. Sync the game once via Epic Games Launcher or install legendary CLI to unpack them locally."
+            }));
+        };
+        fs::create_dir_all(&staging_dir).map_err(|e| format!("Failed to create staging dir: {e}"))?;
+        let app_clone = epic_app_name.clone();
+        let stage_clone = staging_dir.clone();
+        let status_res = tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let mut cmd = std::process::Command::new(&legendary_exe);
+            cmd.args(["download-saves", &app_clone, "--save-path"])
+                .arg(&stage_clone)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            let out = cmd.output().map_err(|e| format!("Failed to run legendary: {e}"))?;
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if let Err(err) = status_res {
+            return Ok(json!({ "ok": false, "error": format!("legendary download-saves failed: {err}") }));
+        }
+        downloaded = fs::read_dir(&staging_dir).map(|r| r.count()).unwrap_or(0);
+    }
+
+    if downloaded == 0 {
+        return Ok(json!({ "ok": false, "error": "No usable save files were downloaded from Epic Cloud." }));
+    }
+
+    let app_for_sync = app.clone();
+    let cfg_clone = cfg.clone();
+    let sync_res = tokio::task::spawn_blocking(move || {
+        crate::commands::save_backups::backup_cloud_pull_and_sync(
+            &app_for_sync,
+            &paths,
+            &prefs,
+            &cfg_clone,
+            &staging_dir,
+            "cloud-pull",
+            "Epic Cloud Sync",
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    match sync_res {
+        Ok(entry) => Ok(json!({
+            "ok": true,
+            "provider": "epic",
+            "filesDownloaded": downloaded,
+            "entry": entry,
+        })),
+        Err(err) => Ok(json!({ "ok": false, "error": err })),
+    }
+}
+
 #[tauri::command]
 pub fn open_external_url(url: String) -> Value {
     let Ok(parsed) = Url::parse(url.trim()) else {
@@ -4128,6 +4393,25 @@ mod tests {
         assert_eq!(
             index.get(&super::normalize_title_for_steam_match("Sid Meier's Civilization VI")),
             Some(&"289070".to_string())
+        );
+    }
+
+    #[test]
+    fn test_extract_epic_savesync_files_filters_and_sorts() {
+        let payload = json!({
+            "files": {
+                "Slot2/save.sav": { "readLink": "https://cdn.example/s2" },
+                "EmptyLink.sav": { "readLink": "   " },
+                "Slot1/save.sav": { "readLink": "https://cdn.example/s1" }
+            }
+        });
+        let extracted = super::extract_epic_savesync_files(&payload);
+        assert_eq!(
+            extracted,
+            vec![
+                ("Slot1/save.sav".to_string(), "https://cdn.example/s1".to_string()),
+                ("Slot2/save.sav".to_string(), "https://cdn.example/s2".to_string()),
+            ]
         );
     }
 }

@@ -46,6 +46,13 @@
         align-items: center;
         justify-content: center;
         gap: 16px;
+        cursor: grab;
+        app-region: drag;
+        -webkit-app-region: drag;
+      }
+
+      .splash-card:active {
+        cursor: grabbing;
       }
 
       .splash-ring {
@@ -129,8 +136,8 @@
       }
     </style>
   </head>
-  <body>
-    <main class="splash-card">
+  <body data-tauri-drag-region>
+    <main class="splash-card" data-tauri-drag-region>
       <div class="splash-ring" aria-hidden="true">
         <img
           src="assets/icon.png"
@@ -168,6 +175,10 @@
         rootStyle.setProperty("--accent2", pal.accent2);
         rootStyle.setProperty("--text", pal.text);
         rootStyle.setProperty("--muted", pal.muted);
+        document.querySelector(".splash-card")?.addEventListener("pointerdown", (event) => {
+          if (event.button !== 0) return;
+          void window.__TAURI_INTERNALS__?.invoke?.("plugin:window|start_dragging");
+        });
       })();
     </script>
   </body>

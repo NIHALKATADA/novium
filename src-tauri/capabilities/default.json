@@ -2,8 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the main window and notification popup",
-  "windows": ["main", "notification-popup*", "overlay", "epic-auth", "xbox-auth"],
+  "windows": ["main", "splash", "notification-popup*", "overlay", "epic-auth", "xbox-auth", "steam-cloud-auth"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "core:window:allow-start-dragging"
   ]
 }

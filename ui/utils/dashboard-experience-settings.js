@@ -27,7 +27,8 @@
     ["dashboardRecentUnlocksLimit", "recentUnlocks", "Recent unlocks", 5, 1, Number.MAX_SAFE_INTEGER, 1, ""],
     ["dashboardAlmostCompletedLimit", "almostComplete", "Almost completed", 5, 1, Number.MAX_SAFE_INTEGER, 1, ""],
   ];
-  const defaults = Object.freeze({ ...Object.fromEntries([...flags, ...numbers, ...sectionNumbers].map(([key, , , value]) => [key, value])), dashboardCollapsedSections: [], dashboardPreviewSize: {} });
+  const sectionFormats = ["grid", "strip", "compact"];
+  const defaults = Object.freeze({ ...Object.fromEntries([...flags, ...numbers, ...sectionNumbers].map(([key, , , value]) => [key, value])), dashboardCollapsedSections: [], dashboardSectionFormat: "grid", saveBackupMaxSlots: 10, dashboardPreviewSize: {} });
   function normalizePreviewSize(value) {
     const result = {};
     for (const mode of ["compact", "expanded"]) {
@@ -48,8 +49,11 @@
     if (result.dashboardMaxCardsPerRow > 0) result.dashboardMinCardsPerRow = Math.min(result.dashboardMinCardsPerRow, result.dashboardMaxCardsPerRow);
     result.dashboardCollapsedSections = Array.isArray(prefs.dashboardCollapsedSections)
       ? [...new Set(prefs.dashboardCollapsedSections.filter(key => ["lastPlayed", "almostComplete", "recentUnlocks"].includes(key)))] : [];
+    result.dashboardSectionFormat = sectionFormats.includes(prefs.dashboardSectionFormat) ? prefs.dashboardSectionFormat : "grid";
+    const maxSlotsRaw = Number(prefs.saveBackupMaxSlots);
+    result.saveBackupMaxSlots = Number.isFinite(maxSlotsRaw) ? Math.min(10, Math.max(5, Math.round(maxSlotsRaw))) : 10;
     result.dashboardPreviewSize = normalizePreviewSize(prefs.dashboardPreviewSize);
     return result;
   }
-  return { flags, numbers, sectionNumbers, defaults, normalize, normalizePreviewSize };
+  return { flags, numbers, sectionNumbers, sectionFormats, defaults, normalize, normalizePreviewSize };
 });

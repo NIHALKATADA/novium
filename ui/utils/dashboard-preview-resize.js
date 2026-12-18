@@ -38,12 +38,12 @@ window.DashboardPreviewResize = {
     function apply() {
       if (!isVisible()) return;
       const b = bounds(), value = draft || getSize()?.[mode()];
-      const fallbackWidth = b.dock ? clamp(b.width * 0.36, 350, 460) - 10 : b.maxWidth;
+      const fallbackWidth = b.dock ? clamp(b.width * 0.32, 320, 420) : b.maxWidth;
       const size = { width: Math.round(clamp(value?.width || fallbackWidth, b.minWidth, b.maxWidth)),
         height: Math.round(clamp(value?.height || b.maxHeight, b.minHeight, b.maxHeight)) };
       setStyle(view, "width", `${size.width}px`); setStyle(view, "height", `${size.height}px`);
       for (const key of ["left", "right", "top", "bottom"]) view.style.removeProperty(key);
-      if (b.dock) setStyle(panel, "--dashboard-preview-width", `${size.width + 10}px`);
+      if (b.dock) setStyle(panel, "--dashboard-preview-width", `${size.width}px`);
       else {
         panel.style.removeProperty("--dashboard-preview-width");
         setStyle(view, "left", `${Math.round((b.width - size.width) / 2)}px`);

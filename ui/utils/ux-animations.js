@@ -132,6 +132,47 @@
       "tab-stats",
       "tab-logs",
     ];
+    const tabIcons = {
+      "tab-general": `<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>`,
+      "tab-notification": `<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>`,
+      "tab-folders": `<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>`,
+      "tab-advanced": `<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="15" x2="23" y2="15"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="15" x2="4" y2="15"/>`,
+      "tab-customisation": `<path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5Z"/>`,
+      "tab-backupRestore": `<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>`,
+      "tab-platformGuide": `<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>`,
+      "tab-stats": `<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>`,
+      "tab-logs": `<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>`,
+    };
+    const injectCrispTabSvg = (el, id) => {
+      const inner = tabIcons[id];
+      if (!inner) return;
+      if (!el.querySelector(":scope > .ds-tab-label")) {
+        const textNodes = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE);
+        const labelText = textNodes.map((n) => n.textContent).join(" ").trim() || el.textContent.trim();
+        const span = document.createElement("span");
+        span.className = "ds-tab-label";
+        span.textContent = labelText;
+        for (const n of textNodes) n.remove();
+        el.append(span);
+      }
+      if (el.querySelector(":scope > svg.ds-tab-svg")) return;
+      const svgNS = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("class", "ds-tab-svg");
+      svg.setAttribute("width", "16");
+      svg.setAttribute("height", "16");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("stroke", "currentColor");
+      svg.setAttribute("stroke-width", "2");
+      svg.setAttribute("stroke-linecap", "round");
+      svg.setAttribute("stroke-linejoin", "round");
+      svg.setAttribute("shape-rendering", "geometricPrecision");
+      svg.setAttribute("aria-hidden", "true");
+      svg.innerHTML = inner;
+      el.prepend(svg);
+    };
+
     if (tabGeneral && !tabsRail.querySelector(".ds-sidebar-tablist")) {
       const tablist = document.createElement("div");
       tablist.className = "ds-sidebar-tablist";
@@ -154,6 +195,7 @@
           dataLabel.dataset.dsNavGroup = "system";
           tablist.append(dataLabel);
         }
+        injectCrispTabSvg(el, id);
         tablist.append(el);
       }
     }
@@ -179,13 +221,26 @@
           activePill.style.opacity = "0";
           return;
         }
-        const railRect = tabsRail.getBoundingClientRect();
-        const tabRect = activeTab.getBoundingClientRect();
-        const top = Math.round(tabRect.top - railRect.top + tabsRail.scrollTop);
-        const height = Math.round(tabRect.height);
+        let top = 0;
+        let node = activeTab;
+        let measured = false;
+        while (node && node !== tabsRail) {
+          top += node.offsetTop;
+          node = node.offsetParent;
+          if (node === tabsRail) {
+            measured = true;
+            break;
+          }
+        }
+        if (!measured) {
+          const railRect = tabsRail.getBoundingClientRect();
+          const tabRect = activeTab.getBoundingClientRect();
+          top = Math.round(tabRect.top - railRect.top + tabsRail.scrollTop);
+        }
+        const height = activeTab.offsetHeight || Math.round(activeTab.getBoundingClientRect().height);
         activePill.style.opacity = "1";
         activePill.style.height = `${height}px`;
-        activePill.style.transform = `translate3d(0, ${top}px, 0)`;
+        activePill.style.transform = `translate3d(0, ${Math.round(top)}px, 0)`;
       });
     };
 
@@ -351,6 +406,7 @@
     const pill = document.createElement("div");
     pill.className = "ds-seg-indicator";
     pill.setAttribute("aria-hidden", "true");
+    pill.setAttribute("role", "presentation");
     bar.append(pill);
 
     let activeId = defaultId;
@@ -388,20 +444,8 @@
       btn.textContent = seg.label;
       btn.addEventListener(
         "click",
-        (event) => {
-          const prevFocused = document.activeElement;
+        () => {
           activate(seg.id, true);
-          // Avoid stale focus outline on sibling segment button after pointer/programmatic click
-          if (bar.contains(prevFocused) && prevFocused !== btn) {
-            if (event.detail > 0 || isRecentPointerInteraction() || Date.now() - lastKeyboardNavTs > 250) {
-              prevFocused.blur();
-              btn.blur();
-            } else {
-              btn.focus({ preventScroll: true });
-            }
-          } else if (event.detail > 0 || isRecentPointerInteraction()) {
-            btn.blur();
-          }
         },
         { signal },
       );
@@ -546,8 +590,32 @@
 
   function declutterNotificationTab() {
     const stack = document.querySelector("#notificationTab > .settings-tab-stack");
+    const notifTab = document.getElementById("notificationTab");
     if (!stack || stack.dataset.dsDecluttered === "1") return;
     stack.dataset.dsDecluttered = "1";
+
+    // Unify notifications: move Notification Style Studio directly into the Notification tab
+    const studioSection = document.getElementById("notificationCustomisationSection");
+    if (studioSection) {
+      stack.append(studioSection);
+    }
+
+    // Hide duplicate Classic vs SAN Preset pickers depending on whether SAN presets are active
+    if (notifTab) {
+      for (const sel of notifTab.querySelectorAll("select[id*='SanPreset'], select[id*='sanPreset']")) {
+        sel.closest(".settings-control")?.classList.add("ds-notif-san-row");
+      }
+      for (const sel of notifTab.querySelectorAll("select[id*='Preset']:not([id*='SanPreset']), select[id*='presetDropdown']")) {
+        sel.closest(".settings-control")?.classList.add("ds-notif-classic-row");
+      }
+      const sanCheckbox = document.getElementById("settings-useSanPresetCheckbox");
+      const syncPresetEngineMode = () => {
+        notifTab.classList.toggle("ds-san-mode", sanCheckbox?.checked === true);
+      };
+      syncPresetEngineMode();
+      sanCheckbox?.addEventListener("change", syncPresetEngineMode, { signal });
+      resyncOpenHandlers.push(syncPresetEngineMode);
+    }
 
     const emulatorMeta = [
       ["settings-xeniaNotificationControls", "Xenia"],
@@ -588,6 +656,15 @@
         label: t("settings.notifSeg.emulators", "Emulators"),
         ids: emulatorMeta.map(([id]) => id),
       },
+      ...(studioSection
+        ? [
+            {
+              id: "studio",
+              label: t("settings.notifSeg.studio", "Style Studio"),
+              ids: ["notificationCustomisationSection"],
+            },
+          ]
+        : []),
     ];
 
     let emuChipRow = null;
@@ -657,6 +734,9 @@
           el.classList.toggle("ds-seg-hidden", !isCurrent);
           if (isCurrent) {
             el.open = true;
+            if (id === "notificationCustomisationSection") {
+              addTimer(() => el.dispatchEvent(new Event("toggle")), 25);
+            }
             if (animate && !prefersReducedMotion()) {
               el.classList.remove("ds-seg-enter");
               clearAnimClass(el, "ds-seg-enter", 450);
@@ -880,11 +960,6 @@
         label: t("settings.custSeg.themeStudio", "Theme Studio"),
         ids: ["themeCustomisationSection"],
       },
-      {
-        id: "notifStudio",
-        label: t("settings.custSeg.notifStudio", "Notification Studio"),
-        ids: ["dsNotificationSettingsBackBanner", "notificationCustomisationSection"],
-      },
     ];
 
     const applyCustSegState = (segId, animate) => {
@@ -920,25 +995,44 @@
       addRaf(seg.syncPill);
     });
 
+    const root = document.getElementById("themeCustomisationEditor");
+    const enhanceThemeStudio = () => {
+      if (!root) return;
+      if (!root.querySelector(".ds-theme-studio-intro") && root.children.length > 0) {
+        const intro = document.createElement("p");
+        intro.className = "ds-setting-hint ds-theme-studio-intro";
+        intro.textContent = "Pick a base theme, edit the main colors or corner roundness below to preview live, and save your own custom theme.";
+        root.prepend(intro);
+      }
+      // Collapse dense internal CSS token groups ("Controls & states" / corner radii) under one optional disclosure so key colors stay clear
+      for (const h of root.querySelectorAll("legend, h5, h4, .customisation-editor-group-title")) {
+        const txt = String(h.textContent || "").trim().toLowerCase();
+        const grp = h.closest(".customisation-editor-group");
+        if (grp && (txt.includes("controls") || txt.includes("radius") || txt.includes("corner")) && !grp.dataset.dsCollapsible) {
+          grp.dataset.dsCollapsible = "1";
+          const children = [...grp.children].filter((c) => c !== h);
+          const d = document.createElement("details");
+          d.className = "ds-token-advanced";
+          const s = document.createElement("summary");
+          s.textContent = `${h.textContent.trim()} (Advanced)`;
+          d.append(s, ...children);
+          h.replaceWith(d);
+        }
+      }
+    };
+    if (root) {
+      enhanceThemeStudio();
+      const tObs = new MutationObserver(enhanceThemeStudio);
+      tObs.observe(root, { childList: true });
+      observers.push(tObs);
+    }
+
     document.getElementById("tab-customisation")?.addEventListener(
       "click",
       () => {
         applyCustSegState(seg.getActive(), false);
         addRaf(seg.syncPill);
         addTimer(() => seg.syncPill(), 30);
-      },
-      { signal },
-    );
-
-    stack.addEventListener(
-      "click",
-      (event) => {
-        const segBtn = event.target?.closest?.(".ds-seg-btn");
-        if (segBtn?.dataset.seg === "notifStudio") {
-          addTimer(() => {
-            document.getElementById("notificationCustomisationSection")?.dispatchEvent(new Event("toggle"));
-          }, 25);
-        }
       },
       { signal },
     );
@@ -964,11 +1058,11 @@
       ["settings-notificationMonitorSelect", "settings.help.notificationMonitor", "Display used to show popups and capture achievement screenshots or clips."],
       ["settings-disableProgressCheckbox", "settings.help.disableProgress", "Hides mid-game toast reminders showing partial achievement progress (e.g. 12/50)."],
       ["settings-disablePlaytimeCheckbox", "settings.help.disablePlaytime", "Disables playtime reminder popups shown when starting or playing a game."],
-      ["settings-autoSaveBackupCheckbox", "settings.saveBackup.autoOnExitHint", "Runs Ludusavi save backup and cloud sync in the background right after a tracked game closes."],
+      ["settings-autoSaveBackupCheckbox", "settings.saveBackup.autoOnExitHint", "Runs Ludusavi save backup and cloud sync right after a tracked game closes (no periodic background saves)."],
       ["settings-disablePlatinumCheckbox", "settings.help.disablePlatinum", "Disables the celebratory 100% completion popup when all achievements unlock."],
       ["settings-showNotificationRarityPercentageCheckbox", "settings.help.showRarityPct", "Shows global unlock rarity percentages inside achievement notifications."],
       ["settings-enableTrophyModeCheckbox", "settings.help.enableTrophyMode", "Groups unlocks into Bronze/Silver/Gold tiers using the Rare profile instead of Main."],
-      ["settings-useSanPresetCheckbox", "settings.help.useSanPreset", "Switches notifications from classic HTML presets to rich SAN themes (customized in Notification Studio)."],
+      ["settings-useSanPresetCheckbox", "settings.help.useSanPreset", "Switches popups from Classic presets to SAN themes (edit them under the Style Studio tab above)."],
       ["settings-notificationClickRedirectCheckbox", "settings.help.notificationClickRedirect", "Clicking an on-screen popup opens the unlocked game or achievement inside Novium."],
       ["settings-soundVolumeSlider", "settings.help.soundVolume", "Master playback level for unlock chimes (values above 100% boost quiet files)."],
       ["settings-presetDropdown", "settings.help.mainPreset", "Standard HTML/CSS popup layout used when SAN presets are turned off."],
@@ -1014,91 +1108,140 @@
     }
   }
 
-  function installNotificationCrossNav() {
-    const notifStack = document.querySelector("#notificationTab > .settings-tab-stack");
-    if (notifStack && !document.getElementById("dsNotificationStudioJumpBanner")) {
-      const banner = document.createElement("div");
-      banner.id = "dsNotificationStudioJumpBanner";
-      banner.className = "ds-crossnav-banner";
-      const copy = document.createElement("div");
-      copy.className = "ds-crossnav-copy";
-      const title = document.createElement("span");
-      title.className = "ds-crossnav-title";
-      title.dataset.i18n = "settings.crossnav.toStudioTitle";
-      title.textContent = t("settings.crossnav.toStudioTitle", "Looking to edit popup colors, fonts, badges or SAN themes?");
-      const desc = document.createElement("span");
-      desc.className = "ds-crossnav-desc";
-      desc.dataset.i18n = "settings.crossnav.toStudioDesc";
-      desc.textContent = t(
-        "settings.crossnav.toStudioDesc",
-        "Pick which preset fires below, or open Customisation → Notification Studio to preview & design custom presets.",
-      );
-      copy.append(title, desc);
+  function declutterPlatformGuideTab() {
+    const stack = document.querySelector("#platformGuideTab > .settings-tab-stack");
+    if (!stack || stack.dataset.dsDecluttered === "1") return;
+    stack.dataset.dsDecluttered = "1";
 
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.id = "dsJumpToNotifStudioBtn";
-      btn.className = "ds-crossnav-btn";
-      btn.dataset.i18n = "settings.crossnav.toStudioBtn";
-      btn.textContent = t("settings.crossnav.toStudioBtn", "Open Notification Studio →");
-      btn.addEventListener(
-        "click",
-        () => {
-          document.getElementById("tab-customisation")?.click();
-          addRaf(() => {
-            document.querySelector("#customisationTab .ds-seg-btn[data-seg='notifStudio']")?.click();
-          });
-        },
-        { signal },
-      );
-      banner.append(copy, btn);
-      const segBar = notifStack.querySelector(":scope > .ds-segmented-bar");
-      if (segBar) segBar.after(banner);
-      else notifStack.prepend(banner);
+    const intro = document.getElementById("platformGuideIntro");
+    if (intro) {
+      intro.textContent = "Plain-English guide to adding games, configuring saves & notifications, and checking logs.";
     }
 
-    const studioSection = document.getElementById("notificationCustomisationSection");
-    if (studioSection && !document.getElementById("dsNotificationSettingsBackBanner")) {
-      const guide = document.createElement("div");
-      guide.id = "dsNotificationSettingsBackBanner";
-      guide.className = "ds-studio-guide";
-      if (studioSection.classList.contains("ds-seg-hidden")) {
-        guide.classList.add("ds-seg-hidden");
+    const categories = [
+      {
+        id: "basics",
+        label: t("settings.guideSeg.basics", "Quick Start"),
+        filter: (summaryId) =>
+          !summaryId ||
+          [
+            "platformGuideGenerationSummary",
+            "platformGuideRescanSummary",
+            "platformGuideOnboardingSummary",
+            "platformGuideStateFiltersSummary",
+            "platformGuideLibrarySummary",
+          ].includes(summaryId),
+        includeIntro: true,
+        includeShortcuts: false,
+      },
+      {
+        id: "stores",
+        label: t("settings.guideSeg.stores", "Storefronts"),
+        filter: (summaryId) =>
+          [
+            "platformGuideEpicOfficialSummary",
+            "platformGuideSteamOfficialSummary",
+            "platformGuideXboxPcSummary",
+            "platformGuideRetroAchievementsSummary",
+            "platformGuideUbisoftOfficialSummary",
+            "platformGuideEaOfficialSummary",
+            "platformGuideGogOfficialSummary",
+          ].includes(summaryId),
+        includeIntro: false,
+        includeShortcuts: false,
+      },
+      {
+        id: "emus",
+        label: t("settings.guideSeg.emus", "Emulators"),
+        filter: (summaryId) =>
+          [
+            "platformGuideSteamSummary",
+            "platformGuideUplaySummary",
+            "platformGuideEpicEmuSummary",
+            "platformGuideGogEmuSummary",
+            "platformGuideXeniaSummary",
+            "platformGuideRpcs3Summary",
+            "platformGuideShadps4Summary",
+            "platformGuidePs3RecompSummary",
+            "platformGuidePs4RecompSummary",
+            "platformGuideX360RecompSummary",
+            "platformGuidePcPortsSummary",
+            "platformGuideKytySummary",
+            "platformGuideFf7Summary",
+            "platformGuideMarkerPatchSummary",
+            "platformGuideMadnessPatchSummary",
+            "platformGuideXLiveLessNessSummary",
+            "platformGuideLumaSummary",
+            "platformGuideEnablerSummary",
+            "platformGuideConfigRulesSummary",
+          ].includes(summaryId),
+        includeIntro: false,
+        includeShortcuts: false,
+      },
+      {
+        id: "help",
+        label: t("settings.guideSeg.help", "Saves, Popups & Shortcuts"),
+        filter: (summaryId) =>
+          [
+            "platformGuideActionsSummary",
+            "platformGuidePlatinumSummary",
+            "platformGuideNotificationsSummary",
+            "platformGuideRecoverySummary",
+            "platformGuideLogsSummary",
+            "platformGuideTroubleshootingSummary",
+          ].includes(summaryId),
+        includeIntro: false,
+        includeShortcuts: true,
+      },
+    ];
+
+    const sections = [...stack.querySelectorAll(":scope > .settings-section")];
+    for (const sec of sections) {
+      const details = sec.querySelector(":scope > details.platform-guide-item");
+      if (details) {
+        details.open = true;
       }
-      const copy = document.createElement("div");
-      copy.className = "ds-crossnav-copy";
-      const title = document.createElement("span");
-      title.className = "ds-crossnav-title";
-      title.dataset.i18n = "settings.crossnav.studioTitle";
-      title.textContent = t("settings.crossnav.studioTitle", "Notification Studio — Live Editor & Preset Tester");
-      const desc = document.createElement("span");
-      desc.className = "ds-crossnav-desc";
-      desc.dataset.i18n = "settings.crossnav.studioDesc";
-      desc.textContent = t(
-        "settings.crossnav.studioDesc",
-        "Customize Achievements (HTML/CSS) or SAN presets here, Save Preset, then choose when each triggers under Notification.",
-      );
-      copy.append(title, desc);
-
-      const backBtn = document.createElement("button");
-      backBtn.type = "button";
-      backBtn.id = "dsBackToNotifSettingsBtn";
-      backBtn.className = "ds-crossnav-btn";
-      backBtn.dataset.i18n = "settings.crossnav.backToNotifBtn";
-      backBtn.textContent = t("settings.crossnav.backToNotifBtn", "← Notification Presets & Triggers");
-      backBtn.addEventListener(
-        "click",
-        () => {
-          document.getElementById("tab-notification")?.click();
-          addRaf(() => {
-            document.querySelector("#notificationTab .ds-seg-btn[data-seg='core']")?.click();
-          });
-        },
-        { signal },
-      );
-      guide.append(copy, backBtn);
-      studioSection.before(guide);
     }
+
+    const applyGuideSeg = (segId) => {
+      const activeCat = categories.find((c) => c.id === segId) || categories[0];
+      for (const sec of sections) {
+        if (sec.id === "documentationShortcutsSection") {
+          sec.classList.toggle("ds-seg-hidden", !activeCat.includeShortcuts);
+          continue;
+        }
+        const details = sec.querySelector(":scope > details.platform-guide-item");
+        if (!details) {
+          sec.classList.toggle("ds-seg-hidden", !activeCat.includeIntro);
+          continue;
+        }
+        const sid = details.querySelector(":scope > summary")?.id || "";
+        const match = activeCat.filter(sid);
+        sec.classList.toggle("ds-seg-hidden", !match);
+        if (match) details.open = true;
+      }
+    };
+
+    const seg = buildSegmentedBar(
+      stack,
+      categories.map((c) => ({ id: c.id, label: c.label })),
+      "basics",
+      applyGuideSeg,
+      t("settings.guideSeg.label", "Documentation sections"),
+    );
+    document.getElementById("tab-platformGuide")?.addEventListener(
+      "click",
+      () => {
+        applyGuideSeg(seg.getActive());
+        addRaf(seg.syncPill);
+        addTimer(() => seg.syncPill(), 30);
+      },
+      { signal },
+    );
+  }
+
+  function installNotificationCrossNav() {
+    // Notification Studio now lives directly inside Settings -> Notification.
   }
 
   function installTabAndSectionMotion() {
@@ -1124,15 +1267,6 @@
         }
       }
       window.__dsSyncSettingsIndicator?.();
-      // If a pointer click / tab switch focused a segmented tab pill programmatically, blur it unless keyboard-driven
-      addTimer(() => {
-        if (
-          document.activeElement?.classList?.contains("ds-seg-btn") &&
-          (isRecentPointerInteraction() || Date.now() - lastKeyboardNavTs > 250)
-        ) {
-          document.activeElement.blur();
-        }
-      }, 0);
     };
 
     const runOpenDefaults = () => {
@@ -1161,20 +1295,7 @@
         const isHidden = settingsMenu.classList.contains("hidden");
         if (wasHidden && !isHidden) {
           runOpenDefaults();
-          // Stagger sidebar navigation links when Settings opens
-          if (!prefersReducedMotion()) {
-            const navTabs = [...document.querySelectorAll(".ds-sidebar-tablist > .settings-tab")];
-            navTabs.forEach((el, idx) => {
-              el.style.setProperty("--ds-nav-i", String(idx));
-              el.classList.remove("ds-nav-enter");
-              clearAnimClass(el, "ds-nav-enter", 500);
-            });
-            addRaf(() => navTabs.forEach((el) => el.classList.add("ds-nav-enter")));
-          }
-          const active = tabsContent.querySelector(":scope > .tab-content.active");
-          if (active) triggerPanelCascade(active);
           window.__dsSyncSettingsIndicator?.();
-          addTimer(() => window.__dsSyncSettingsIndicator?.(), 80);
         }
         wasHidden = isHidden;
       });
@@ -1321,6 +1442,38 @@
     window.showNotification = wrapped;
   }
 
+  function syncAllRangeTracks(rootEl = document) {
+    if (!rootEl) return;
+    for (const input of rootEl.querySelectorAll('input[type="range"]')) {
+      const min = Number(input.min || 0);
+      const max = Number(input.max === "" ? 100 : input.max);
+      const val = Number(input.value || min);
+      const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+      input.style.setProperty("--ds-range-pct", `${pct.toFixed(2)}%`);
+    }
+  }
+
+  function installRangeSliderPolish() {
+    const syncOne = (input) => {
+      if (input?.tagName !== "INPUT" || input.type !== "range") return;
+      const min = Number(input.min || 0);
+      const max = Number(input.max === "" ? 100 : input.max);
+      const val = Number(input.value || min);
+      const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+      input.style.setProperty("--ds-range-pct", `${pct.toFixed(2)}%`);
+    };
+    const onRangeUpdate = (e) => syncOne(e.target);
+    document.addEventListener("input", onRangeUpdate, { signal });
+    document.addEventListener("change", onRangeUpdate, { signal });
+    resyncOpenHandlers.push(() => syncAllRangeTracks(document));
+    addTimer(() => syncAllRangeTracks(document), 120);
+    if (typeof MutationObserver === "function" && document.body) {
+      const rObs = new MutationObserver(() => addRaf(() => syncAllRangeTracks(document)));
+      rObs.observe(document.body, { childList: true, subtree: true });
+      observers.push(rObs);
+    }
+  }
+
   function init() {
     decorateSidebar();
     enhanceSettingsHeader();
@@ -1328,8 +1481,10 @@
     declutterNotificationTab();
     declutterAdvancedTab();
     declutterCustomisationTab();
+    declutterPlatformGuideTab();
     installNotificationCrossNav();
     addSettingExplanations();
+    installRangeSliderPolish();
     installTabAndSectionMotion();
     installDashboardAndMainMotion();
     upgradeToastNotifications();

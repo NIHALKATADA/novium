@@ -63,6 +63,7 @@ pub fn run() {
     }
     let force_start_in_tray = std::env::args().any(|arg| arg == "--start-in-tray");
     let _main_app_mutex = watchers::acquire_main_app_mutex();
+    window_mgr::latch_startup_foreground();
     configure_webview2_browser_args(live_appdata);
 
     let app = tauri::Builder::default()
@@ -112,6 +113,13 @@ pub fn run() {
                 let _ = commands::system_data::sync_game_watcher_daemon(true, &state.paths);
             }
             app.manage(state);
+            if let Some(st) = app.try_state::<app_state::AppState>() {
+                commands::system_data::append_app_log(
+                    &st.paths.logs_dir,
+                    "INFO",
+                    &format!("Novium v{} started.", env!("CARGO_PKG_VERSION")),
+                );
+            }
             tray::init_tray(app.handle())?;
             watchers::spawn_background_watchers(app.handle().clone());
             let epic_boot_handle = app.handle().clone();
@@ -135,11 +143,14 @@ pub fn run() {
                 if start_in_tray {
                     window_mgr::schedule_destroy_main_window(app.handle());
                 } else {
+                    if window_mgr::launched_in_background() {
+                        window_mgr::set_no_activate_style(&main_win, true);
+                    }
                     window_mgr::apply_main_window_prefs(&main_win, app.handle(), false);
                     window_mgr::create_splash_window(app.handle());
                     let fallback_handle = app.handle().clone();
                     std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(6500));
+                        std::thread::sleep(std::time::Duration::from_millis(16000));
                         window_mgr::reveal_main_and_close_splash(&fallback_handle);
                     });
                 }
@@ -251,6 +262,7 @@ pub fn run() {
             commands::epic::epic_official_connect,
             commands::epic::epic_official_disconnect,
             commands::epic::epic_official_import_library,
+            commands::epic::epic_official_pull_cloud_saves,
             commands::epic::resolve_epic_store_url,
             commands::epic::open_external_url,
             commands::dialogs::select_folder,
@@ -302,6 +314,7 @@ pub fn run() {
             commands::system_data::settings_logs_subscribe,
             commands::system_data::settings_logs_unsubscribe,
             commands::system_data::settings_logs_open_folder,
+            commands::system_data::log_ui_event,
             commands::system_data::profile_backup_export,
             commands::system_data::profile_backup_choose_restore,
             commands::system_data::profile_backup_restore,
@@ -310,6 +323,9 @@ pub fn run() {
             commands::playtime::playtime_get_total,
             commands::playtime::playtime_set_total,
             commands::save_parsers::parse_stats_bin,
+            commands::save_parsers::inspect_game_save_parser,
+            commands::save_parsers::list_save_parser_specs,
+            commands::save_parsers::save_custom_parser_spec,
             commands::overlay::toggle_overlay,
             commands::overlay::overlay_preview_opacity,
             commands::overlay::overlay_preview_background_transparency,
@@ -328,6 +344,12 @@ pub fn run() {
             commands::media_capture::notification_record_visible,
             commands::controller::overlay_controller_get_state,
             commands::accounts::steam_official_list_accounts,
+            commands::accounts::steam_cloud_status,
+            commands::accounts::steam_cloud_connect,
+            commands::accounts::steam_cloud_disconnect,
+            commands::accounts::steam_cloud_pull_saves,
+            commands::accounts::steam_cloud_list_remote_games,
+            commands::accounts::steam_cloud_pull_selected_saves,
             commands::accounts::retroachievements_status,
             commands::accounts::retroachievements_connect,
             commands::accounts::retroachievements_disconnect,
@@ -345,6 +367,9 @@ pub fn run() {
             commands::save_backups::save_backup_restore,
             commands::save_backups::save_backup_cloud_sync,
             commands::save_backups::save_backup_open_folder,
+            commands::save_backups::save_backup_game_slots,
+            commands::save_backups::save_backup_rename_slot,
+            commands::save_backups::save_backup_set_cloud_filter,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

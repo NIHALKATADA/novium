@@ -18,10 +18,20 @@ mod win32_popup {
     const SWP_NOSIZE: u32 = 0x0001;
     const SWP_NOMOVE: u32 = 0x0002;
     const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
     const SWP_SHOWWINDOW: u32 = 0x0040;
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TOPMOST: isize = 0x0000_0008;
+    const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
+    const WS_EX_NOACTIVATE: isize = 0x0800_0000;
 
     unsafe extern "system" {
         fn EnableWindow(hwnd: *mut c_void, b_enable: i32) -> i32;
+        fn IsWindow(hwnd: *mut c_void) -> i32;
+        #[cfg(target_pointer_width = "64")]
+        fn GetWindowLongPtrW(hwnd: *mut c_void, n_index: i32) -> isize;
+        #[cfg(target_pointer_width = "64")]
+        fn SetWindowLongPtrW(hwnd: *mut c_void, n_index: i32, dw_new_long: isize) -> isize;
         fn SetWindowPos(
             hwnd: *mut c_void,
             hwnd_insert_after: *mut c_void,
@@ -40,6 +50,14 @@ mod win32_popup {
                 // WS_DISABLED (EnableWindow FALSE) passes mouse/keyboard input through to
                 // underlying apps without adding WS_EX_LAYERED, which breaks DwmEnableBlurBehindWindow.
                 let _ = EnableWindow(raw, 0);
+                #[cfg(target_pointer_width = "64")]
+                {
+                    let ex = GetWindowLongPtrW(raw, GWL_EXSTYLE);
+                    let target = ex | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+                    if target != ex {
+                        let _ = SetWindowLongPtrW(raw, GWL_EXSTYLE, target);
+                    }
+                }
             }
         }
     }
@@ -48,6 +66,17 @@ mod win32_popup {
         if let Ok(hwnd) = win.hwnd() {
             let raw = hwnd.0 as *mut c_void;
             unsafe {
+                if IsWindow(raw) == 0 {
+                    return;
+                }
+                #[cfg(target_pointer_width = "64")]
+                {
+                    let ex = GetWindowLongPtrW(raw, GWL_EXSTYLE);
+                    let target = ex | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+                    if target != ex {
+                        let _ = SetWindowLongPtrW(raw, GWL_EXSTYLE, target);
+                    }
+                }
                 let _ = SetWindowPos(
                     raw,
                     HWND_TOPMOST,
@@ -55,9 +84,27 @@ mod win32_popup {
                     0,
                     0,
                     0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
                 );
             }
+        }
+    }
+
+    pub fn pulse_topmost(hwnd_raw: usize) {
+        let raw = hwnd_raw as *mut c_void;
+        unsafe {
+            if IsWindow(raw) == 0 {
+                return;
+            }
+            let _ = SetWindowPos(
+                raw,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
         }
     }
 }
@@ -632,6 +679,12 @@ fn dispatch_popup_now(app: &AppHandle, state: &AppState, kind: &str, request: &V
         }
         let bundle = prepare_preset_bundle_from(&state.paths, &bundle_req);
         if bundle.get("ok").and_then(Value::as_bool) != Some(true) {
+            let reason = bundle.get("error").and_then(Value::as_str).unwrap_or("unknown preset bundle error");
+            crate::commands::system_data::append_app_log(
+                &state.paths.logs_dir,
+                "ERROR",
+                &format!("Notification popup skipped for kind={kind_norm} (preset={preset_name}): {reason}"),
+            );
             return bundle;
         }
         let bw = bundle.get("width").and_then(Value::as_f64).unwrap_or(440.0);
@@ -730,6 +783,20 @@ fn dispatch_popup_now(app: &AppHandle, state: &AppState, kind: &str, request: &V
         });
     }
 
+    let title_for_log = request
+        .get("displayName")
+        .and_then(Value::as_str)
+        .unwrap_or(&kind_norm)
+        .to_string();
+    crate::commands::system_data::append_app_log(
+        &state.paths.logs_dir,
+        "INFO",
+        &format!(
+            "Dispatching popup [{}] kind={} title=\"{}\" pos={} ({},{}) size={}x{}",
+            label, kind_norm, title_for_log, position, wx, wy, win_w, win_h
+        ),
+    );
+    let logs_dir_err = state.paths.logs_dir.clone();
     let app_handle = app.clone();
     std::thread::spawn(move || {
         match WebviewWindowBuilder::new(
@@ -771,6 +838,11 @@ fn dispatch_popup_now(app: &AppHandle, state: &AppState, kind: &str, request: &V
             }
             Err(err) => {
                 eprintln!("[notifications] failed to build popup window: {err}");
+                crate::commands::system_data::append_app_log(
+                    &logs_dir_err,
+                    "ERROR",
+                    &format!("Failed to build popup window [{label}]: {err}"),
+                );
                 if let Some(st) = app_handle.try_state::<AppState>() {
                     if let Ok(mut active) = st.active_notification_label.lock() {
                         if active.as_ref().is_some_and(|a| a.label == label) {
@@ -814,6 +886,11 @@ pub fn dispatch_notification_from_backend(
                 kind: kind.to_string(),
                 request,
             });
+            crate::commands::system_data::append_app_log(
+                &state.paths.logs_dir,
+                "INFO",
+                &format!("Queued notification kind={kind} behind active popup (queue_len={})", q.len()),
+            );
             return json!({ "ok": true, "queued": true, "queueLen": q.len() });
         }
     }
@@ -832,16 +909,35 @@ pub fn show_notification_popup(
 }
 
 #[tauri::command]
-pub fn reveal_notification_popup(window: tauri::WebviewWindow) {
+pub fn reveal_notification_popup(window: tauri::WebviewWindow, state: State<'_, AppState>) {
     let target_label = window.label().to_string();
     if !target_label.starts_with(NOTIFICATION_POPUP_LABEL_PREFIX) && target_label != "notification-popup" {
         return;
     }
+    crate::commands::system_data::append_app_log(
+        &state.paths.logs_dir,
+        "INFO",
+        &format!("Popup revealed on screen [{target_label}]"),
+    );
     #[cfg(target_os = "windows")]
     {
         let _ = window.show();
         let _ = AsRef::<tauri::Webview<_>>::as_ref(&window).show();
         win32_popup::reveal_topmost_noactivate(&window);
+        if let Ok(hwnd) = window.hwnd() {
+            let hwnd_raw = hwnd.0 as usize;
+            let app_clone = window.app_handle().clone();
+            let lbl = target_label.clone();
+            std::thread::spawn(move || {
+                for _ in 0..10 {
+                    std::thread::sleep(Duration::from_millis(350));
+                    if app_clone.get_webview_window(&lbl).is_none() {
+                        break;
+                    }
+                    win32_popup::pulse_topmost(hwnd_raw);
+                }
+            });
+        }
     }
     #[cfg(not(target_os = "windows"))]
     {

@@ -707,7 +707,6 @@
         <div
           id="settingsTabs"
           class="settings-tabs"
-          role="tablist"
           aria-label="Settings tabs"
         >
           <h3 id="settingsTitle" class="settings-rail-title">
@@ -2593,8 +2592,11 @@
                     id="settings-enableLumaPlayWatcherCheckbox"
                   />
                   <label for="settings-enableLumaPlayWatcherCheckbox">
-                    Enable LumaPlay Watcher
+                    Watch LumaPlay Uplay Registry (Legacy)
                   </label>
+                  <p class="ds-setting-hint">
+                    Optional: watches Windows registry (HKCU\SOFTWARE\LumaPlay) for legacy Ubisoft/Uplay emulator unlocks. Leave off unless you use LumaPlay.
+                  </p>
                 </div>
                 <div id="foldersList"></div>
               </div>
@@ -3183,6 +3185,32 @@
                     Back up saves automatically when a game closes
                   </label>
                 </div>
+                <div class="checkbox-control">
+                  <input
+                    type="checkbox"
+                    id="settings-includeCloudSavesCheckbox"
+                    checked
+                  />
+                  <label
+                    for="settings-includeCloudSavesCheckbox"
+                    data-i18n="settings.saveBackup.includeCloudSaves"
+                  >
+                    Include Steam &amp; Epic cloud-synced local save folders in backups
+                  </label>
+                </div>
+                <div class="dashboard-appearance-number">
+                  <label for="settings-saveBackupMaxSlots">
+                    <span data-i18n="settings.saveBackup.maxSlots">Rollback save slots per game (5-200)</span>
+                  </label>
+                  <input
+                    type="number"
+                    id="settings-saveBackupMaxSlots"
+                    min="5"
+                    max="200"
+                    step="1"
+                    value="50"
+                  />
+                </div>
                 <div class="settings-save-backup-actions">
                   <button
                     id="settingsSaveBackupAllBtn"
@@ -3211,6 +3239,20 @@
                     data-i18n="settings.saveBackup.openFolder"
                   >
                     Open Backups Folder
+                  </button>
+                  <button
+                    id="settingsSteamCloudConnectBtn"
+                    type="button"
+                    data-i18n="settings.saveBackup.steamCloudConnect"
+                  >
+                    Connect Steam Cloud
+                  </button>
+                  <button
+                    id="settingsSteamCloudSyncBtn"
+                    type="button"
+                    data-i18n="settings.saveBackup.steamCloudSync"
+                  >
+                    Sync Steam Cloud Saves…
                   </button>
                 </div>
               </section>
@@ -5770,6 +5812,13 @@
       tabindex="0"
     >
       <div class="container">
+        <div id="mainTopBar" class="ms-top-bar">
+          <div id="mainViewCluster" class="ms-view-cluster">
+            <button id="toggleDashboardBtn" type="button">
+              Show Dashboard
+            </button>
+          </div>
+        </div>
         <!-- Hero: game summary (P1) -->
         <div id="mainControlsRow">
           <div id="heroIdentity" class="ms-hero-identity" style="display: none">
@@ -5899,13 +5948,16 @@
             </div>
           </div>
           <div id="heroSide" class="ms-hero-side">
-            <div id="mainViewCluster" class="ms-view-cluster">
-              <button id="toggleDashboardBtn" type="button">
-                Show Dashboard
-              </button>
-            </div>
             <button id="playBtn" class="ms-hero-play" style="display: none">
               Play
+            </button>
+            <button
+              id="mainSavesBtn"
+              type="button"
+              hidden
+            >
+              <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i>
+              <span data-i18n="saveBackup.sidebarTitle">Saves &amp; Checkpoints</span>
             </button>
           </div>
         </div>
@@ -6548,6 +6600,29 @@
       </div>
     </div>
 
+    <dialog id="steamCloudSyncDialog" class="ds-steam-cloud-dialog" aria-labelledby="steamCloudSyncDialogTitle">
+      <div class="ds-steam-cloud-dialog-shell">
+        <div class="ds-steam-cloud-dialog-head">
+          <h3 id="steamCloudSyncDialogTitle">Sync Steam Cloud Saves to Drive</h3>
+          <button id="steamCloudSyncCloseBtn" type="button" aria-label="Close">✕</button>
+        </div>
+        <p id="steamCloudSyncDialogDesc" class="ds-steam-cloud-dialog-desc">
+          Select which games with Steam Cloud saves you want to pull and back up to Google Drive.
+        </p>
+        <div class="ds-steam-cloud-toolbar">
+          <button id="steamCloudSelectAllBtn" type="button">Select All</button>
+          <button id="steamCloudUnselectAllBtn" type="button">Unselect All</button>
+          <span id="steamCloudSelectedCount" class="ds-steam-cloud-count">0 selected</span>
+        </div>
+        <div id="steamCloudSyncList" class="ds-steam-cloud-list" role="group" aria-label="Steam Cloud games"></div>
+        <p id="steamCloudSyncStatus" class="ds-steam-cloud-dialog-desc" role="status" aria-live="polite"></p>
+        <div class="ds-steam-cloud-dialog-foot">
+          <button id="steamCloudSyncCancelBtn" type="button">Cancel</button>
+          <button id="steamCloudSyncRunBtn" type="button" class="primary-btn">Sync Selected Saves</button>
+        </div>
+      </div>
+    </dialog>
+
     <!-- Hidden elements to maintain compatibility with existing code -->
     <div style="display: none">
       <button id="testAchievementBtn">Test Achievement</button>
@@ -6604,7 +6679,12 @@
                 >
               </span>
             </span>
-            <span class="dashboard-stat">
+            <span
+              class="dashboard-stat has-explain"
+              id="dashboardPerfectStat"
+              tabindex="0"
+              aria-describedby="dashboardPerfectExplain"
+            >
               <span class="dashboard-stat-icon" aria-hidden="true">
                 <i class="fa-solid fa-trophy fa-icon"></i>
                 <span class="fa-fallback">🏆</span>
@@ -6617,11 +6697,18 @@
                   >Perfect Games</span
                 >
               </span>
+              <span
+                id="dashboardPerfectExplain"
+                class="ds-stat-explain"
+                role="tooltip"
+                >Games with 100% achievements unlocked</span
+              >
             </span>
             <span
-              class="dashboard-stat"
+              class="dashboard-stat has-explain"
               id="dashboardAverageStat"
-              title="Avg. achievement completion across played games (excludes untouched games)"
+              tabindex="0"
+              aria-describedby="dashboardAverageExplain"
             >
               <span class="dashboard-stat-icon" aria-hidden="true">
                 <i class="fa-solid fa-chart-simple fa-icon"></i>
@@ -6635,11 +6722,18 @@
                   >Played Ach.</span
                 >
               </span>
+              <span
+                id="dashboardAverageExplain"
+                class="ds-stat-explain"
+                role="tooltip"
+                >Avg. achievement completion across played games</span
+              >
             </span>
             <span
-              class="dashboard-stat"
+              class="dashboard-stat has-explain"
               id="dashboardGameCompletionStat"
-              title="Played games with story marked finished (excludes untouched 0m games)"
+              tabindex="0"
+              aria-describedby="dashboardGameCompletionExplain"
             >
               <span class="dashboard-stat-icon" aria-hidden="true">
                 <i class="fa-solid fa-check fa-icon"></i>
@@ -6653,6 +6747,12 @@
                   >Finished</span
                 >
               </span>
+              <span
+                id="dashboardGameCompletionExplain"
+                class="ds-stat-explain"
+                role="tooltip"
+                >Played games with story marked finished</span
+              >
             </span>
           </div>
 
@@ -6699,9 +6799,29 @@
                   <button type="button" role="menuitemcheckbox" aria-checked="false" data-view="all"><span data-i18n="dashboard.view.both">Show all</span><span class="dashboard-view-check" aria-hidden="true">✓</span></button>
                   <button type="button" role="menuitemcheckbox" aria-checked="false" data-view="configs"><span data-i18n="dashboard.view.configs">Configs</span><span class="dashboard-view-check" aria-hidden="true">✓</span></button>
                   <button type="button" role="menuitemcheckbox" aria-checked="false" data-view="collections"><span data-i18n="dashboard.view.collections">Collections</span><span class="dashboard-view-check" aria-hidden="true">✓</span></button>
-                  <button type="button" role="menuitemcheckbox" aria-checked="false" data-view="lastPlayed"><span data-i18n="dashboard.ui.lastPlayed">Recently played</span><span class="dashboard-view-check" aria-hidden="true">✓</span></button>
-                  <button type="button" role="menuitemcheckbox" aria-checked="false" data-view="almostComplete"><span data-i18n="dashboard.ui.almostComplete">Almost completed</span><span class="dashboard-view-check" aria-hidden="true">✓</span></button>
-                  <button type="button" role="menuitemcheckbox" aria-checked="false" data-view="recentUnlocks"><span data-i18n="dashboard.ui.recentUnlocks">Recent unlocks</span><span class="dashboard-view-check" aria-hidden="true">✓</span></button>
+                  <hr aria-hidden="true" />
+                  <div class="ds-view-section-row" data-view-row="lastPlayed">
+                    <button type="button" role="menuitemcheckbox" aria-checked="false" data-view="lastPlayed"><span data-i18n="dashboard.ui.lastPlayed">Recently played</span><span class="dashboard-view-check" aria-hidden="true">✓</span></button>
+                    <button type="button" class="ds-view-move" data-view-move="lastPlayed" data-dir="-1" aria-label="Move Recently played up" title="Move up">↑</button>
+                    <button type="button" class="ds-view-move" data-view-move="lastPlayed" data-dir="1" aria-label="Move Recently played down" title="Move down">↓</button>
+                  </div>
+                  <div class="ds-view-section-row" data-view-row="almostComplete">
+                    <button type="button" role="menuitemcheckbox" aria-checked="false" data-view="almostComplete"><span data-i18n="dashboard.ui.almostComplete">Almost completed</span><span class="dashboard-view-check" aria-hidden="true">✓</span></button>
+                    <button type="button" class="ds-view-move" data-view-move="almostComplete" data-dir="-1" aria-label="Move Almost completed up" title="Move up">↑</button>
+                    <button type="button" class="ds-view-move" data-view-move="almostComplete" data-dir="1" aria-label="Move Almost completed down" title="Move down">↓</button>
+                  </div>
+                  <div class="ds-view-section-row" data-view-row="recentUnlocks">
+                    <button type="button" role="menuitemcheckbox" aria-checked="false" data-view="recentUnlocks"><span data-i18n="dashboard.ui.recentUnlocks">Recent unlocks</span><span class="dashboard-view-check" aria-hidden="true">✓</span></button>
+                    <button type="button" class="ds-view-move" data-view-move="recentUnlocks" data-dir="-1" aria-label="Move Recent unlocks up" title="Move up">↑</button>
+                    <button type="button" class="ds-view-move" data-view-move="recentUnlocks" data-dir="1" aria-label="Move Recent unlocks down" title="Move down">↓</button>
+                  </div>
+                  <hr aria-hidden="true" />
+                  <div class="ds-view-format-bar" role="group" aria-label="Section layout format">
+                    <span class="ds-view-format-label">Layout</span>
+                    <button type="button" data-view-format="grid" aria-pressed="true">Grid</button>
+                    <button type="button" data-view-format="strip" aria-pressed="false">Strip</button>
+                    <button type="button" data-view-format="compact" aria-pressed="false">Compact</button>
+                  </div>
                 </div>
               </details>
             </div>
@@ -7647,6 +7767,30 @@
       </div>
     </div>
 
+    <dialog
+      id="mainSaveCheckpointsDialog"
+      class="ds-saves-dialog"
+      closedby="any"
+      aria-labelledby="mainSaveCheckpointsTitle"
+    >
+      <div class="ds-saves-dialog-header">
+        <h1 id="mainSaveCheckpointsTitle" class="ds-saves-dialog-title">
+          Saves &amp; Checkpoints
+        </h1>
+        <form method="dialog">
+          <button
+            id="mainSaveCheckpointsCloseBtn"
+            class="ds-saves-dialog-close"
+            type="submit"
+            value="close"
+          >
+            Close
+          </button>
+        </form>
+      </div>
+      <div id="mainSaveCheckpointsHost" class="dashboard-details-saves"></div>
+    </dialog>
+
     <script src="utils/i18n-ui.js"></script>
     <script src="utils/library-stats.js"></script>
     <script src="utils/san-preset-capabilities.js"></script>
@@ -7673,6 +7817,7 @@
     <script src="utils/dashboard-experience-settings.js"></script>
     <script src="utils/dashboard-grid-layout.js"></script>
     <script src="utils/dashboard-preview-resize.js"></script>
+    <script src="utils/save-checkpoints-widget.js"></script>
     <script src="utils/dashboard-detail-view.js"></script>
     <script src="utils/dashboard-navigation.js"></script>
     <script src="utils/hover-intent-polygon.js"></script>
@@ -11806,9 +11951,11 @@
       function updateScaleLabel() {
         const value = parseFloat(scaleSlider.value);
         scaleValue.textContent = `${Math.round(value * 100)}%`;
-        scaleSlider.style.background = `linear-gradient(to right, var(--app-accent-2) 0%, var(--app-accent-2) ${
-          value * 100
-        }%, var(--app-border-subtle) ${value * 100}%, var(--app-border-subtle) 100%)`;
+        const min = Number(scaleSlider.min || 0);
+        const max = Number(scaleSlider.max === "" ? 100 : scaleSlider.max);
+        const pct = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
+        scaleSlider.style.removeProperty("background");
+        scaleSlider.style.setProperty("--ds-range-pct", `${pct.toFixed(2)}%`);
       }
       scaleSlider.addEventListener("input", () => {
         updateScaleLabel();
@@ -13968,6 +14115,110 @@
         }
       }
 
+      function updateMainSavesButtonState(configName) {
+        const savesBtn = document.getElementById("mainSavesBtn");
+        if (!savesBtn) return;
+        const hasConfig = !!String(configName || "").trim();
+        savesBtn.hidden = !hasConfig;
+        savesBtn.disabled = !hasConfig;
+      }
+
+      (function initMainSavesDialog() {
+        const savesBtn = document.getElementById("mainSavesBtn");
+        const dialog = document.getElementById("mainSaveCheckpointsDialog");
+        const host = document.getElementById("mainSaveCheckpointsHost");
+        const titleEl = document.getElementById("mainSaveCheckpointsTitle");
+        if (!savesBtn || !dialog || !host) return;
+        const ac = new AbortController();
+
+        const currentConfigName = () =>
+          String(document.getElementById("configList")?.value || "").trim();
+
+        const renderHost = (configName) => {
+          window.SaveCheckpointsWidget?.render({
+            targetEl: host,
+            configName,
+            text: tUi,
+            signal: ac.signal,
+            onReload: (force) => void refreshMainSaves(configName, force),
+          });
+        };
+
+        const refreshMainSaves = async (configName, force = false) => {
+          if (!configName || !dialog.open) return;
+          await window.SaveCheckpointsWidget?.loadSlots({
+            configName,
+            force,
+            onLoaded: () => {
+              if (dialog.open && currentConfigName() === configName) {
+                renderHost(configName);
+              }
+            },
+          });
+        };
+
+        savesBtn.addEventListener(
+          "click",
+          () => {
+            const configName = currentConfigName();
+            if (!configName) return;
+            if (titleEl) {
+              titleEl.textContent = `${configName} — ${tUi("saveBackup.sidebarTitle", "Saves & Checkpoints")}`;
+            }
+            if (!dialog.open) dialog.showModal();
+            renderHost(configName);
+            void refreshMainSaves(configName, true);
+          },
+          { signal: ac.signal },
+        );
+
+        dialog.addEventListener(
+          "close",
+          () => {
+            dialog.returnValue = "";
+          },
+          { signal: ac.signal },
+        );
+
+        if (!("closedBy" in HTMLDialogElement.prototype)) {
+          const isOutside = (e) => {
+            const r = dialog.getBoundingClientRect();
+            return (
+              e.clientX < r.left ||
+              e.clientX > r.right ||
+              e.clientY < r.top ||
+              e.clientY > r.bottom
+            );
+          };
+          let pressedOutside = false;
+          dialog.addEventListener(
+            "pointerdown",
+            (e) => {
+              pressedOutside = isOutside(e);
+            },
+            { signal: ac.signal },
+          );
+          dialog.addEventListener(
+            "pointerup",
+            (e) => {
+              if (pressedOutside && isOutside(e)) dialog.close();
+            },
+            { signal: ac.signal },
+          );
+        }
+
+        window.api?.on?.("save-backup:updated", (payload) => {
+          if (!dialog.open) return;
+          const activeName = currentConfigName();
+          const eventName = String(
+            payload?.configName || payload?.entry?.configName || "",
+          ).trim();
+          if (activeName && (!eventName || eventName === activeName)) {
+            void refreshMainSaves(activeName, true);
+          }
+        });
+      })();
+
       function updateBlacklistButtonState(configOrAppid, platform = null) {
         if (!blacklistConfigBtn) return;
         const appid =
@@ -15105,6 +15356,7 @@
             const heroTitle = document.getElementById("heroGameTitle");
             if (heroTitle) heroTitle.textContent = "";
             updateMainPlayButtonState(null);
+            updateMainSavesButtonState(null);
             setAchievementsHeaderVisible(false);
             window.__showFallbackLogo?.();
             window.__setEmbeddedPlatinumBadgeByConfig?.(null);
@@ -15120,6 +15372,7 @@
 
           updateBlacklistButtonState(cachedMeta || null);
           updateMainPlayButtonState(cachedMeta);
+          updateMainSavesButtonState(selectedConfig);
 
           if (selectedConfig && !skipMainUpdate) {
             window.api.updateConfig({
@@ -15703,6 +15956,7 @@
           if (!configList.value) {
             lastSelectedConfigMeta = null;
             updateBlacklistButtonState(null);
+            updateMainSavesButtonState(null);
           }
         });
 
@@ -19538,6 +19792,7 @@
           lastSelectedConfigMeta = cachedMeta || null;
           updateBlacklistButtonState(cachedMeta || null);
           updateMainPlayButtonState(cachedMeta);
+          updateMainSavesButtonState(selectedConfig);
         } else {
           lastSelectedConfigMeta = null;
           setMainConfigSelectionVisual(false);
@@ -19675,6 +19930,7 @@
         // control must remain interactive outside the Settings panel.
         const keep = new Set(["titlebar", "generationProgressRail", ...keepIds]);
         if (window.GameArtworkControls?.isOpen()) keep.add("gameArtworkModal");
+        if (document.getElementById("steamCloudSyncDialog")?.open) keep.add("steamCloudSyncDialog");
         Array.from(document.body.children).forEach((el) => {
           if (!(el instanceof HTMLElement)) return;
           if (keep.has(el.id)) {
@@ -19730,7 +19986,7 @@
         });
 
         const handler = (e) => {
-          if (window.OnScreenKeyboard?.isOpen() || window.AchievementMediaViewer?.isOpen() || window.AchievementEnablerPanel?.isOpen()) return;
+          if (window.OnScreenKeyboard?.isOpen() || window.AchievementMediaViewer?.isOpen() || window.AchievementEnablerPanel?.isOpen() || document.getElementById("steamCloudSyncDialog")?.open) return;
           if (e.key !== "Tab") return;
           const f = getFocusable();
           if (!f.length) return;
@@ -19906,7 +20162,7 @@
       }
 
       function escGateWhileSettings(e) {
-        if (window.OnScreenKeyboard?.isOpen() || window.AchievementMediaViewer?.isOpen() || window.AchievementEnablerPanel?.isOpen()) return;
+        if (window.OnScreenKeyboard?.isOpen() || window.AchievementMediaViewer?.isOpen() || window.AchievementEnablerPanel?.isOpen() || document.getElementById("steamCloudSyncDialog")?.open) return;
         if (e.key !== "Escape") return;
         const menu = document.getElementById("settingsMenu");
         const open = menu && !menu.classList.contains("hidden");
@@ -19949,10 +20205,12 @@
       }
 
       const SETTINGS_LOG_MAX_LINES = 2000;
+      const SETTINGS_LOG_POLL_MS = 1500;
       let settingsLogsSources = [];
       let settingsLogsLines = [];
       let settingsLogsActive = false;
       let settingsLogsPaused = false;
+      let settingsLogsPollTimer = null;
       let settingsLogsSubscriptionSequence = 0;
       let settingsStatsActive = false;
       let settingsStatsLoadSequence = 0;
@@ -20325,6 +20583,12 @@
 
       async function activateSettingsLogs() {
         settingsLogsActive = true;
+        clearInterval(settingsLogsPollTimer);
+        settingsLogsPollTimer = setInterval(() => {
+          if (settingsLogsActive && !settingsLogsPaused) {
+            void subscribeSettingsLogSource();
+          }
+        }, SETTINGS_LOG_POLL_MS);
         try {
           const result = await window.api?.listLogSources?.();
           if (!settingsLogsActive) return;
@@ -20351,6 +20615,8 @@
 
       function deactivateSettingsLogs() {
         settingsLogsActive = false;
+        clearInterval(settingsLogsPollTimer);
+        settingsLogsPollTimer = null;
         settingsLogsSubscriptionSequence += 1;
         void window.api?.unsubscribeLogSource?.();
       }
@@ -20724,15 +20990,18 @@
         const settingsMenu = document.getElementById("settingsMenu");
         const content = document.querySelector(".settings-content");
 
+        applySettingsModalLayout({ useSavedSize: true });
         setInertExcept(["settingsMenu", "titlebar"]);
         settingsMenu.classList.remove("hidden");
-        applySettingsModalLayout({ useSavedSize: true });
         document.documentElement.classList.add("settings-open");
         document.body.classList.add("settings-open");
-        void loadAppThemeRegistry({ reload: true }).then(() => {
+        void loadAppThemeRegistry({ reload: false }).then(() => {
           const prefs = getCachedPreferences();
-          populateAppThemeSelect(prefs.appTheme || "dracula");
-          applyAppTheme(prefs.appTheme);
+          const targetTheme = prefs.appTheme || "dracula";
+          populateAppThemeSelect(targetTheme);
+          if (document.documentElement.dataset.theme !== targetTheme) {
+            applyAppTheme(targetTheme);
+          }
         });
 
         installBgScrollBlockers();
@@ -20744,7 +21013,7 @@
             "#bootOnboardingModal:not(.hidden), #profileRestoreOnboardingModal:not(.hidden)",
           );
           const isInsideConfirmModal = e.target?.closest?.(
-            "#appConfirmModal:not(.hidden), #achievementEnablerModal:not(.hidden), #achievementMediaModal:not(.hidden), #onScreenKeyboardModal:not([hidden]), #gameArtworkModal[open]",
+            "#appConfirmModal:not(.hidden), #achievementEnablerModal:not(.hidden), #achievementMediaModal:not(.hidden), #onScreenKeyboardModal:not([hidden]), #gameArtworkModal[open], #steamCloudSyncDialog[open]",
           );
           if (
             !content.contains(e.target) &&
@@ -21198,12 +21467,16 @@
       const settingsSaveBackupSummary = document.getElementById("settingsSaveBackupSummary");
       const settingsSaveBackupStatus = document.getElementById("settingsSaveBackupStatus");
       const settingsAutoSaveBackupCheckbox = document.getElementById("settings-autoSaveBackupCheckbox");
+      const settingsIncludeCloudSavesCheckbox = document.getElementById("settings-includeCloudSavesCheckbox");
+      const settingsSaveBackupMaxSlots = document.getElementById("settings-saveBackupMaxSlots");
       const settingsSaveBackupAllBtn = document.getElementById("settingsSaveBackupAllBtn");
       const settingsSaveCloudUploadBtn = document.getElementById("settingsSaveCloudUploadBtn");
       const settingsSaveCloudDownloadBtn = document.getElementById("settingsSaveCloudDownloadBtn");
       const settingsSaveBackupOpenFolderBtn = document.getElementById("settingsSaveBackupOpenFolderBtn");
+      const settingsSteamCloudConnectBtn = document.getElementById("settingsSteamCloudConnectBtn");
       let saveBackupActionBusy = false;
       let saveBackupActiveBtn = null;
+      let steamCloudConnectedState = false;
 
       function setSaveBackupButtonsBusy(busy, installed = true, cloudReady = true, activeBtn = null) {
         saveBackupActionBusy = busy;
@@ -21231,6 +21504,20 @@
           const st = await window.api.getSaveBackupStatus();
           if (settingsAutoSaveBackupCheckbox) {
             settingsAutoSaveBackupCheckbox.checked = st?.autoSaveBackupOnExit !== false;
+          }
+          if (settingsIncludeCloudSavesCheckbox) {
+            settingsIncludeCloudSavesCheckbox.checked = st?.cloudFilterExcluded !== true;
+          }
+          if (settingsSteamCloudConnectBtn && window.api?.getSteamCloudStatus) {
+            const sc = await window.api.getSteamCloudStatus().catch(() => null);
+            steamCloudConnectedState = sc?.connected === true;
+            settingsSteamCloudConnectBtn.textContent = steamCloudConnectedState
+              ? tUi("settings.saveBackup.steamCloudDisconnect", "Disconnect Steam Cloud")
+              : tUi("settings.saveBackup.steamCloudConnect", "Connect Steam Cloud");
+          }
+          if (settingsSaveBackupMaxSlots) {
+            const rawMax = Number(getCachedPreferences()?.saveBackupMaxSlots ?? 50);
+            settingsSaveBackupMaxSlots.value = String(Math.min(200, Math.max(5, Number.isFinite(rawMax) ? rawMax : 50)));
           }
           if (!st?.installed) {
             if (settingsSaveBackupSummary) {
@@ -21266,6 +21553,217 @@
       settingsAutoSaveBackupCheckbox?.addEventListener("change", async (e) => {
         const autoSaveBackupOnExit = e.target.checked === true;
         await window.api?.savePreferences?.({ autoSaveBackupOnExit });
+      });
+      settingsIncludeCloudSavesCheckbox?.addEventListener("change", async (e) => {
+        const includeCloud = e.target.checked === true;
+        const res = await window.api?.setSaveBackupCloudFilter?.({ exclude: !includeCloud });
+        if (!res?.ok) {
+          e.target.checked = !includeCloud;
+          setSettingsDataStatus("settingsSaveBackupStatus", res?.error || "Could not update Ludusavi cloud filter.", true);
+        } else {
+          setSettingsDataStatus(
+            "settingsSaveBackupStatus",
+            includeCloud ? "Steam & Epic cloud-synced folders included in backups." : "Steam & Epic cloud-synced folders excluded.",
+          );
+        }
+      });
+      settingsSteamCloudConnectBtn?.addEventListener("click", async () => {
+        if (settingsSteamCloudConnectBtn.disabled) return;
+        settingsSteamCloudConnectBtn.disabled = true;
+        settingsSteamCloudConnectBtn.setAttribute("aria-busy", "true");
+        try {
+          if (steamCloudConnectedState) {
+            await window.api?.disconnectSteamCloud?.();
+            setSettingsDataStatus("settingsSaveBackupStatus", "Disconnected Steam Cloud session.");
+            void refreshSaveBackupSettingsPanel();
+            return;
+          }
+          setSettingsDataStatus("settingsSaveBackupStatus", "Opening Steam Cloud sign-in window…");
+          const res = await window.api?.connectSteamCloud?.();
+          if (res?.connected) {
+            setSettingsDataStatus("settingsSaveBackupStatus", "Steam Cloud connected.");
+            void refreshSaveBackupSettingsPanel();
+            void openSteamCloudSyncDialog({ askPermission: true });
+          } else if (!res?.canceled) {
+            setSettingsDataStatus("settingsSaveBackupStatus", res?.error || "Steam Cloud sign-in failed.", true);
+            void refreshSaveBackupSettingsPanel();
+          } else {
+            void refreshSaveBackupSettingsPanel();
+          }
+        } finally {
+          settingsSteamCloudConnectBtn.disabled = false;
+          settingsSteamCloudConnectBtn.removeAttribute("aria-busy");
+        }
+      });
+
+      const settingsSteamCloudSyncBtn = document.getElementById("settingsSteamCloudSyncBtn");
+      const steamCloudSyncDialog = document.getElementById("steamCloudSyncDialog");
+      const steamCloudSyncList = document.getElementById("steamCloudSyncList");
+      const steamCloudSyncStatus = document.getElementById("steamCloudSyncStatus");
+      const steamCloudSelectedCount = document.getElementById("steamCloudSelectedCount");
+      const steamCloudSyncRunBtn = document.getElementById("steamCloudSyncRunBtn");
+      const steamCloudSelectAllBtn = document.getElementById("steamCloudSelectAllBtn");
+      const steamCloudUnselectAllBtn = document.getElementById("steamCloudUnselectAllBtn");
+      const steamCloudSyncCloseBtn = document.getElementById("steamCloudSyncCloseBtn");
+      const steamCloudSyncCancelBtn = document.getElementById("steamCloudSyncCancelBtn");
+      let steamCloudSyncRunning = false;
+
+      function updateSteamCloudSelectionCount() {
+        if (!steamCloudSyncList || !steamCloudSelectedCount || !steamCloudSyncRunBtn) return;
+        const boxes = [...steamCloudSyncList.querySelectorAll('input[type="checkbox"]:not(:disabled)')];
+        const checked = boxes.filter((b) => b.checked);
+        steamCloudSelectedCount.textContent = `${checked.length} of ${boxes.length} selected`;
+        steamCloudSyncRunBtn.disabled = steamCloudSyncRunning || checked.length === 0;
+        steamCloudSyncRunBtn.textContent = checked.length > 0
+          ? `Sync Selected Saves (${checked.length})`
+          : "Sync Selected Saves";
+      }
+
+      async function openSteamCloudSyncDialog(options = {}) {
+        if (!steamCloudSyncDialog || !steamCloudSyncList) return;
+        if (options.askPermission) {
+          const allowed = await safeConfirm({
+            title: "Sync Steam Cloud Saves?",
+            message: "Steam Cloud is connected. Would you like to choose which games to pull from Steam Cloud and back up to Google Drive?",
+          });
+          if (!allowed) return;
+        }
+        const excludeName = String(options.excludeConfigName || "").trim().toLowerCase();
+        steamCloudSyncList.innerHTML = "";
+        if (steamCloudSyncStatus) {
+          steamCloudSyncStatus.textContent = "Loading games with Steam Cloud saves…";
+        }
+        if (steamCloudSyncRunBtn) steamCloudSyncRunBtn.disabled = true;
+        setElementModalInert(steamCloudSyncDialog, false);
+        if (!steamCloudSyncDialog.open && typeof steamCloudSyncDialog.showModal === "function") {
+          steamCloudSyncDialog.showModal();
+        }
+        const listRes = await window.api?.listSteamCloudGames?.().catch(() => null);
+        if (listRes?.needsAuth && window.api?.connectSteamCloud) {
+          if (steamCloudSyncDialog.open) steamCloudSyncDialog.close();
+          const authRes = await window.api.connectSteamCloud();
+          if (authRes?.connected) {
+            void refreshSaveBackupSettingsPanel();
+            return openSteamCloudSyncDialog({ askPermission: false, excludeConfigName: excludeName });
+          }
+          return;
+        }
+        const games = Array.isArray(listRes?.games) ? listRes.games : [];
+        steamCloudSyncList.innerHTML = "";
+        if (!listRes?.ok || games.length === 0) {
+          if (steamCloudSyncStatus) {
+            steamCloudSyncStatus.textContent = listRes?.error || "No games with Steam Cloud save files were found on your Steam account.";
+          }
+          updateSteamCloudSelectionCount();
+          return;
+        }
+        for (const item of games) {
+          const row = document.createElement("label");
+          row.className = "ds-steam-cloud-row";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          const cfgName = String(item.configName || "");
+          const playableInLib = Boolean(item.inLibrary && cfgName);
+          if (!playableInLib) {
+            row.classList.add("is-disabled");
+            cb.disabled = true;
+            cb.checked = false;
+          } else {
+            cb.checked = !excludeName || cfgName.toLowerCase() !== excludeName;
+            cb.dataset.configName = cfgName;
+          }
+          cb.addEventListener("change", updateSteamCloudSelectionCount);
+          const meta = document.createElement("div");
+          meta.className = "ds-steam-cloud-row-meta";
+          const title = document.createElement("span");
+          title.className = "ds-steam-cloud-row-title";
+          title.textContent = item.displayName || `App ${item.appid}`;
+          const sub = document.createElement("span");
+          sub.className = "ds-steam-cloud-row-sub";
+          const fileCount = Number(item.fileCount || 0);
+          const sizeTxt = item.totalSize ? ` · ${item.totalSize}` : "";
+          const libNote = playableInLib ? "" : " · Not in Novium library";
+          sub.textContent = `${fileCount} file${fileCount === 1 ? "" : "s"}${sizeTxt}${libNote}`;
+          meta.append(title, sub);
+          row.append(cb, meta);
+          steamCloudSyncList.append(row);
+        }
+        if (steamCloudSyncStatus) {
+          steamCloudSyncStatus.textContent = "Select or unselect games below, then click Sync Selected Saves.";
+        }
+        updateSteamCloudSelectionCount();
+      }
+      window.openSteamCloudSyncDialog = openSteamCloudSyncDialog;
+
+      steamCloudSelectAllBtn?.addEventListener("click", () => {
+        if (!steamCloudSyncList) return;
+        steamCloudSyncList.querySelectorAll('input[type="checkbox"]:not(:disabled)').forEach((cb) => {
+          cb.checked = true;
+        });
+        updateSteamCloudSelectionCount();
+      });
+      steamCloudUnselectAllBtn?.addEventListener("click", () => {
+        if (!steamCloudSyncList) return;
+        steamCloudSyncList.querySelectorAll('input[type="checkbox"]:not(:disabled)').forEach((cb) => {
+          cb.checked = false;
+        });
+        updateSteamCloudSelectionCount();
+      });
+      const closeSteamCloudDialog = () => {
+        if (steamCloudSyncRunning) return;
+        if (steamCloudSyncDialog?.open) steamCloudSyncDialog.close();
+      };
+      steamCloudSyncCloseBtn?.addEventListener("click", closeSteamCloudDialog);
+      steamCloudSyncCancelBtn?.addEventListener("click", closeSteamCloudDialog);
+
+      if (window.api?.on) {
+        window.api.on("steam-cloud:sync-progress", (ev) => {
+          if (!steamCloudSyncStatus || !ev) return;
+          if (ev.status === "syncing") {
+            steamCloudSyncStatus.textContent = `Syncing (${ev.current}/${ev.total}): ${ev.configName}…`;
+          }
+        });
+      }
+
+      steamCloudSyncRunBtn?.addEventListener("click", async () => {
+        if (steamCloudSyncRunning || !steamCloudSyncList) return;
+        const selected = [...steamCloudSyncList.querySelectorAll('input[type="checkbox"]:checked')]
+          .map((cb) => cb.dataset.configName)
+          .filter(Boolean);
+        if (selected.length === 0) return;
+        steamCloudSyncRunning = true;
+        updateSteamCloudSelectionCount();
+        if (steamCloudSyncStatus) {
+          steamCloudSyncStatus.textContent = `Syncing 0/${selected.length} selected games…`;
+        }
+        try {
+          const res = await window.api?.pullSelectedSteamCloudSaves?.({ configNames: selected });
+          if (res?.ok) {
+            const msg = `Synced ${res.syncedCount || 0} game(s) (${res.filesDownloaded || 0} file(s)) from Steam Cloud.`;
+            if (steamCloudSyncStatus) steamCloudSyncStatus.textContent = msg;
+            setSettingsDataStatus("settingsSaveBackupStatus", msg);
+            window.showNotification?.(msg, "#4CAF50");
+            void refreshSaveBackupSettingsPanel();
+            steamCloudSyncRunning = false;
+            if (steamCloudSyncDialog?.open) steamCloudSyncDialog.close();
+          } else {
+            const errMsg = res?.error || "Steam Cloud sync finished with errors.";
+            if (steamCloudSyncStatus) steamCloudSyncStatus.textContent = errMsg;
+            setSettingsDataStatus("settingsSaveBackupStatus", errMsg, true);
+          }
+        } finally {
+          steamCloudSyncRunning = false;
+          updateSteamCloudSelectionCount();
+        }
+      });
+
+      settingsSteamCloudSyncBtn?.addEventListener("click", () => {
+        void openSteamCloudSyncDialog({ askPermission: false });
+      });
+      settingsSaveBackupMaxSlots?.addEventListener("change", async (e) => {
+        const n = Math.min(200, Math.max(5, Math.round(Number(e.target.value) || 50)));
+        e.target.value = String(n);
+        await window.api?.savePreferences?.({ saveBackupMaxSlots: n });
       });
 
       settingsSaveBackupAllBtn?.addEventListener("click", async () => {
@@ -21690,7 +22188,7 @@
       function refreshCustomisationEditorsText() {
         document
           .querySelectorAll(
-            "#customisationTab [data-customisation-translated='1']",
+            "#settingsMenu [data-customisation-translated='1']",
           )
           .forEach((element) => element.refreshCustomisationTranslation?.());
       }
@@ -21955,8 +22453,8 @@
         );
         bindPreviewUiText(
           ".theme-preview-sidebar span:nth-child(3)",
-          "settings.notificationCustomisation.title",
-          "Notification Customisation",
+          "settings-notificationTitle",
+          "Notification",
         );
         bindThemeText(
           preview.querySelector(".theme-preview-heading"),
@@ -22211,11 +22709,10 @@
             alpha.id = `theme-alpha-${token}`;
             const alphaOutput = document.createElement("output");
             const alphaControl = customisationTransparencyControl(
-              `${labelText} ${themeEditorText("transparency", "transparency")}`,
+              themeEditorText("transparency", "Transparency"),
               alpha,
               alphaOutput,
-              () =>
-                `${themeEditorText(`token.${token}`, label)} ${themeEditorText("transparency", "transparency")}`,
+              () => themeEditorText("transparency", "Transparency"),
             );
             row.append(pickerWrap, caption, alphaControl);
             const updateColor = () => {
@@ -25224,8 +25721,8 @@
         let previewControlPromise = null;
         let editorPickerOpen = false;
         let editorPickerCloseTimer = null;
-        const customisationPanel = document.getElementById("customisationTab");
         const notificationDisclosure = document.getElementById("notificationCustomisationSection");
+        const customisationPanel = notificationDisclosure?.closest?.(".tab-content") || document.getElementById("settingsMenu");
         const isNotificationEditorVisible = () => notificationDisclosure.open &&
           previewShell.getClientRects().length > 0;
         const updatePlaybackButton = () => {
@@ -25438,8 +25935,13 @@
             try { window.__notificationPreviewVisibilityObserver?.disconnect(); } catch {}
           });
         }
-        document.getElementById("tab-customisation")?.addEventListener("click", () => {
+        const refreshPreviewTab = () => {
           setTimeout(() => { releaseEditorPicker(); scheduleExactPreview(10); }, 0);
+        };
+        document.getElementById("tab-customisation")?.addEventListener("click", refreshPreviewTab);
+        document.getElementById("tab-notification")?.addEventListener("click", refreshPreviewTab);
+        document.getElementById("notificationTab")?.addEventListener("click", (e) => {
+          if (e.target?.closest?.(".ds-seg-btn")) refreshPreviewTab();
         });
         updatePlaybackButton();
         mode.addEventListener("change", async () => {
@@ -25660,7 +26162,7 @@
             tabContent.classList.add("active");
             tabContent.removeAttribute("hidden");
           }
-          if (tabId === "customisation") {
+          if (tabId === "customisation" || tabId === "notification") {
             void renderNotificationCustomisationEditor();
           }
 
@@ -25895,7 +26397,8 @@
             if (output) output.textContent = label;
           }
           const fill = (value - Number(slider.min)) / (Number(slider.max) - Number(slider.min)) * 100;
-          slider.style.background = `linear-gradient(to right, var(--app-accent-2) 0%, var(--app-accent-2) ${fill}%, var(--app-border-subtle) ${fill}%, var(--app-border-subtle) 100%)`;
+          slider.style.removeProperty("background");
+          slider.style.setProperty("--ds-range-pct", `${Math.max(0, Math.min(100, fill)).toFixed(2)}%`);
         }
       }
 
@@ -26010,8 +26513,9 @@
         const percent = Number.isFinite(value) ? value : 100;
         settingsSoundVolumeValue.textContent = `${percent}%`;
         settingsSoundVolumeValueDisplay.textContent = `${percent}%`;
-        const percentage = Math.round((percent / 200) * 100);
-        settingsSoundVolumeSlider.style.background = `linear-gradient(to right, var(--app-accent-2) 0%, var(--app-accent-2) ${percentage}%, var(--app-border-subtle) ${percentage}%, var(--app-border-subtle) 100%)`;
+        const percentage = Math.max(0, Math.min(100, Math.round((percent / 200) * 100)));
+        settingsSoundVolumeSlider.style.removeProperty("background");
+        settingsSoundVolumeSlider.style.setProperty("--ds-range-pct", `${percentage}%`);
       }
 
       updateSettingsDurationLabel();
@@ -28851,13 +29355,17 @@
         };
 
         const ensureDashboardSummaryReady = async (items = []) => {
-          await loadDashboardSummarySnapshot();
+          const snapshot = await loadDashboardSummarySnapshot();
           if (dashboardSummaryBootstrapped) return;
           if (dashboardSummaryBootstrapPromise) {
             await dashboardSummaryBootstrapPromise;
             return;
           }
           const localEntries = collectDashboardLocalStorageEntries(items);
+          if (snapshot?.ok !== false && Object.keys(localEntries).length === 0) {
+            dashboardSummaryBootstrapped = true;
+            return;
+          }
           dashboardSummaryBootstrapPromise = Promise.resolve()
             .then(() => window.api?.bootstrapDashboardSummary?.(localEntries))
             .then((payload) => {
@@ -28957,6 +29465,9 @@
           if (!card) return false;
           const bar = card.querySelector(".dash-progressbar > span");
           const pill = card.querySelector(".dash-progresspill");
+          const prevUnlocked = card.dataset.unlocked;
+          const prevTotal = card.dataset.total;
+          const prevPct = card.dataset.pct;
           if (bar) bar.style.width = `${entry.pct}%`;
           if (pill) {
             pill.textContent = tUiFmt(
@@ -28964,13 +29475,20 @@
               { pct: entry.pct },
               `${entry.pct}% Complete`,
             );
+            pill.title = entry.total
+              ? `Unlocked ${entry.unlocked} / ${entry.total}`
+              : "No achievements found";
           }
           card.dataset.pct = String(entry.pct);
           card.dataset.unlocked = String(entry.unlocked);
           card.dataset.total = String(entry.total);
           card.dataset.updated = String(entry.updated || 0);
           updateDashboardCardProgressCount(card, entry.unlocked, entry.total);
-          return true;
+          return (
+            prevUnlocked !== card.dataset.unlocked ||
+            prevTotal !== card.dataset.total ||
+            prevPct !== card.dataset.pct
+          );
         };
 
         const refreshDashboardCardsFromSummary = async (
@@ -29105,6 +29623,7 @@
             } catch {}
           }
           if (changedVisibleCard && window.__dashboardOpen) {
+            refreshDashboardHeaderCountsFromGrid();
             requestDashboardSortAndFilter({
               reason: "dashboard-summary-updated",
             });
@@ -30076,6 +30595,26 @@
           await buildDashboard();
         }
 
+        window.isAppIdInBlacklist = isAppIdInBlacklist;
+        window.toggleDashboardGameBlacklist = async (configName) => {
+          const cleanName = String(configName || "").trim();
+          if (!cleanName) return;
+          const card = getDashCards(false).find((c) => c?.dataset?.name === cleanName) || null;
+          let meta = configMetaIndex.get(cleanName) || null;
+          if (!meta?.appid) {
+            try {
+              meta = await window.api.getConfigByName(cleanName);
+            } catch {}
+          }
+          const appid = String(card?.dataset?.appid || meta?.appid || "").trim();
+          const platform = String(card?.dataset?.platform || meta?.platform || "").trim() || null;
+          const removeMode = Boolean(appid && isAppIdInBlacklist(appid, platform));
+          await handleDashboardBlacklistAction(cleanName, appid, platform, removeMode);
+          if (!removeMode && !blacklistState.showBlacklisted && window.DashboardDetails?.current?.() === cleanName) {
+            window.DashboardDetails?.close?.({ force: true, clearSelection: true });
+          }
+        };
+
         const getDashboardSelectionNames = () => Array.from(dashboardSelection);
 
         const isDashboardSelected = (name) =>
@@ -30333,6 +30872,21 @@
               option.querySelector("span").textContent = labels[option.dataset.view];
               option.setAttribute("aria-checked", String(option.dataset.view === "all"
                 ? selected.length === window.DashboardViewSettings.keys.length : selected.includes(option.dataset.view)));
+            }
+            const activeShelves = selected.filter(k => window.DashboardViewSettings.shelfKeys?.includes(k));
+            const shelfRowsHost = dashboardViewModeSelect.querySelector("#dashboardViewOptions");
+            const insertAnchor = shelfRowsHost?.querySelectorAll("hr")?.[1] || null;
+            if (shelfRowsHost && insertAnchor) {
+              const allShelfKeys = window.DashboardViewSettings.shelfKeys || ["lastPlayed", "almostComplete", "recentUnlocks"];
+              const orderedShelfKeys = [...activeShelves, ...allShelfKeys.filter(k => !activeShelves.includes(k))];
+              for (const key of orderedShelfKeys) {
+                const row = shelfRowsHost.querySelector(`[data-view-row="${key}"]`);
+                if (row) shelfRowsHost.insertBefore(row, insertAnchor);
+              }
+            }
+            const activeFormat = window.DashboardExperience?.readPreferences?.().dashboardSectionFormat || getCachedPreferences()?.dashboardSectionFormat || "grid";
+            for (const btn of dashboardViewModeSelect.querySelectorAll("[data-view-format]")) {
+              btn.setAttribute("aria-pressed", String(btn.dataset.viewFormat === activeFormat));
             }
             const label = selected.length === window.DashboardViewSettings.keys.length ? labels.all : selected.map(key => labels[key]).join(" · ");
             document.getElementById("dashboardViewSummaryText").textContent = label;
@@ -31965,6 +32519,10 @@
             );
             return;
           }
+          if ("scheduler" in window && "yield" in window.scheduler) {
+            await window.scheduler.yield();
+            return;
+          }
           await new Promise((resolve) => setTimeout(resolve, 0));
         }
         async function runDashboardPollCycle() {
@@ -32064,9 +32622,31 @@
                   (_unused, offset) => names[(start + offset) % names.length],
                 );
                 __dashboardSafetyCursor = (start + count) % names.length;
-                await window.api
+                const validationRes = await window.api
                   .validateDashboardSummary(batch)
-                  .catch(() => {});
+                  .catch(() => null);
+                const validatedEntries = validationRes?.entries;
+                if (validatedEntries && typeof validatedEntries === "object") {
+                  let changedValidated = false;
+                  let deadline = performance.now() + 50;
+                  for (const [cfgName, rawEntry] of Object.entries(
+                    validatedEntries,
+                  )) {
+                    if (applyDashboardSummaryEntryToCard(cfgName, rawEntry)) {
+                      changedValidated = true;
+                    }
+                    if (performance.now() >= deadline) {
+                      await yieldDashboardPoll();
+                      deadline = performance.now() + 50;
+                    }
+                  }
+                  if (changedValidated && window.__dashboardOpen) {
+                    refreshDashboardHeaderCountsFromGrid();
+                    requestDashboardSortAndFilter({
+                      reason: "dashboard-summary-validated",
+                    });
+                  }
+                }
               }
             }
 
@@ -34226,7 +34806,9 @@
 
           const prepareCards = () => {
             getCards().forEach((c) => {
-              c.dataset._search = buildSearchToken(c);
+              if (!c.dataset._search) {
+                c.dataset._search = buildSearchToken(c);
+              }
             });
           };
 
@@ -34252,7 +34834,8 @@
           input._filterHandler = () => {
             clearDashboardSelection();
             clearTimeout(filterDebounce);
-            filterDebounce = setTimeout(applyFilter, 60);
+            const delay = dashboardPanel?.classList.contains("is-search-spotlight") ? 140 : 60;
+            filterDebounce = setTimeout(applyFilter, delay);
           };
           input.addEventListener("input", input._filterHandler);
 
@@ -35945,8 +36528,26 @@
           selectDashboardCollection(dashboardCollectionFilter.value || "all");
         });
         dashboardViewModeSelect?.addEventListener("click", (event) => {
+          const moveBtn = event.target.closest("[data-view-move]");
+          if (moveBtn) {
+            const key = moveBtn.dataset.viewMove;
+            const dir = Number(moveBtn.dataset.dir || 0);
+            const selected = window.DashboardViewSettings.move(getDashboardViewSelection(), key, dir);
+            saveDashboardSettings({ viewSections: selected.join(",") });
+            return;
+          }
+          const fmtBtn = event.target.closest("[data-view-format]");
+          if (fmtBtn) {
+            const fmt = fmtBtn.dataset.viewFormat;
+            for (const b of dashboardViewModeSelect.querySelectorAll("[data-view-format]")) {
+              b.setAttribute("aria-pressed", String(b === fmtBtn));
+            }
+            void window.DashboardExperience?.setSectionFormat?.(fmt);
+            return;
+          }
           const option = event.target.closest("[data-view]");
           if (!option) return;
+          explicitGlobalSortActive = false;
           const selected = window.DashboardViewSettings.toggle(getDashboardViewSelection(), option.dataset.view);
           saveDashboardSettings({ viewSections: selected.join(","), viewMode: selected.includes("collections")
             ? selected.includes("configs") ? "both" : "collections" : "configs" });
@@ -36127,6 +36728,11 @@
           return v === "off" ? "asc" : v === "asc" ? "desc" : "off";
         }
 
+        let explicitGlobalSortActive = false;
+        function isGlobalSortHidingShelves(st = getMultiSortState()) {
+          if (explicitGlobalSortActive) return true;
+          return st.name === "desc" || ["progress", "updated", "lastPlayed", "added"].some(k => st[k] !== "off");
+        }
         function setSort(mode) {
           if (!SORT_KEYS.includes(mode)) return;
           if (mode === "name" && isDashboardCollectionGallerySort()) {
@@ -36148,6 +36754,8 @@
           // retain their directions and their relative order for tie-breaking.
           const nextPriority = st[mode] !== "off"
             ? [mode, ...priority.filter((key) => key !== mode)] : priority;
+          const hasAnyNonDefault = st.name !== "asc" || ["progress", "updated", "lastPlayed", "added"].some(k => st[k] !== "off");
+          explicitGlobalSortActive = st[mode] !== "off" && (mode !== "name" || hasAnyNonDefault || st.name === "asc");
           saveDashboardSettings({
             [`${mode}Sort`]: st[mode],
             sortPriority: nextPriority.join(","),
@@ -36433,14 +37041,31 @@
           };
 
           const st = getMultiSortState();
-          const focusedEl = grid.querySelector(".dash-card:focus");
-          const activeEl = grid.querySelector(".dash-card.active");
-          const keepEl = isCardVisibleInViewport(focusedEl)
-            ? focusedEl
-            : isCardVisibleInViewport(activeEl)
-              ? activeEl
-              : null;
-          const keepName = keepEl?.dataset?.name || null;
+          const globalSortActive = isGlobalSortHidingShelves(st) && !isDashboardCollectionGallerySort();
+          if (dashboardPanel) {
+            const changedGlobalSort = dashboardPanel.classList.contains("dashboard-global-sort-active") !== globalSortActive;
+            dashboardPanel.classList.toggle("dashboard-global-sort-active", globalSortActive);
+            if (changedGlobalSort) {
+              window.dispatchEvent(new CustomEvent("dashboard:sort-changed", { detail: { globalSortActive } }));
+            }
+          }
+          if (dashboardBody) {
+            dashboardBody.classList.toggle(
+              "dashboard-section-views",
+              !globalSortActive && !getDashboardViewSelection().includes("configs"),
+            );
+          }
+          let keepName = null;
+          if (!preserveControlFocus) {
+            const focusedEl = grid.querySelector(".dash-card:focus");
+            const activeEl = grid.querySelector(".dash-card.active");
+            const keepEl = isCardVisibleInViewport(focusedEl)
+              ? focusedEl
+              : isCardVisibleInViewport(activeEl)
+                ? activeEl
+                : null;
+            keepName = keepEl?.dataset?.name || null;
+          }
           const cardStates = Array.from(
             grid.querySelectorAll(".dash-card"),
           ).map((card) => ({
@@ -36450,19 +37075,20 @@
           const pri = getDashboardSortPriority();
           const mult = (k) => (st[k] === "asc" ? 1 : st[k] === "desc" ? -1 : 0);
           const ignoreLeadingArticles = shouldIgnoreLeadingArticlesInGameSort();
-          const sortTitleCache = new WeakMap();
+          const sortTitleMode = ignoreLeadingArticles ? "1" : "0";
           const getRawTitle = (card) =>
             card.getAttribute("data-display") ||
             card.getAttribute("data-name") ||
             "";
           const getSortTitle = (card) => {
-            if (sortTitleCache.has(card)) {
-              return sortTitleCache.get(card);
+            if (card.dataset._sortTitleMode === sortTitleMode && card.dataset._sortTitle !== undefined) {
+              return card.dataset._sortTitle;
             }
             const normalized = normalizeGameTitleForSort(getRawTitle(card), {
               ignoreLeadingArticles,
             });
-            sortTitleCache.set(card, normalized);
+            card.dataset._sortTitle = normalized;
+            card.dataset._sortTitleMode = sortTitleMode;
             return normalized;
           };
 
@@ -36520,20 +37146,34 @@
             return na.localeCompare(nb, undefined, { sensitivity: "base" });
           };
 
+          const beforeOrder = cardStates.map(({ card }) => card);
           cardStates.sort(cmp);
-          const frag = document.createDocumentFragment();
+          let orderChanged = beforeOrder.length !== cardStates.length;
           let visibleCount = 0;
-          cardStates.forEach(({ card }) => {
+          for (let i = 0; i < cardStates.length; i++) {
+            const { card } = cardStates[i];
+            if (!orderChanged && beforeOrder[i] !== card) {
+              orderChanged = true;
+            }
             const visible = shouldShowDashboardCard(card);
-            card.style.display = visible ? "" : "none";
+            const nextDisplay = visible ? "" : "none";
+            if (card.style.display !== nextDisplay) {
+              card.style.display = nextDisplay;
+            }
             if (visible) {
               visibleCount += 1;
             } else {
               dashboardSelection.delete(String(card.dataset.name || "").trim());
             }
-            frag.appendChild(card);
-          });
-          grid.appendChild(frag);
+          }
+          if (orderChanged) {
+            const move = Object.hasOwn(Element.prototype, "moveBefore")
+              ? (node) => grid.moveBefore(node, null)
+              : (node) => grid.append(node);
+            for (const { card } of cardStates) {
+              move(card);
+            }
+          }
           if (dashboardVisibleCount) {
             dashboardVisibleCount.dataset.count = String(visibleCount);
             dashboardVisibleCount.textContent = tUiFmt(
@@ -37386,10 +38026,23 @@
           Promise.resolve(window.__maybeOpenStartupDashboard?.())
             .catch(() => {})
             .finally(() => {
-              window.__mainBootRevealed = true;
-              try {
-                void window.api?.bootRevealMainWindow?.();
-              } catch {}
+              let revealed = false;
+              let revealTimer = 0;
+              const finishReveal = () => {
+                if (revealed) return;
+                revealed = true;
+                if (revealTimer) clearTimeout(revealTimer);
+                window.__mainBootRevealed = true;
+                try {
+                  void window.api?.bootRevealMainWindow?.();
+                } catch {}
+              };
+              if (!document.hidden && typeof requestAnimationFrame === "function") {
+                revealTimer = setTimeout(finishReveal, 48);
+                requestAnimationFrame(() => requestAnimationFrame(finishReveal));
+              } else {
+                finishReveal();
+              }
             });
         };
         window.__maybeHideBootLoading = maybeHideBootLoading;
@@ -38185,7 +38838,12 @@
         btnToggle.addEventListener("click", onOpen);
         btnClose?.addEventListener("click", onClose);
         dashboard.addEventListener("click", (e) => {
-          if (e.target === dashboard) onClose(e);
+          if (
+            e.target === dashboard &&
+            String(document.getElementById("configList")?.value || "").trim()
+          ) {
+            onClose(e);
+          }
         });
 
         window.addEventListener("DOMContentLoaded", async () => {
@@ -39165,11 +39823,12 @@
         };
 
         function mainNavFocusList() {
+          const topBar = byId("mainTopBar");
           const controlsRow = byId("mainControlsRow");
           const container = byId("buttonContainer");
-          const rowButtons = controlsRow
-            ? Array.from(controlsRow.querySelectorAll("button")).filter(
-                (el) => {
+          const filterVisibleButtons = (root) =>
+            root
+              ? Array.from(root.querySelectorAll("button")).filter((el) => {
                   if (el.disabled) return false;
                   if (el.closest("[hidden]")) return false;
                   const st = getComputedStyle(el);
@@ -39183,9 +39842,12 @@
                   )
                     return false;
                   return true;
-                },
-              )
-            : [];
+                })
+              : [];
+          const rowButtons = [
+            ...filterVisibleButtons(topBar),
+            ...filterVisibleButtons(controlsRow),
+          ];
           const hasConfig = !!(byId("configList")?.value || "");
           const inContainer = window
             .focusablesIn(container)
@@ -39606,6 +40268,8 @@
             }
             const collectionBack = byId("dashboardCollectionBack");
             if (window.DashboardNavigation?.visible(collectionBack)) { collectionBack.click(); return; }
+            const hasSelectedGame = Boolean(String(byId("configList")?.value || "").trim());
+            if (!hasSelectedGame) return;
             window.closeDashboard?.();
             return;
           }
@@ -40527,6 +41191,7 @@
             return;
           }
           if (e.key === "Escape") {
+            if (byId("mainSaveCheckpointsDialog")?.open) return;
             e.preventDefault();
             return route(A.BACK);
           }

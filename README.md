@@ -2,6 +2,11 @@
   <img src="ui/assets/icon.png" alt="Novium Logo" width="96" height="96" />
   <h1>Novium</h1>
   <h2>All-in-One Windows Achievement Tracker, Playtime Companion & Game Save Manager</h2>
+  <p>
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows" alt="Windows 10/11 x64" />
+    <img src="https://img.shields.io/badge/Stack-Tauri%20v2%20%C2%B7%20Rust%20%C2%B7%20WebView2-FFC131?style=flat-square&logo=tauri" alt="Tauri v2 + Rust" />
+    <img src="https://img.shields.io/badge/License-MIT-22C55E?style=flat-square" alt="MIT License" />
+  </p>
 </div>
 
 **Novium** is a fast, lightweight Windows desktop application built with **Tauri v2**, **Rust**, and **WebView2** that unifies PC achievement tracking, session playtime logging, automated game-save backups, and real-time in-game unlock notifications in a single native app. Instead of juggling separate trackers, Playnite extensions, or external backup scripts, Novium monitors running games in the background, repairs missing emulator achievement schemas, resolves artwork automatically, and keeps your game progress organized across storefronts.
@@ -25,9 +30,9 @@ flowchart LR
 
 - **Unified Library Discovery:** Tracks Steam (official `localconfig` + GSE/Goldberg/RUNE/Codex emulators), Epic Games (OAuth + GraphQL entitlements + playable fallback title matching), Ubisoft, RPCS3, Xenia, shadPS4, RetroAchievements, and manual configs.
 - **Automatic Launch on Game Start:** Optional lightweight headless `--game-watcher` daemon detects when any game in your library starts and silently launches Novium into the system tray.
-- **Autonomous Schema & Artwork Resolution:** Automatically seeds missing `steam_settings/achievements.json` files for Steamworks emulators and resolves Steam store covers/headers for both Steam and matched Epic titles.
-- **Playtime, Last Played & Story Tracking:** Real-time session timers synced across main cards, Recently Played shelves, and Detail View—plus independent `Finished` toggles (`Finished %`) separate from 100% achievements.
-- **Built-in Save Backups & Cloud Sync:** Native backup/restore engine supporting Ludusavi-compatible YAML configurations and Rclone Google Drive synchronization.
+- **Autonomous Schema & Artwork Resolution:** Automatically seeds missing `steam_settings/achievements.json` and achievement icon assets for Steamworks emulators and resolves high-resolution (`library_hero_2x`, cover, header) artwork for Steam and matched Epic titles.
+- **Playtime, Last Played & Story Tracking:** Real-time session timers synced across main cards, Recently Played shelves, and the docked game preview sidebar—plus independent `Finished` toggles (`Finished %`), hover explanations for header metrics, and non-overlapping smart multi-monitor window bounds.
+- **Built-in Save Backups & Cloud Sync:** Native backup/restore engine supporting Ludusavi-compatible YAML configurations and Rclone Google Drive synchronization with explicit cloud-conflict and rclone error detection.
 - **In-Game Overlay, Popups & Media Capture:** Customizable native and SAN achievement notifications, progress toasts, automatic unlock screenshots, replay recording, and controller shortcuts.
 
 ---
@@ -39,7 +44,7 @@ flowchart LR
 1. **Download or Build the Binary**
    Grab the latest release executable from [Releases](https://github.com/NIHALKATADA/novium/releases) (when published) or build from source using the steps below.
 2. **Launch Novium**
-   Run `Novium.exe` (or `achievements-tauri.exe`). On first boot, Novium loads your configured library folders and resolves artwork automatically.
+   Run `Novium.exe` (or `novium.exe`). On first boot, Novium loads your configured library folders and resolves artwork automatically.
 3. **Connect Storefronts & Folders**
    - Open **Settings** (`⚙`) to sign in with **Epic Games** or add local Steam/emulator config directories under **Watched Folders**.
    - Enable **Launch automatically when a game starts** under **Settings → Startup** so the background watcher starts Novium silently whenever you launch a game.
@@ -66,7 +71,7 @@ cd novium
 # Install Tauri CLI dev dependency
 npm install
 
-# Run Rust unit tests (63 tests)
+# Run Rust unit tests (77 tests)
 cd src-tauri
 cargo test
 
@@ -83,7 +88,7 @@ cd src-tauri
 cargo build --release
 ```
 
-The compiled Windows executable is output to `src-tauri\target\release\achievements-tauri.exe`.
+The compiled Windows executable is output to `src-tauri\target\release\novium.exe`.
 
 > **Data Isolation Note:** By default, development and local builds write user configs, caches, and logs to `%APPDATA%\Achievements-Tauri`. Pass `--live-appdata` only if you intentionally want reads and writes merged into `%APPDATA%\Achievements`.
 

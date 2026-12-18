@@ -89,7 +89,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       if (ticket !== mainBackgroundSequence || !preferences.dashboardContextBackground || document.getElementById("configList")?.value !== name) return;
       const src = artwork?.hero?.url || "";
       if (!src) { clearMainBackground(); return; }
-      const image = new Image(); image.src = src; await image.decode();
+      const image = new Image(); image.decoding = "async"; image.src = src; await image.decode();
       if (ticket !== mainBackgroundSequence || !preferences.dashboardContextBackground || document.getElementById("configList")?.value !== name) return;
       mainBackgroundSource = src; mainBackdropIndex = 1 - mainBackdropIndex;
       const staleBackdrop = mainBackdrops[1 - mainBackdropIndex];
@@ -145,13 +145,13 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       if (infoCard) infoCard.hidden = true;
     }
   }
-  window.addEventListener("main:config-visual", event => void updateMainBackground(event.detail || ""));
+  window.addEventListener("main:config-visual", event => void updateMainBackground(event.detail || ""), { signal: memAc.signal });
   document.getElementById("configList")?.addEventListener("change", () => {
     const selected = document.getElementById("configList")?.value || "";
     if (selected === mainBackgroundName) return;
     mainBackgroundName = selected; clearMainBackground();
     if (selected) void updateMainBackground(selected);
-  });
+  }, { signal: memAc.signal });
   const shelfHost = element("div", "dashboard-home-sections"); shelfHost.hidden = true; body.prepend(shelfHost);
   const searchBarEl = document.getElementById("dashboardSearch"), headerToolbar = document.querySelector("#dashboardHeader .dashboard-toolbar");
   if (searchBarEl && headerToolbar) headerToolbar.before(searchBarEl);
@@ -165,12 +165,49 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
   searchPopover.setAttribute("role", "listbox");
   searchPopover.setAttribute("aria-label", text("shortcutsDashboardSearch", "Search games"));
   searchPopover.hidden = true;
-  searchBarEl?.append(searchPopover);
-  panel.append(searchBackdrop);
+  panel.append(searchBackdrop, searchPopover);
+  searchPopover.addEventListener("pointerdown", event => {
+    if (event.target.closest(".ds-search-item")) event.preventDefault();
+  }, { signal: memAc.signal });
+  searchPopover.addEventListener("click", event => {
+    const item = event.target.closest(".ds-search-item[data-search-index]");
+    if (!item) return;
+    activateSearchItem(Number(item.dataset.searchIndex));
+  }, { signal: memAc.signal });
   let searchItems = [];
   let searchActiveIndex = -1;
+  let cachedSearchRows = null;
+  let lastSearchMatchKey = "";
+  let searchInputTimer = 0;
+  let searchRafId = 0;
 
-  function setSearchSelection(index) {
+  function invalidateSearchCache() {
+    cachedSearchRows = null;
+  }
+  const searchGridObserver = new MutationObserver(invalidateSearchCache);
+  searchGridObserver.observe(grid, { childList: true });
+
+  function getSearchRows() {
+    if (cachedSearchRows) return cachedSearchRows;
+    const rows = [];
+    for (const card of grid.children) {
+      if (!card.classList?.contains("dash-card")) continue;
+      const name = card.dataset.name || "";
+      const title = card.querySelector(".dash-title-text")?.textContent || name;
+      rows.push({
+        card,
+        name,
+        title,
+        searchLower: `${title} ${name} ${card.dataset.appid || ""}`.toLowerCase(),
+        imgEl: card.querySelector(".dash-thumb"),
+        subEl: card.querySelector(".dash-progress-sub"),
+      });
+    }
+    cachedSearchRows = rows;
+    return rows;
+  }
+
+  function setSearchSelection(index, scrollIntoView = false) {
     if (!searchItems.length) {
       searchActiveIndex = -1;
       searchInputEl?.removeAttribute("aria-activedescendant");
@@ -182,7 +219,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     }
     const activeItem = searchItems[searchActiveIndex];
     searchInputEl?.setAttribute("aria-activedescendant", activeItem.element.id);
-    activeItem.element.scrollIntoView({ block: "nearest" });
+    if (scrollIntoView) activeItem.element.scrollIntoView({ block: "nearest", behavior: "auto" });
   }
 
   function activateSearchItem(index = searchActiveIndex) {
@@ -199,14 +236,23 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     const platformVal = document.getElementById("dashboardPlatformFilter")?.value || "";
     const hideZero = document.getElementById("settings-hideZeroCompletionGamesCheckbox")?.checked === true || preferences.hideZeroCompletionGames === true;
     const showBlacklisted = document.getElementById("settings-showBlacklistedGamesCheckbox")?.checked === true;
-    const cards = [...grid.querySelectorAll(".dash-card")].filter(c => {
-      if (c.hidden || c.closest("[hidden],.hidden")) return false;
-      if (!showBlacklisted && c.dataset.blacklisted === "1") return false;
-      if (hideZero && Number(c.dataset.pct || 0) <= 0) return false;
-      if (platformVal && platformVal !== "all" && (c.dataset.platform || "") !== platformVal) return false;
-      return true;
-    });
-    const matches = (q ? cards.filter(c => (c.querySelector(".dash-title-text")?.textContent || c.textContent || c.dataset.name || "").toLowerCase().includes(q)) : cards).slice(0, 18);
+    const rows = getSearchRows();
+    const matches = [];
+    for (const row of rows) {
+      const c = row.card;
+      if (c.hidden) continue;
+      if (!showBlacklisted && c.dataset.blacklisted === "1") continue;
+      if (hideZero && Number(c.dataset.pct || 0) <= 0) continue;
+      if (platformVal && platformVal !== "all" && (c.dataset.platform || "") !== platformVal) continue;
+      if (q && !row.searchLower.includes(q)) continue;
+      matches.push(row);
+      if (matches.length >= 12) break;
+    }
+    const nextKey = matches.map(m => m.name).join("\n");
+    if (nextKey === lastSearchMatchKey && searchPopover.childElementCount > 0) {
+      return;
+    }
+    lastSearchMatchKey = nextKey;
     searchItems = [];
     if (!matches.length) {
       searchPopover.replaceChildren(element("div", "ds-search-empty", text("dashboard.ui.noMatches", "No matching games found.")));
@@ -214,12 +260,11 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       return;
     }
     const frag = document.createDocumentFragment();
-    for (const [idx, card] of matches.entries()) {
-      const name = card.dataset.name || "";
-      const title = card.querySelector(".dash-title-text")?.textContent || name;
+    for (const [idx, row] of matches.entries()) {
+      const { card, name, title } = row;
       const pct = card.dataset.pct ? `${Math.round(Number(card.dataset.pct))}%` : "";
-      const imgSrc = card.querySelector(".dash-thumb")?.getAttribute("src") || "";
-      const sub = card.querySelector(".dash-progress-sub")?.textContent || "";
+      const imgSrc = row.imgEl?.getAttribute("src") || "";
+      const sub = row.subEl?.textContent || "";
       const item = document.createElement("button");
       item.type = "button";
       item.tabIndex = -1;
@@ -237,66 +282,105 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       wrap.append(img, pctEl);
       const meta = element("div", "ds-search-item-meta");
       meta.append(element("div", "ds-search-item-title", title), element("div", "ds-search-item-sub", sub));
+      item.dataset.searchIndex = String(idx);
       item.append(wrap, meta);
-      item.addEventListener("pointerdown", event => event.preventDefault());
-      item.addEventListener("click", () => activateSearchItem(idx));
       searchItems.push({ element: item, name, card });
       frag.append(item);
     }
     searchPopover.replaceChildren(frag);
-    setSearchSelection(0);
+    setSearchSelection(0, false);
   }
+  function scheduleSearchPopoverRender() {
+    clearTimeout(searchInputTimer);
+    cancelAnimationFrame(searchRafId);
+    searchInputTimer = setTimeout(() => {
+      searchRafId = requestAnimationFrame(() => {
+        if (!searchPopover.hidden) renderSearchPopover();
+      });
+    }, 32);
+  }
+  function positionSearchPopover() {
+    if (searchPopover.hidden || !searchBarEl) return;
+    const searchRect = searchBarEl.getBoundingClientRect();
+    const headerRect = document.getElementById("dashboardHeader")?.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    const anchorBottom = Math.max(searchRect.bottom, headerRect?.bottom ?? searchRect.bottom);
+    const topPx = Math.max(52, Math.round(anchorBottom - panelRect.top + 8));
+    searchPopover.style.top = `${topPx}px`;
+    searchPopover.style.maxHeight = `min(68vh, 560px, calc(100% - ${topPx + 16}px))`;
+  }
+  const searchHeaderEl = document.getElementById("dashboardHeader");
+  const searchHeaderObserver = searchHeaderEl && typeof ResizeObserver === "function"
+    ? new ResizeObserver(() => {
+      if (!searchPopover.hidden) positionSearchPopover();
+    })
+    : null;
+  if (searchHeaderObserver && searchHeaderEl) searchHeaderObserver.observe(searchHeaderEl);
+  window.addEventListener("resize", () => {
+    if (!searchPopover.hidden) positionSearchPopover();
+  }, { signal: memAc.signal });
   function openSearchOverlay() {
     if (!window.__dashboardOpen || !searchBarEl) return;
+    invalidateSearchCache();
+    panel.classList.add("is-search-spotlight");
     searchBarEl.classList.add("is-spotlight");
     searchBackdrop.hidden = false;
     searchPopover.hidden = false;
+    positionSearchPopover();
     if (searchInputEl) {
       searchInputEl.setAttribute("role", "combobox");
       searchInputEl.setAttribute("aria-expanded", "true");
       searchInputEl.setAttribute("aria-controls", searchPopover.id);
       searchInputEl.setAttribute("aria-autocomplete", "list");
     }
-    renderSearchPopover();
+    cancelAnimationFrame(searchRafId);
+    searchRafId = requestAnimationFrame(() => {
+      searchRafId = 0;
+      if (!searchPopover.hidden) renderSearchPopover();
+    });
   }
   function closeSearchOverlay() {
+    clearTimeout(searchInputTimer);
+    cancelAnimationFrame(searchRafId);
+    panel.classList.remove("is-search-spotlight");
     searchBarEl?.classList.remove("is-spotlight");
     searchBackdrop.hidden = true;
     searchPopover.hidden = true;
+    lastSearchMatchKey = "";
     searchItems = [];
     searchActiveIndex = -1;
     searchInputEl?.setAttribute("aria-expanded", "false");
     searchInputEl?.removeAttribute("aria-activedescendant");
   }
-  searchInputEl?.addEventListener("focus", openSearchOverlay);
+  searchInputEl?.addEventListener("focus", openSearchOverlay, { signal: memAc.signal });
   searchInputEl?.addEventListener("input", () => {
-    if (!searchPopover.hidden) renderSearchPopover();
-  });
+    if (!searchPopover.hidden) scheduleSearchPopoverRender();
+  }, { signal: memAc.signal });
   searchInputEl?.addEventListener("blur", () => {
     setTimeout(() => {
-      if (!searchBarEl?.contains(document.activeElement)) closeSearchOverlay();
+      const active = document.activeElement;
+      if (!searchBarEl?.contains(active) && !searchPopover.contains(active)) closeSearchOverlay();
     }, 120);
-  });
+  }, { signal: memAc.signal });
   searchBackdrop.addEventListener("mousedown", () => {
     closeSearchOverlay();
     searchInputEl?.blur();
-  });
+  }, { signal: memAc.signal });
   window.addEventListener("keydown", event => {
     if (!window.__dashboardOpen || document.documentElement.classList.contains("settings-open") || panel.closest("[inert]")) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
       event.preventDefault();
       event.stopPropagation();
       searchInputEl?.focus();
-      openSearchOverlay();
     } else if (!searchPopover.hidden && document.activeElement === searchInputEl && !event.isComposing) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
         event.stopPropagation();
-        setSearchSelection(searchActiveIndex + 1);
+        setSearchSelection(searchActiveIndex + 1, true);
       } else if (event.key === "ArrowUp") {
         event.preventDefault();
         event.stopPropagation();
-        setSearchSelection(searchActiveIndex <= 0 ? searchItems.length - 1 : searchActiveIndex - 1);
+        setSearchSelection(searchActiveIndex <= 0 ? searchItems.length - 1 : searchActiveIndex - 1, true);
       } else if (event.key === "Enter") {
         event.preventDefault();
         event.stopPropagation();
@@ -313,7 +397,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       closeSearchOverlay();
       searchInputEl?.blur();
     }
-  }, true);
+  }, { capture: true, signal: memAc.signal });
   // Persist a disclosure change before the next animation frame can rebuild it.
   // The native toggle event is queued later and may target an already removed section.
   const shelfToggleObserver = new MutationObserver(records => {
@@ -436,6 +520,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       "--dashboard-card-title-lines": String(preferences.dashboardCardTitleLines),
     })) if (root.style.getPropertyValue(property) !== value) root.style.setProperty(property, value);
     layout.apply(preferences);
+    shelfHost.dataset.sectionFormat = preferences.dashboardSectionFormat || "grid";
     shelfHost.hidden = !sectionsEnabled() || body.classList.contains("dashboard-collection-detail");
     hints.hidden = !preferences.dashboardControllerHints;
     updateHintInset();
@@ -481,7 +566,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     }));
     updateHintInset();
   }
-  document.addEventListener("dashboard-3d:changed", refreshHints);
+  document.addEventListener("dashboard-3d:changed", refreshHints, { signal: memAc.signal });
   function isLowQualityHero(img) {
     if (!img || !img.naturalWidth || !img.naturalHeight) return true;
     if (img.naturalHeight > img.naturalWidth || img.naturalWidth < 900) return true;
@@ -550,10 +635,19 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     const preload = new Image(); preload.decoding = "async"; preload.src = src;
     try { await preload.decode(); } catch { return; }
     let resolvedImage = preload;
-    if (isLowQualityHero(preload) && fallbackHeader?.url && fallbackHeader.url !== src) {
+    if (fallbackHeader?.url && fallbackHeader.url !== src && isLowQualityHero(preload)) {
       const hImg = new Image(); hImg.decoding = "async"; hImg.src = fallbackHeader.url;
-      try { await hImg.decode(); if (hImg.naturalWidth >= hImg.naturalHeight) { src = fallbackHeader.url; resolvedImage = hImg; } } catch {}
+      try {
+        await hImg.decode();
+        const heroArea = (preload.naturalWidth || 0) * (preload.naturalHeight || 0);
+        const headerArea = (hImg.naturalWidth || 0) * (hImg.naturalHeight || 0);
+        if (hImg.naturalWidth >= hImg.naturalHeight && headerArea > heroArea) {
+          src = fallbackHeader.url;
+          resolvedImage = hImg;
+        }
+      } catch {}
     }
+    const lowResFallback = (resolvedImage?.naturalWidth || 0) < 960;
     if (ticket !== backgroundSequence || !preferences.dashboardContextBackground || !panel.isConnected) return;
     if (src === backgroundSource && backdropIndex >= 0) return;
     clearTimeout(dashBgCleanupTimer);
@@ -564,6 +658,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     dashBgTransitionAc = null;
     const settleToken = ++dashBgTransitionToken;
     activeDashPreload = resolvedImage;
+    backdropStage.dataset.lowRes = lowResFallback ? "true" : "false";
     backgroundSource = src;
     const cssUrl = `url(${JSON.stringify(src)})`;
     if (backdropIndex < 0) {
@@ -642,6 +737,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       !window.__dashboardContextMenuIgnoreClick && !window.GameArtworkControls?.isOpen() && !window.AchievementMediaViewer?.isOpen() &&
       !panel.querySelector("#dashboardViewMode[open],#dashboardSortMenu[open],#dashboardPlatformMenu[open],select[data-sel-open='1']");
   }
+  const ensuredArtworkSet = new Set();
   function previewTarget(card, hover = false) {
     if (!card || !canFollow()) return;
     cancelFollow();
@@ -662,6 +758,16 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
         let artwork = artworkCache.get(name);
         if (!artwork) { artwork = await window.api.getDashboardArtwork(name); if (artworkCache.size >= 32) artworkCache.delete(artworkCache.keys().next().value); artworkCache.set(name, artwork || {}); }
         if (ticket === backgroundSequence && !detailState.open) void updateBackground(artwork?.hero, artwork?.header);
+        if (!artwork?.hero?.url && window.api.ensureDashboardArtwork && !ensuredArtworkSet.has(name)) {
+          ensuredArtworkSet.add(name);
+          const refreshed = await window.api.ensureDashboardArtwork(name);
+          if (refreshed?.hero?.url) {
+            artworkCache.set(name, refreshed);
+            if (ticket === backgroundSequence && !detailState.open) {
+              void updateBackground(refreshed.hero, refreshed.header);
+            }
+          }
+        }
       } catch (error) { console.warn("dashboard:background-failed", error); }
     }, 140);
   }
@@ -694,8 +800,9 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     if (card?.matches(".dash-card")) void preview(card.dataset.name);
   }
   const viewSelection = () => window.DashboardViews?.get() || [];
-  const sectionsEnabled = () => viewSelection().some(key => ["lastPlayed", "almostComplete", "recentUnlocks"].includes(key));
-  window.addEventListener("dashboard:view-changed", () => { delete shelfHost.dataset.signature; shelfHost.hidden = !sectionsEnabled() || body.classList.contains("dashboard-collection-detail"); schedule(); });
+  const sectionsEnabled = () => !panel.classList.contains("dashboard-global-sort-active") && viewSelection().some(key => ["lastPlayed", "almostComplete", "recentUnlocks"].includes(key));
+  window.addEventListener("dashboard:view-changed", () => { delete shelfHost.dataset.signature; shelfHost.hidden = !sectionsEnabled() || body.classList.contains("dashboard-collection-detail"); schedule(); }, { signal: memAc.signal });
+  window.addEventListener("dashboard:sort-changed", () => { delete shelfHost.dataset.signature; shelfHost.hidden = !sectionsEnabled() || body.classList.contains("dashboard-collection-detail"); schedule(); }, { signal: memAc.signal });
   function schedule() {
     if (!window.__dashboardOpen || !(preferences.dashboardPreviewEnabled || sectionsEnabled())) return;
     if (!frame) frame = requestAnimationFrame(() => { frame = 0; decorate(); });
@@ -722,7 +829,9 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
   }
   async function renderShelves(cards) {
     if (panel.classList.contains("has-game-page")) return;
-    const signature = JSON.stringify([panel.dataset.cardLayout, viewSelection(), preferences.dashboardCollapsedSections, spec.sectionNumbers.map(([key])=>preferences[key]), cards.map(card => {
+    const sectionFormat = preferences.dashboardSectionFormat || "grid";
+    shelfHost.dataset.sectionFormat = sectionFormat;
+    const signature = JSON.stringify([panel.dataset.cardLayout, sectionFormat, viewSelection(), preferences.dashboardCollapsedSections, spec.sectionNumbers.map(([key])=>preferences[key]), cards.map(card => {
       const image = card.querySelector("img");
       if (image && !imageVersions.has(image)) imageVersions.set(image, ++imageSequence);
       return [card.dataset.name, card.dataset.pct, card.style.display, imageVersions.get(image) || 0, card.querySelectorAll("button").length];
@@ -752,9 +861,16 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       .sort((a, b) => Number(b.dataset.pct) - Number(a.dataset.pct)).slice(0, preferences.dashboardAlmostCompletedLimit);
     const unlocked = [...eligible].filter(card => Number(card.dataset.unlocked) > 0 && Number(card.dataset.updated) > 0)
       .sort((a, b) => Number(b.dataset.updated) - Number(a.dataset.updated)).slice(0, preferences.dashboardRecentUnlocksLimit);
+    const shelfDataByKey = {
+      lastPlayed: ["Recently played", recent],
+      recentUnlocks: ["Recent unlocks", unlocked],
+      almostComplete: ["Almost completed", almost],
+    };
+    const orderedKeys = viewSelection().filter(key => Object.hasOwn(shelfDataByKey, key));
     const fragment = document.createDocumentFragment();
-    for (const [key, fallback, rows, enabled] of [["lastPlayed", "Recently played", recent, viewSelection().includes("lastPlayed")], ["recentUnlocks", "Recent unlocks", unlocked, viewSelection().includes("recentUnlocks")], ["almostComplete", "Almost completed", almost, viewSelection().includes("almostComplete")]]) {
-      if (!rows.length || !enabled) continue;
+    for (const key of orderedKeys) {
+      const [fallback, rows] = shelfDataByKey[key];
+      if (!rows.length) continue;
       const section = element("details", "dashboard-home-section"), h = element("summary", "", text(`dashboard.ui.${key}`, fallback)), row = element("div", "dashboard-grid dashboard-shelf-row");
       section.dataset.section = key;
       section.open = !preferences.dashboardCollapsedSections.includes(key);
@@ -942,9 +1058,14 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     clearMainBackground();
     cancelAnimationFrame(frame);
     frame = 0;
+    cancelAnimationFrame(searchRafId);
+    searchRafId = 0;
+    clearTimeout(searchInputTimer);
     clearTimeout(timer);
     clearTimeout(followTimer);
     clearTimeout(mainBgCleanupTimer);
+    searchGridObserver.disconnect();
+    searchHeaderObserver?.disconnect();
     observer.disconnect();
     shelfToggleObserver.disconnect();
     hintsObserver.disconnect();
@@ -962,6 +1083,12 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     schedule();
   });
     window.api.on("update-image", payload => { artworkCache.clear(); backgroundSource = ""; if (details.isOpen()) void details.refreshArtwork(payload); if (mainBackgroundName) void updateMainBackground(); });
+  window.api.on("save-backup:updated", payload => {
+    const targetName = payload?.configName || payload?.entry?.configName || payload?.result?.entry?.configName;
+    if (details.isOpen() && (!targetName || targetName === details.current())) {
+      void details.refreshSaves?.();
+    }
+  });
   window.api.on("config:schema-ready", payload => { artworkCache.clear(); if (details.isOpen() && payload?.name === details.current()) details.refresh(); });
   function localize() {
     for (const [key, input] of settingsControls) {
@@ -971,14 +1098,33 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     summary.textContent = text("dashboard.ui.appearance", "Dashboard appearance");
     delete shelfHost.dataset.signature; refreshHints(); details.localize(); schedule();
   }
+  const statsEl = document.getElementById("dashboardStats");
+  statsEl?.addEventListener("pointerleave", e => {
+    if (e.target?.matches?.(".dashboard-stat.has-explain")) delete e.target.dataset.explainDismissed;
+  }, { capture: true, signal: memAc.signal });
+  statsEl?.addEventListener("focusout", e => {
+    const stat = e.target.closest?.(".dashboard-stat.has-explain");
+    if (stat) delete stat.dataset.explainDismissed;
+  }, { signal: memAc.signal });
   document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && statsEl) {
+      const shown = statsEl.querySelectorAll(
+        '.dashboard-stat.has-explain:not([data-explain-dismissed="true"]):hover, .dashboard-stat.has-explain:not([data-explain-dismissed="true"]):focus-visible',
+      );
+      if (shown.length) {
+        for (const el of shown) el.dataset.explainDismissed = "true";
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+    }
     if (preferences.dashboardControllerHints) { gamepadId = ""; refreshHints(); }
     const activeMenu = ["dashboardViewMode", "dashboardPlatformMenu"].map(id => document.getElementById(id)).find(el => el?.open);
     if (window.__dashboardOpen && activeMenu && !activeMenu.closest("[inert]") && !document.documentElement.classList.contains("settings-open") && activeMenu.contains(event.target) && ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
       event.preventDefault(); event.stopImmediatePropagation();
       menuAction(activeMenu, { ArrowUp: "UP", ArrowDown: "DOWN", Home: "HOME", End: "END" }[event.key]); return;
     }
-  }, true);
+  }, { capture: true, signal: memAc.signal });
   function menuAction(menu, action) {
     if (!window.__dashboardOpen || !menu?.open || menu.closest("[inert]") || window.__dashboardContextMenuOpen) return false;
     if (action === "BACK") { menu.open = false; menu.querySelector("summary").focus({ preventScroll: true }); return true; }
@@ -995,7 +1141,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     return menuAction(activeMenu, action);
   }
   window.DashboardExperience = {
-    hydrate, localize, readPreferences: () => ({ ...preferences }), preview, refreshLayout: layout.refresh,
+    hydrate, localize, readPreferences: () => ({ ...preferences }), setSectionFormat: fmt => (window.DashboardFlipReflow ? (window.DashboardFlipReflow.run(() => { void save({ dashboardSectionFormat: fmt }); }), saves) : save({ dashboardSectionFormat: fmt })), preview, refreshLayout: layout.refresh,
     handleControllerAction: action => action === "PREVIEW" ? (previewFromShortcut(), true) : viewAction(action) || details.action(action),
     noteGamepad(pad) { window.DashboardNavigation?.noteInput("navigation"); const id = pad?.id || ""; if (id !== gamepadId) { gamepadId = id; refreshHints(); } },
   };
@@ -1004,6 +1150,6 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     if (bootPrefs && typeof bootPrefs === "object") hydrate(bootPrefs);
     delete shelfHost.dataset.signature;
     schedule();
-  });
+  }, { signal: memAc.signal });
   void window.api.loadPreferences().then(hydrate).catch(console.warn);
 })();

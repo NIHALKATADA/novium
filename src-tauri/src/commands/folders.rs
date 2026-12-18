@@ -898,10 +898,33 @@ pub fn seed_steam_settings_achievements_if_missing(cfg: &Value, appid: &str, sch
     seeded
 }
 
+pub fn extract_schema_languages(prefs: &Value) -> Vec<String> {
+    let mut langs = vec!["english".to_string()];
+    if let Some(arr) = prefs.get("schemaLanguages").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(code) = item.as_str().map(|s| s.trim().to_ascii_lowercase()) {
+                if !code.is_empty() && code != "english" && !langs.contains(&code) {
+                    langs.push(code);
+                }
+            }
+        }
+    }
+    langs
+}
+
 pub async fn fetch_and_write_steam_schema(
     client: &Client,
     appid: &str,
     dest_dir: &Path,
+) -> Result<(usize, Vec<(String, PathBuf)>), String> {
+    fetch_and_write_steam_schema_with_langs(client, appid, dest_dir, &["english".to_string()]).await
+}
+
+pub async fn fetch_and_write_steam_schema_with_langs(
+    client: &Client,
+    appid: &str,
+    dest_dir: &Path,
+    languages: &[String],
 ) -> Result<(usize, Vec<(String, PathBuf)>), String> {
     let id = appid.trim();
     if !is_numeric_appid(id) {
@@ -929,6 +952,7 @@ pub async fn fetch_and_write_steam_schema(
     let mut schema_out = Vec::with_capacity(rows.len());
     let mut pct_out = Vec::with_capacity(rows.len());
     let mut deferred_icons = Vec::new();
+    let mut index_by_api = std::collections::HashMap::new();
 
     for row in rows {
         let api_name = row
@@ -987,6 +1011,7 @@ pub async fn fetch_and_write_steam_schema(
             deferred_icons.push((u, dest));
         }
 
+        index_by_api.insert(api_name.clone(), schema_out.len());
         schema_out.push(json!({
             "name": api_name,
             "displayName": { "english": display_name },
@@ -995,6 +1020,40 @@ pub async fn fetch_and_write_steam_schema(
             "icon": icon_rel,
             "icon_gray": if gray_rel.is_empty() { icon_rel } else { gray_rel },
         }));
+    }
+
+    for lang in languages {
+        let code = lang.trim().to_ascii_lowercase();
+        if code.is_empty() || code == "english" {
+            continue;
+        }
+        let lurl = format!(
+            "https://api.steampowered.com/IPlayerService/GetGameAchievements/v1/?appid={id}&language={code}"
+        );
+        let Ok(lres) = client.get(&lurl).send().await else { continue; };
+        if !lres.status().is_success() { continue; }
+        let Ok(lbody) = lres.json::<Value>().await else { continue; };
+        let Some(lrows) = lbody.get("response").and_then(|r| r.get("achievements")).and_then(Value::as_array) else {
+            continue;
+        };
+        for lrow in lrows {
+            let api = lrow.get("internal_name").and_then(Value::as_str).unwrap_or("").trim();
+            let Some(&idx) = index_by_api.get(api) else { continue; };
+            let loc_name = lrow.get("localized_name").and_then(Value::as_str).unwrap_or("").trim();
+            let loc_desc = lrow.get("localized_desc").and_then(Value::as_str).unwrap_or("").trim();
+            if let Some(obj) = schema_out[idx].as_object_mut() {
+                if !loc_name.is_empty() {
+                    if let Some(dn) = obj.get_mut("displayName").and_then(Value::as_object_mut) {
+                        dn.insert(code.clone(), json!(loc_name));
+                    }
+                }
+                if !loc_desc.is_empty() {
+                    if let Some(dc) = obj.get_mut("description").and_then(Value::as_object_mut) {
+                        dc.insert(code.clone(), json!(loc_desc));
+                    }
+                }
+            }
+        }
     }
 
     let count = schema_out.len();
@@ -1045,6 +1104,7 @@ pub async fn ensure_steam_schemas_for_configs(
         .map(|names| names.iter().map(|n| n.to_ascii_lowercase()).collect());
 
     let mut todo: Vec<(Value, String, PathBuf)> = Vec::new();
+    let mut deferred_icons: Vec<(String, PathBuf)> = Vec::new();
     let mut updated_names = Vec::new();
     for cfg in configs {
         let name = cfg.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -1070,21 +1130,37 @@ pub async fn ensure_steam_schemas_for_configs(
         } else {
             PathBuf::from(cfg_path_raw)
         };
-        let has_valid_schema = read_json_safe(&schema_dir.join("achievements.json"))
-            .and_then(|v| v.as_array().map(|a| !a.is_empty()))
-            .unwrap_or(false)
-            || read_json_safe(&schema_dir.join("steam_settings").join("achievements.json"))
-                .and_then(|v| v.as_array().map(|a| !a.is_empty()))
-                .unwrap_or(false);
-        if has_valid_schema {
-            let effective_dir = if read_json_safe(&schema_dir.join("achievements.json"))
-                .and_then(|v| v.as_array().map(|a| !a.is_empty()))
-                .unwrap_or(false)
-            {
-                schema_dir
+        let direct_schema = read_json_safe(&schema_dir.join("achievements.json"))
+            .and_then(|v| v.as_array().filter(|a| !a.is_empty()).cloned());
+        let nested_schema = if direct_schema.is_none() {
+            read_json_safe(&schema_dir.join("steam_settings").join("achievements.json"))
+                .and_then(|v| v.as_array().filter(|a| !a.is_empty()).cloned())
+        } else {
+            None
+        };
+        if let Some(rows) = direct_schema.as_ref().or(nested_schema.as_ref()) {
+            let effective_dir = if direct_schema.is_some() {
+                schema_dir.clone()
             } else {
                 schema_dir.join("steam_settings")
             };
+            for row in rows {
+                for key in ["icon", "icon_gray", "icongray"] {
+                    let Some(rel) = row.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+                        continue;
+                    };
+                    let norm_rel = rel.replace('\\', "/");
+                    let file_name = norm_rel.rsplit('/').next().unwrap_or("").trim();
+                    if file_name.is_empty() || norm_rel.contains("..") || norm_rel.starts_with("http") {
+                        continue;
+                    }
+                    let dest = effective_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+                    if !dest.is_file() || fs::metadata(&dest).is_ok_and(|m| m.len() == 0) {
+                        let url = format!("https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/{appid}/{file_name}");
+                        deferred_icons.push((url, dest));
+                    }
+                }
+            }
             if seed_steam_settings_achievements_if_missing(&cfg, &appid, &effective_dir) > 0 {
                 updated_names.push(name);
             }
@@ -1094,7 +1170,7 @@ pub async fn ensure_steam_schemas_for_configs(
         todo.push((cfg, appid, dest_dir));
     }
 
-    if todo.is_empty() {
+    if todo.is_empty() && deferred_icons.is_empty() {
         return updated_names;
     }
 
@@ -1106,11 +1182,10 @@ pub async fn ensure_steam_schemas_for_configs(
         return updated_names;
     };
 
-    let mut deferred_icons: Vec<(String, PathBuf)> = Vec::new();
-
+    let schema_langs = extract_schema_languages(prefs);
     for (cfg, appid, dest_dir) in todo {
         let name = cfg.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-        let Ok((count, icons)) = fetch_and_write_steam_schema(&client, &appid, &dest_dir).await else {
+        let Ok((count, icons)) = fetch_and_write_steam_schema_with_langs(&client, &appid, &dest_dir, &schema_langs).await else {
             continue;
         };
         if count == 0 {
@@ -1165,10 +1240,13 @@ pub async fn sync_unofficial_games_background(app: AppHandle) {
                 continue;
             }
             let appid = cfg.get("appid").and_then(Value::as_str).unwrap_or("").trim();
-            if is_numeric_appid(appid)
-                && crate::commands::artwork::ensure_steam_cover_if_missing(&paths, "steam", appid).await
-            {
-                cover_updated = true;
+            if is_numeric_appid(appid) {
+                if crate::commands::artwork::ensure_steam_cover_if_missing(&paths, "steam", appid).await {
+                    cover_updated = true;
+                }
+                if crate::commands::artwork::ensure_steam_hero_if_missing(&paths, "steam", appid).await {
+                    cover_updated = true;
+                }
             }
         }
     }

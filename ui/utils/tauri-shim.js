@@ -1104,6 +1104,20 @@
         {},
         { success: false, error: "Epic library import failed.", message: "Epic library import failed." },
       ),
+    pullEpicCloudSaves: (payload = {}) =>
+      safeInvoke("epic_official_pull_cloud_saves", { payload: payload ?? {} }, { ok: false }),
+    getSteamCloudStatus: () =>
+      safeInvoke("steam_cloud_status", {}, { success: false, connected: false, steamId: "" }),
+    connectSteamCloud: () =>
+      safeInvoke("steam_cloud_connect", {}, { success: false, error: "Steam Cloud connection failed." }),
+    disconnectSteamCloud: () =>
+      safeInvoke("steam_cloud_disconnect", {}, { success: false }),
+    pullSteamCloudSaves: (payload = {}) =>
+      safeInvoke("steam_cloud_pull_saves", { payload: payload ?? {} }, { ok: false }),
+    listSteamCloudGames: () =>
+      safeInvoke("steam_cloud_list_remote_games", {}, { ok: false, games: [] }),
+    pullSelectedSteamCloudSaves: (payload = {}) =>
+      safeInvoke("steam_cloud_pull_selected_saves", { payload: payload ?? {} }, { ok: false }),
     getXboxPcStatus: () =>
       safeInvoke("xbox_pc_status", {}, { success: false, connected: false }),
     connectXboxPc: () =>
@@ -1134,6 +1148,12 @@
       safeInvoke("record_replay_status", {}, { available: false, recording: false }),
     parseStatsBin: (filePath) =>
       safeInvoke("parse_stats_bin", { filePath: String(filePath || "") }, null),
+    inspectGameSaveParser: (configName) =>
+      safeInvoke("inspect_game_save_parser", { configName: String(configName || "") }, null),
+    listSaveParserSpecs: () =>
+      safeInvoke("list_save_parser_specs", {}, { specs: [] }),
+    saveCustomParserSpec: (spec) =>
+      safeInvoke("save_custom_parser_spec", { spec: spec ?? {} }, { ok: false }),
     selectFile: () => safeInvoke("select_file", {}, null),
     selectImageFile: () => safeInvoke("select_image_file", {}, null),
     readLocalImageDataUrl: (filePath) =>
@@ -1167,9 +1187,36 @@
       ),
     requestPlatinumManual: (payload) =>
       safeInvoke("platinum_manual", { payload: payload ?? {} }, { flagged: false }),
-    logCoverEvent: () => Promise.resolve({ ok: true }),
-    logUiEvent: () => Promise.resolve({ ok: true }),
-    logOverlayEvent: () => Promise.resolve({ ok: true }),
+    logCoverEvent: (level, label, details) =>
+      safeInvoke(
+        "log_ui_event",
+        {
+          level: typeof level === "string" ? level : "info",
+          label: typeof label === "string" ? label : "covers",
+          details: details ?? null,
+        },
+        { ok: false },
+      ),
+    logUiEvent: (level, label, details) =>
+      safeInvoke(
+        "log_ui_event",
+        {
+          level: typeof level === "string" ? level : "info",
+          label: typeof label === "string" ? label : "ui",
+          details: details ?? null,
+        },
+        { ok: false },
+      ),
+    logOverlayEvent: (level, label, details) =>
+      safeInvoke(
+        "log_ui_event",
+        {
+          level: typeof level === "string" ? level : "info",
+          label: typeof label === "string" ? label : "overlay",
+          details: details ?? null,
+        },
+        { ok: false },
+      ),
     overlayVisibilityAck: (payload) => {
       const emitFn = getTauriEmit();
       if (typeof emitFn === "function") void emitFn("overlay:visibility-ack", payload ?? null);
@@ -1263,6 +1310,12 @@
       safeInvoke("profile_backup_restore", { token: String(token || "") }, { ok: false }),
     getSaveBackupStatus: () =>
       safeInvoke("save_backup_status", {}, { ok: false, installed: false }),
+    getSaveBackupSlots: (payload = {}) =>
+      safeInvoke("save_backup_game_slots", { payload: payload ?? {} }, { ok: false, slots: [] }),
+    renameSaveBackupSlot: (payload = {}) =>
+      safeInvoke("save_backup_rename_slot", { payload: payload ?? {} }, { ok: false }),
+    setSaveBackupCloudFilter: (payload = {}) =>
+      safeInvoke("save_backup_set_cloud_filter", { payload: payload ?? {} }, { ok: false }),
     runSaveBackup: (payload = {}) =>
       safeInvoke("save_backup_run", { payload: payload ?? {} }, { ok: false }),
     restoreSaveBackup: (payload = {}) =>
@@ -1704,7 +1757,7 @@
       case "ui:log":
       case "covers:ui-log":
       case "overlay:log":
-        return Promise.resolve({ ok: true });
+        return api.logUiEvent(args[0] ?? "info", args[1] ?? channel, args[2] ?? null);
       case "presets:render-preview":
         return api.renderPresetPreview(args[0]);
       case "presets:live-preview-start":

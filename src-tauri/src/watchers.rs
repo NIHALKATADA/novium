@@ -349,6 +349,15 @@ pub fn spawn_background_watchers(app: AppHandle) {
                     }
                     active_name = Some(name.clone());
                     session_tick = Instant::now();
+                    crate::commands::system_data::append_app_log(
+                        &state.paths.logs_dir,
+                        "INFO",
+                        &format!(
+                            "Game detected: \"{}\" (platform={})",
+                            name,
+                            cfg["platform"].as_str().unwrap_or("unknown")
+                        ),
+                    );
                     crate::commands::media_capture::set_recorder_game_active(true);
                     crate::commands::media_capture::sync_recorder_state(&state.paths, &prefs);
 
@@ -405,6 +414,11 @@ pub fn spawn_background_watchers(app: AppHandle) {
                             );
                         }
                     }
+                    crate::commands::system_data::append_app_log(
+                        &state.paths.logs_dir,
+                        "INFO",
+                        &format!("Game exited: \"{prev_name}\"; running exit save backup if enabled."),
+                    );
                     let app_for_backup = app.clone();
                     let paths_for_backup = state.paths.clone();
                     let prev_for_backup = prev_name.clone();
@@ -497,9 +511,28 @@ pub fn spawn_background_watchers(app: AppHandle) {
                                 let cfg_path_str = schema_data["config_path"].as_str().unwrap_or("");
                                 let schema_arr = schema_data["achievements"].as_array().cloned().unwrap_or_default();
 
+                                if let Some(Value::Object(summary_map)) =
+                                    crate::commands::dashboard::refresh_summary_entries_on_disk(
+                                        &state.paths,
+                                        &prefs,
+                                        &[cur_name.to_string()],
+                                    )
+                                {
+                                    if let Some(entry) = summary_map.get(cur_name) {
+                                        let _ = app.emit(
+                                            "dashboard:summary-updated",
+                                            json!({ "entries": { cur_name: entry } }),
+                                        );
+                                    }
+                                }
+
                                 let _ = app.emit("refresh-achievements-table", json!({ "configName": cur_name }));
                                 let _ = app.emit("configs:changed", json!({ "configName": cur_name }));
 
+                                let pref_lang = prefs
+                                    .get("language")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("english");
                                 for (ach_key, _) in &newly_unlocked {
                                     let meta = schema_arr.iter().find(|a| {
                                         ["name", "apiname", "apiName", "id"]
@@ -507,18 +540,26 @@ pub fn spawn_background_watchers(app: AppHandle) {
                                             .any(|fld| a.get(*fld).and_then(Value::as_str) == Some(ach_key.as_str()))
                                     });
                                     let disp = meta
-                                        .and_then(|m| m.get("displayName").and_then(Value::as_str))
+                                        .and_then(|m| extract_localized_schema_text(m.get("displayName"), pref_lang))
                                         .unwrap_or(ach_key.as_str());
                                     let desc = meta
-                                        .and_then(|m| m.get("description").and_then(Value::as_str))
+                                        .and_then(|m| extract_localized_schema_text(m.get("description"), pref_lang))
                                         .unwrap_or("");
                                     let icon_rel = meta
-                                        .and_then(|m| m.get("icon").or_else(|| m.get("icongray")).and_then(Value::as_str))
+                                        .and_then(|m| m.get("icon").or_else(|| m.get("icongray")).or_else(|| m.get("icon_gray")).and_then(Value::as_str))
                                         .unwrap_or("");
                                     let icon_url = resolve_icon_url_from(Some(cfg_path_str), Some(icon_rel));
                                     let rarity_pct = meta.and_then(|m| m.get("rarity").and_then(Value::as_f64));
                                     let is_rare = rarity_pct.is_some_and(|p| p <= 10.0);
                                     let kind = if is_rare { "rare" } else { "normal" };
+                                    crate::commands::system_data::append_app_log(
+                                        &state.paths.logs_dir,
+                                        "INFO",
+                                        &format!(
+                                            "Achievement unlocked in \"{}\": {} ({}) [kind={}]",
+                                            cur_name, ach_key, disp, kind
+                                        ),
+                                    );
 
                                     let _ = app.emit(
                                         "new-achievement",
@@ -593,6 +634,37 @@ pub fn spawn_background_watchers(app: AppHandle) {
     });
 }
 
+fn extract_localized_schema_text<'a>(val: Option<&'a Value>, lang: &str) -> Option<&'a str> {
+    let val = val?;
+    if let Some(s) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(s);
+    }
+    let obj = val.as_object()?;
+    let lang_lc = lang.trim().to_ascii_lowercase();
+    if !lang_lc.is_empty() {
+        if let Some(s) = obj
+            .get(&lang_lc)
+            .or_else(|| obj.iter().find(|(k, _)| k.eq_ignore_ascii_case(&lang_lc)).map(|(_, v)| v))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(s);
+        }
+    }
+    if let Some(s) = obj
+        .get("english")
+        .or_else(|| obj.iter().find(|(k, _)| k.eq_ignore_ascii_case("english")).map(|(_, v)| v))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(s);
+    }
+    obj.values()
+        .find_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
+}
+
 pub const MAIN_APP_MUTEX_NAME: &str = "Local\\NoviumMainAppMutex";
 pub const GAME_WATCHER_MUTEX_NAME: &str = "Local\\NoviumGameWatcherMutex";
 
@@ -620,6 +692,11 @@ pub fn run_headless_game_watcher(live_appdata: bool) {
     let pid_path = paths.write_user_data_dir.join("game-watcher.pid");
     let _ = std::fs::create_dir_all(&paths.write_user_data_dir);
     let _ = std::fs::write(&pid_path, std::process::id().to_string());
+    crate::commands::system_data::append_app_log(
+        &paths.logs_dir,
+        "INFO",
+        "Headless game watcher started.",
+    );
 
     let mut cached_configs: Vec<Value> = Vec::new();
     let mut cached_target_names: HashSet<String> = HashSet::new();
@@ -674,4 +751,32 @@ pub fn run_headless_game_watcher(live_appdata: bool) {
     }
 
     let _ = std::fs::remove_file(&pid_path);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_localized_schema_text_handles_strings_and_maps() {
+        let str_val = json!("Plain Title");
+        assert_eq!(
+            extract_localized_schema_text(Some(&str_val), "english"),
+            Some("Plain Title")
+        );
+
+        let map_val = json!({
+            "english": "The Blade's Thirst",
+            "french": "La Soif de la Lame"
+        });
+        assert_eq!(
+            extract_localized_schema_text(Some(&map_val), "french"),
+            Some("La Soif de la Lame")
+        );
+        assert_eq!(
+            extract_localized_schema_text(Some(&map_val), "japanese"),
+            Some("The Blade's Thirst")
+        );
+        assert_eq!(extract_localized_schema_text(None, "english"), None);
+    }
 }

@@ -18,14 +18,75 @@ const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_REG_VALUE: &str = "Achievements";
 const GAME_WATCHER_REG_VALUE: &str = "NoviumGameWatcher";
 
-fn append_app_log(logs_dir: &Path, level: &str, msg: &str) {
+pub fn append_app_log(logs_dir: &Path, level: &str, msg: &str) {
     let _ = fs::create_dir_all(logs_dir);
     let path = logs_dir.join("app.log");
+    if let Ok(meta) = fs::metadata(&path) {
+        if meta.len() > 4 * 1024 * 1024 {
+            if let Ok(raw) = fs::read_to_string(&path) {
+                let keep_from = raw.len().saturating_sub(1024 * 1024);
+                let aligned = raw[keep_from..]
+                    .find('\n')
+                    .map(|idx| keep_from + idx + 1)
+                    .unwrap_or(keep_from);
+                let _ = fs::write(&path, &raw[aligned..]);
+            }
+        }
+    }
     let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-    let line = format!("[{ts}] [{level}] {msg}\n");
+    let clean_level = level.trim().to_ascii_uppercase();
+    let clean_level = if clean_level.is_empty() { "INFO" } else { clean_level.as_str() };
+    let clean_msg: String = msg
+        .chars()
+        .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+        .collect();
+    let line = format!("[{ts}] [{clean_level}] {clean_msg}\n");
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = f.write_all(line.as_bytes());
     }
+}
+
+#[tauri::command]
+pub fn log_ui_event(
+    level: Option<String>,
+    label: Option<String>,
+    details: Option<Value>,
+    state: State<'_, AppState>,
+) -> Value {
+    let lvl = level.as_deref().unwrap_or("info");
+    let tag = label.as_deref().unwrap_or("ui").trim();
+    let detail_text = match details.as_ref() {
+        Some(Value::Object(map)) => {
+            let msg = map
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let stack = map
+                .get("stack")
+                .and_then(Value::as_str)
+                .and_then(|s| s.lines().nth(1))
+                .map(str::trim)
+                .unwrap_or("");
+            if !msg.is_empty() && !stack.is_empty() {
+                format!("{msg} ({stack})")
+            } else if !msg.is_empty() {
+                msg.to_string()
+            } else {
+                Value::Object(map.clone()).to_string()
+            }
+        }
+        Some(Value::String(s)) => s.clone(),
+        Some(other) if !other.is_null() => other.to_string(),
+        _ => String::new(),
+    };
+    let line = if detail_text.is_empty() {
+        format!("[UI] {tag}")
+    } else {
+        format!("[UI] {tag}: {detail_text}")
+    };
+    append_app_log(&state.paths.logs_dir, lvl, &line);
+    json!({ "ok": true })
 }
 
 #[tauri::command]
@@ -155,7 +216,11 @@ pub async fn settings_changelogs_list(
 }
 
 fn collect_log_files(state: &AppState) -> Vec<(String, PathBuf)> {
-    append_app_log(&state.paths.logs_dir, "INFO", "Novium log active.");
+    let _ = fs::create_dir_all(&state.paths.logs_dir);
+    let primary_log = state.paths.logs_dir.join("app.log");
+    if !primary_log.exists() {
+        append_app_log(&state.paths.logs_dir, "INFO", "Novium diagnostic log initialized.");
+    }
     let mut out = Vec::new();
     let mut dirs = vec![state.paths.logs_dir.clone()];
     let legacy_logs = state.paths.read_user_data_dir.join("logs");
@@ -191,10 +256,12 @@ pub fn settings_logs_list_sources(state: State<'_, AppState>) -> Value {
     let sources: Vec<Value> = collect_log_files(&state)
         .into_iter()
         .map(|(id, path)| {
+            let exists = path.exists();
             json!({
                 "id": id,
                 "label": id,
                 "path": path.to_string_lossy().to_string(),
+                "exists": exists,
             })
         })
         .collect();
@@ -213,8 +280,9 @@ pub fn settings_logs_subscribe(
         .and_then(|id| files.iter().find(|(fid, _)| fid == id))
         .or_else(|| files.first());
     let Some((id, path)) = target else {
-        return json!({ "ok": true, "sourceId": "", "lines": [] });
+        return json!({ "ok": true, "sourceId": "", "exists": false, "lines": [] });
     };
+    let exists = path.exists();
     let raw = fs::read_to_string(path).unwrap_or_default();
     let limit = max_lines.unwrap_or(1000).min(5000);
     let mut lines: Vec<&str> = raw.lines().collect();
@@ -224,6 +292,7 @@ pub fn settings_logs_subscribe(
     json!({
         "ok": true,
         "sourceId": id,
+        "exists": exists,
         "lines": lines,
     })
 }

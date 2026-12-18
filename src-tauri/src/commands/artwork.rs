@@ -69,7 +69,9 @@ fn steam_cdn_urls(appid: &str) -> Vec<(&'static str, String)> {
     vec![
         ("cover", format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{id}/library_600x900_2x.jpg")),
         ("cover", format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{id}/library_600x900.jpg")),
+        ("header", format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{id}/header_2x.jpg")),
         ("header", format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{id}/header.jpg")),
+        ("hero", format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{id}/library_hero_2x.jpg")),
         ("hero", format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{id}/library_hero.jpg")),
     ]
 }
@@ -107,7 +109,7 @@ fn parse_store_browse_assets_for_type(assets: &Value, appid: &str, art_type: &st
     };
     let keys: &[&str] = match art_type {
         "cover" => &["library_capsule_2x", "library_capsule"],
-        "hero" => &["library_hero_2x", "library_hero"],
+        "hero" => &["library_hero_2x", "library_hero", "page_background"],
         _ => &["header_2x", "header", "main_capsule_2x", "main_capsule"],
     };
     let mut urls = Vec::new();
@@ -223,6 +225,15 @@ pub async fn ensure_steam_cover_if_missing(
     appid: &str,
 ) -> bool {
     ensure_steam_artwork_in_dir(paths, platform, appid, appid, "cover").await
+}
+
+/// Downloads a high-resolution Steam hero background into the local cache if missing.
+pub async fn ensure_steam_hero_if_missing(
+    paths: &crate::paths::AppPaths,
+    platform: &str,
+    appid: &str,
+) -> bool {
+    ensure_steam_artwork_in_dir(paths, platform, appid, appid, "hero").await
 }
 
 /// Downloads Steam artwork (`cover`, `header`) for a target `<platform>/<save_id>` cache dir if missing.
@@ -546,6 +557,32 @@ pub async fn dashboard_ensure_artwork(
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
     let prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let current = resolve_dashboard_artwork(&state.paths, &prefs, &config_name)?;
+    if current["hero"].is_null() || current["cover"].is_null() {
+        if let Ok(cfg) = find_config_by_name(&state.paths, &prefs, &config_name) {
+            let platform = cfg["platform"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("steam");
+            let dest_id = cfg["appid"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("");
+            let steam_id = cfg
+                .get("steam_appid")
+                .or_else(|| cfg.get("steamAppId"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()))
+                .or_else(|| {
+                    (!dest_id.is_empty() && dest_id.chars().all(|c| c.is_ascii_digit()))
+                        .then_some(dest_id)
+                });
+            if let Some(sid) = steam_id {
+                let save_id = if dest_id.is_empty() { sid } else { dest_id };
+                if current["hero"].is_null() {
+                    let _ = ensure_steam_artwork_in_dir(&state.paths, platform, save_id, sid, "hero").await;
+                }
+                if current["cover"].is_null() {
+                    let _ = ensure_steam_artwork_in_dir(&state.paths, platform, save_id, sid, "cover").await;
+                }
+            }
+        }
+    }
     resolve_dashboard_artwork(&state.paths, &prefs, &config_name)
 }
 

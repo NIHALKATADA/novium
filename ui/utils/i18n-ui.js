@@ -100,7 +100,10 @@
         continue;
       }
       const el = document.getElementById(key);
-      if (el) el.textContent = value;
+      if (el) {
+        const target = el.querySelector?.(":scope > .ds-tab-label") || el;
+        target.textContent = value;
+      }
     }
 
     document.querySelectorAll("[data-i18n]").forEach((el) => {
@@ -108,7 +111,8 @@
       if (!key) return;
       const value = strings[key];
       if (typeof value === "string") {
-        el.textContent = value;
+        const target = el.querySelector?.(":scope > .ds-tab-label") || el;
+        target.textContent = value;
       }
     });
 
