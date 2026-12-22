@@ -1,6 +1,8 @@
 (() => {
   const DEFAULT_LANG = "english";
   const LOCALE_BASE = "assets/locales";
+  const localeFileCache = new Map();
+  const localeStringsCache = new Map();
   let cachedLang = "";
   let cachedStrings = null;
 
@@ -17,29 +19,61 @@
     return raw === "latam" || raw === "es-419" ? "latam" : raw;
   };
 
-  async function fetchLocaleFile(lang) {
+  function fetchLocaleFile(lang) {
     const normalized = normalizeLang(lang);
-    const url = `${LOCALE_BASE}/${encodeURIComponent(normalized)}.json`;
-    try {
-      const res = await fetch(url, { cache: "no-store" });
-      if (res.ok) return await res.json();
-    } catch {}
-    return {};
+    if (localeFileCache.has(normalized)) {
+      return localeFileCache.get(normalized);
+    }
+    const promise = (async () => {
+      const url = `${LOCALE_BASE}/${encodeURIComponent(normalized)}.json`;
+      try {
+        const res = await fetch(url);
+        if (res.ok) return await res.json();
+      } catch {}
+      localeFileCache.delete(normalized);
+      return {};
+    })();
+    localeFileCache.set(normalized, promise);
+    return promise;
   }
 
-  async function fetchLocale(lang) {
+  function fetchLocale(lang) {
     const normalized = normalizeLang(lang);
-    const englishStrings = await fetchLocaleFile(DEFAULT_LANG);
-    if (normalized === DEFAULT_LANG) return englishStrings;
-    const localizedStrings = await fetchLocaleFile(normalized);
-    return {
-      ...(englishStrings && typeof englishStrings === "object"
-        ? englishStrings
-        : {}),
-      ...(localizedStrings && typeof localizedStrings === "object"
-        ? localizedStrings
-        : {}),
-    };
+    if (localeStringsCache.has(normalized)) {
+      return Promise.resolve(localeStringsCache.get(normalized));
+    }
+    const promise = (async () => {
+      let result;
+      if (normalized === DEFAULT_LANG) {
+        const englishStrings = await fetchLocaleFile(DEFAULT_LANG);
+        result =
+          englishStrings && typeof englishStrings === "object"
+            ? englishStrings
+            : {};
+      } else {
+        const [englishStrings, localizedStrings] = await Promise.all([
+          fetchLocaleFile(DEFAULT_LANG),
+          fetchLocaleFile(normalized),
+        ]);
+        result = {
+          ...(englishStrings && typeof englishStrings === "object"
+            ? englishStrings
+            : {}),
+          ...(localizedStrings && typeof localizedStrings === "object"
+            ? localizedStrings
+            : {}),
+        };
+      }
+      if (!Object.keys(result).length) {
+        localeStringsCache.delete(normalized);
+      }
+      return result;
+    })().catch((error) => {
+      localeStringsCache.delete(normalized);
+      throw error;
+    });
+    localeStringsCache.set(normalized, promise);
+    return promise;
   }
 
   function applyLocaleStrings(strings) {

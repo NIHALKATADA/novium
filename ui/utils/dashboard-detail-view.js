@@ -110,8 +110,21 @@ window.DashboardDetailView = {
     const time = ms => window.PlaytimeDuration?.formatMinutes(ms) || Math.floor(Math.max(0, Number(ms) || 0) / 60000) + "m";
     const date = timestamp => new Date(timestamp).toLocaleDateString(undefined, { year: "2-digit", month: "short", day: "numeric" });
     const notify = () => onChange?.({ open: !view.hidden, name, expanded, tab, artwork: data?.artwork });
+    const ensureSaveCheckpointsWidget = () =>
+      window.SaveCheckpointsWidget
+        ? Promise.resolve()
+        : window.loadUiModule("utils/save-checkpoints-widget.js");
     const renderSaveSection = (targetEl, configName, ticket) => {
-      window.SaveCheckpointsWidget?.render({
+      if (!window.SaveCheckpointsWidget) {
+        void ensureSaveCheckpointsWidget()
+          .then(() => {
+            if (ticket !== revision || view.hidden || name !== configName || !targetEl.isConnected) return;
+            renderSaveSection(targetEl, configName, ticket);
+          })
+          .catch(error => console.warn("dashboard:save-checkpoints-load-failed", error));
+        return;
+      }
+      window.SaveCheckpointsWidget.render({
         targetEl,
         configName,
         text,
@@ -120,6 +133,13 @@ window.DashboardDetailView = {
       });
     };
     async function loadSaveSlots(configName, ticket = revision, force = false) {
+      try {
+        await ensureSaveCheckpointsWidget();
+      } catch (error) {
+        console.warn("dashboard:save-checkpoints-load-failed", error);
+        return;
+      }
+      if (ticket !== revision || view.hidden || name !== configName) return;
       await window.SaveCheckpointsWidget?.loadSlots({
         configName,
         force,
