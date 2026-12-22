@@ -137,7 +137,9 @@
     header.append(title, closeButton); display = make("textarea", "osk-display"); display.readOnly = true; display.rows = 2;
     editor = make("div", "osk-editor"); mirror = make("div", "osk-display-mirror"); mirror.setAttribute("aria-hidden", "true");
     mirrorContent = make("div", "osk-mirror-content"); mirror.append(mirrorContent); editor.append(display, mirror);
-    new ResizeObserver(ensureCursorVisible).observe(editor);
+    const resizeObserver = new ResizeObserver(ensureCursorVisible);
+    resizeObserver.observe(editor);
+    window.addEventListener("pagehide", () => resizeObserver.disconnect(), { once: true });
     keys = make("div", "osk-keys");
     panel.append(header, editor, keys, make("div", "osk-hint", "")); modal.append(panel); document.body.append(modal);
     modal.addEventListener("pointerdown", event => { if (event.target === modal) close(); });
@@ -157,7 +159,7 @@
     if (multiline) display.wrap = "soft";
     mirror.scrollTop = mirror.scrollLeft = 0;
     display.addEventListener("select", () => { if (document.activeElement === display) { start = display.selectionStart; end = display.selectionEnd; renderCursor(); } });
-    display.addEventListener("scroll", () => { mirror.scrollTop = display.scrollTop; mirror.scrollLeft = display.scrollLeft; });
+    display.addEventListener("scroll", () => { mirror.scrollTop = display.scrollTop; mirror.scrollLeft = display.scrollLeft; }, { passive: true });
     const label = field.labels?.[0]?.textContent?.trim() || field.getAttribute("aria-label") || field.placeholder || field.name || "";
     modal.querySelector("h3").textContent = text("title", "On-screen keyboard") + (label ? " · " + label.slice(0, 100) : "");
     display.setAttribute("aria-label", text("title", "On-screen keyboard"));

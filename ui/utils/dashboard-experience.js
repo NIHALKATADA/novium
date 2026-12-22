@@ -1052,8 +1052,12 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       void updateMainBackground(mainBackgroundName);
     }
   }, { signal: memAc.signal });
+  const ipcUnlisteners = [];
   window.addEventListener("pagehide", () => {
     memAc.abort();
+    while (ipcUnlisteners.length) {
+      try { ipcUnlisteners.pop()?.(); } catch {}
+    }
     clearDashboardBackgroundTextures();
     clearMainBackground();
     cancelAnimationFrame(frame);
@@ -1072,24 +1076,25 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     overlayVisibilityObserver.disconnect();
     layoutAttrObserver.disconnect();
   }, { once: true });
-  document.getElementById("dashboardPlatformFilter")?.addEventListener("change", () => { delete shelfHost.dataset.signature; schedule(); });
-  document.getElementById("dashboardSearchInput")?.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { delete shelfHost.dataset.signature; schedule(); }, 200); });
-  for (const channel of ["configs:changed", "playtime:update", "playtime:last-played-updated", "achievements:file-updated"]) window.api.on(channel, payload => {
+  document.getElementById("dashboardPlatformFilter")?.addEventListener("change", () => { delete shelfHost.dataset.signature; schedule(); }, { signal: memAc.signal });
+  document.getElementById("dashboardSearchInput")?.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(() => { delete shelfHost.dataset.signature; schedule(); }, 200); }, { signal: memAc.signal });
+  const trackUnlisten = fn => { if (typeof fn === "function") ipcUnlisteners.push(fn); };
+  for (const channel of ["configs:changed", "playtime:update", "playtime:last-played-updated", "achievements:file-updated"]) trackUnlisten(window.api.on(channel, payload => {
     delete shelfHost.dataset.signature;
     if (channel === "configs:changed") artworkCache.clear();
     if (channel === "configs:changed" && mainBackgroundName) void updateMainBackground();
     if (channel === "playtime:update") details.updatePlaytime(payload);
     else if ((channel === "configs:changed" && details.isOpen()) || payload?.configName === details.current()) details.refresh();
     schedule();
-  });
-    window.api.on("update-image", payload => { artworkCache.clear(); backgroundSource = ""; if (details.isOpen()) void details.refreshArtwork(payload); if (mainBackgroundName) void updateMainBackground(); });
-  window.api.on("save-backup:updated", payload => {
+  }));
+  trackUnlisten(window.api.on("update-image", payload => { artworkCache.clear(); backgroundSource = ""; if (details.isOpen()) void details.refreshArtwork(payload); if (mainBackgroundName) void updateMainBackground(); }));
+  trackUnlisten(window.api.on("save-backup:updated", payload => {
     const targetName = payload?.configName || payload?.entry?.configName || payload?.result?.entry?.configName;
     if (details.isOpen() && (!targetName || targetName === details.current())) {
       void details.refreshSaves?.();
     }
-  });
-  window.api.on("config:schema-ready", payload => { artworkCache.clear(); if (details.isOpen() && payload?.name === details.current()) details.refresh(); });
+  }));
+  trackUnlisten(window.api.on("config:schema-ready", payload => { artworkCache.clear(); if (details.isOpen() && payload?.name === details.current()) details.refresh(); }));
   function localize() {
     for (const [key, input] of settingsControls) {
       const label = input.parentElement.querySelector("label"), field = [...spec.flags, ...spec.numbers, ...spec.sectionNumbers].find(row => row[0] === key);

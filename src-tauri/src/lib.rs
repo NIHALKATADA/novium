@@ -140,6 +140,7 @@ pub fn run() {
             }
 
             if let Some(main_win) = app.get_webview_window(window_mgr::MAIN_WINDOW_LABEL) {
+                let _ = main_win.set_background_color(Some(tauri::window::Color(9, 9, 11, 255)));
                 if start_in_tray {
                     window_mgr::schedule_destroy_main_window(app.handle());
                 } else {
@@ -172,8 +173,13 @@ pub fn run() {
                     if !allow_exit && close_to_tray {
                         api.prevent_close();
                         window_mgr::schedule_destroy_main_window(&app_handle);
-                    } else if let Some(state) = app_handle.try_state::<app_state::AppState>() {
-                        state.allow_exit.store(true, Ordering::SeqCst);
+                    } else {
+                        if let Some(win) = app_handle.get_webview_window(window_mgr::MAIN_WINDOW_LABEL) {
+                            window_mgr::hide_window_cleanly(&win);
+                        }
+                        if let Some(state) = app_handle.try_state::<app_state::AppState>() {
+                            state.allow_exit.store(true, Ordering::SeqCst);
+                        }
                     }
                 }
             }
@@ -369,6 +375,7 @@ pub fn run() {
             commands::save_backups::save_backup_open_folder,
             commands::save_backups::save_backup_game_slots,
             commands::save_backups::save_backup_rename_slot,
+            commands::save_backups::save_backup_delete_slot,
             commands::save_backups::save_backup_set_cloud_filter,
         ])
         .build(tauri::generate_context!())

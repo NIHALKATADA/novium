@@ -26,7 +26,7 @@
     </style>
   </head>
   <body>
-    <iframe id="popupFrame" allowtransparency="true"></iframe>
+    <iframe id="popupFrame" title="Achievement notification" allowtransparency="true"></iframe>
     <script>
       (async () => {
         const invoke = window.__TAURI_INTERNALS__?.invoke?.bind(window.__TAURI_INTERNALS__);
@@ -41,20 +41,28 @@
 
         const frame = document.getElementById("popupFrame");
         const durationMs = Math.min(65000, Math.max(1500, Number(data.payload?.durationMs) || 6000));
+        const cleanupController = new AbortController();
         let failsafe = null;
+        let activeRafId = 0;
+
+        window.addEventListener("pagehide", () => {
+          cleanupController.abort();
+          if (failsafe) clearTimeout(failsafe);
+          if (activeRafId) cancelAnimationFrame(activeRafId);
+        }, { once: true });
 
         window.addEventListener("message", (event) => {
           if (event?.data?.type === "achievements-preview:ended") {
             if (failsafe) clearTimeout(failsafe);
             if (typeof invoke === "function") void invoke("close_notification_popup", {});
           }
-        });
+        }, { signal: cleanupController.signal });
 
         const waitFrames = (count = 2) =>
           new Promise((resolve) => {
             const step = (left) => {
-              if (left <= 0) resolve();
-              else requestAnimationFrame(() => step(left - 1));
+              if (left <= 0) { activeRafId = 0; resolve(); }
+              else activeRafId = requestAnimationFrame(() => step(left - 1));
             };
             step(count);
           });

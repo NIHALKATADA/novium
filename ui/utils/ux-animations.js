@@ -1467,9 +1467,10 @@
     document.addEventListener("change", onRangeUpdate, { signal });
     resyncOpenHandlers.push(() => syncAllRangeTracks(document));
     addTimer(() => syncAllRangeTracks(document), 120);
-    if (typeof MutationObserver === "function" && document.body) {
-      const rObs = new MutationObserver(() => addRaf(() => syncAllRangeTracks(document)));
-      rObs.observe(document.body, { childList: true, subtree: true });
+    const rangeRoot = document.getElementById("settingsMenu") || document.getElementById("settingsModal");
+    if (typeof MutationObserver === "function" && rangeRoot) {
+      const rObs = new MutationObserver(() => addRaf(() => syncAllRangeTracks(rangeRoot)));
+      rObs.observe(rangeRoot, { childList: true, subtree: true });
       observers.push(rObs);
     }
   }

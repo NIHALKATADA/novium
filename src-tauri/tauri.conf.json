@@ -18,13 +18,14 @@
         "minHeight": 620,
         "decorations": false,
         "transparent": false,
+        "backgroundColor": "#09090b",
         "visible": false,
         "focus": false
       }
     ],
     "security": {
       "dangerousDisableAssetCspModification": true,
-      "csp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: http://tauri.localhost tauri: http://achmedia.localhost achmedia: https: http://ipc.localhost ipc:; img-src 'self' data: blob: http://tauri.localhost tauri: http://achmedia.localhost achmedia: https:; media-src 'self' data: blob: http://tauri.localhost tauri: http://achmedia.localhost achmedia:"
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' http://tauri.localhost tauri: http://ipc.localhost ipc:; style-src 'self' 'unsafe-inline' data: blob: https: http://tauri.localhost tauri: http://achmedia.localhost achmedia:; img-src 'self' data: blob: http://tauri.localhost tauri: http://achmedia.localhost achmedia: https:; media-src 'self' data: blob: https: http://tauri.localhost tauri: http://achmedia.localhost achmedia:; font-src 'self' data: blob: https: http://tauri.localhost tauri:; connect-src 'self' data: blob: https: http://tauri.localhost tauri: http://ipc.localhost ipc:; frame-src 'self' about: data: blob: http://tauri.localhost tauri:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
     }
   },
   "bundle": {

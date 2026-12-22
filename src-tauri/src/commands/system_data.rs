@@ -466,6 +466,12 @@ pub async fn profile_backup_restore(
     tokio::task::spawn_blocking(move || -> Result<usize, String> {
         let file = File::open(&archive_path).map_err(|e| e.to_string())?;
         let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
+        if archive.len() > 20_000 {
+            return Err("Backup archive contains too many files.".to_string());
+        }
+        const MAX_RESTORE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+        const MAX_RESTORE_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+        let mut total_written: u64 = 0;
         let mut restored = 0usize;
         for idx in 0..archive.len() {
             let mut entry = archive.by_index(idx).map_err(|e| e.to_string())?;
@@ -476,12 +482,27 @@ pub async fn profile_backup_restore(
                 let _ = fs::create_dir_all(target_root.join(enclosed));
                 continue;
             }
+            if entry.size() > MAX_RESTORE_FILE_BYTES {
+                return Err("Backup archive contains an oversized file.".to_string());
+            }
             let out_path = target_root.join(enclosed);
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
             let mut out = File::create(&out_path).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+            let written = {
+                let mut limited = (&mut entry).take(MAX_RESTORE_FILE_BYTES + 1);
+                std::io::copy(&mut limited, &mut out).map_err(|e| e.to_string())?
+            };
+            if written > MAX_RESTORE_FILE_BYTES {
+                let _ = fs::remove_file(&out_path);
+                return Err("Backup archive contains an oversized file.".to_string());
+            }
+            total_written = total_written.saturating_add(written);
+            if total_written > MAX_RESTORE_TOTAL_BYTES {
+                let _ = fs::remove_file(&out_path);
+                return Err("Backup archive expands to too much data.".to_string());
+            }
             restored += 1;
         }
         Ok(restored)

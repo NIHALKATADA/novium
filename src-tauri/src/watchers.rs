@@ -1,6 +1,25 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+static PENDING_BASELINE_RESETS: Mutex<Vec<(String, Vec<String>)>> = Mutex::new(Vec::new());
+
+pub fn queue_reset_baseline_keys(config_name: &str, keys: &[String]) {
+    if keys.is_empty() {
+        return;
+    }
+    if let Ok(mut q) = PENDING_BASELINE_RESETS.lock() {
+        q.push((config_name.to_string(), keys.to_vec()));
+    }
+}
+
+fn take_reset_baseline_keys() -> Vec<(String, Vec<String>)> {
+    match PENDING_BASELINE_RESETS.lock() {
+        Ok(mut q) => std::mem::take(&mut *q),
+        Err(_) => Vec::new(),
+    }
+}
 
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Emitter, Manager};
@@ -315,6 +334,14 @@ pub fn spawn_background_watchers(app: AppHandle) {
         loop {
             std::thread::sleep(Duration::from_millis(3000));
 
+            for (reset_cfg, reset_keys) in take_reset_baseline_keys() {
+                if let Some(set) = known_earned_by_cfg.get_mut(&reset_cfg) {
+                    for k in reset_keys {
+                        set.remove(&k);
+                    }
+                }
+            }
+
             let Some(state) = app.try_state::<AppState>() else {
                 break;
             };
@@ -570,6 +597,14 @@ pub fn spawn_background_watchers(app: AppHandle) {
                                             "description": desc,
                                         }),
                                     );
+                                    let artwork = resolve_dashboard_artwork(&state.paths, &prefs, cur_name).unwrap_or_default();
+                                    let header_url = artwork["header"]["url"].as_str().unwrap_or("").to_string();
+                                    let cover_url = artwork["cover"]["url"].as_str().unwrap_or("").to_string();
+                                    let game_icon_url = if !cover_url.is_empty() {
+                                        cover_url
+                                    } else {
+                                        header_url.clone()
+                                    };
                                     dispatch_notification_from_backend(
                                         &app,
                                         &state,
@@ -579,6 +614,8 @@ pub fn spawn_background_watchers(app: AppHandle) {
                                             "displayName": disp,
                                             "description": desc,
                                             "iconPath": icon_url,
+                                            "headerPath": header_url,
+                                            "gameIconPath": game_icon_url,
                                             "isRare": is_rare,
                                             "rarityPct": rarity_pct,
                                             "platform": platform,

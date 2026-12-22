@@ -6,7 +6,7 @@
     <title>Playtime Notification</title>
     <style>
       :root {
-        --transition: 0.3s;
+        --transition: 200ms;
         --displaytime: 6s;
         --scale: 1;
         --roundness: 16px;
@@ -43,7 +43,6 @@
         transform: scale(0) translateY(30px);
         transform-origin: center center;
         opacity: 0;
-        will-change: transform, opacity;
       }
 
       .header-img {
@@ -75,7 +74,7 @@
       }
 
       .title {
-        font-weight: 700;
+        font-weight: 600;
         font-size: calc(18px * var(--scale));
         margin-bottom: calc(4px * var(--scale));
       }
@@ -135,7 +134,7 @@
       <div class="info-bar">
         <div class="text-content">
           <div class="title" id="play-title">Now Playing</div>
-          <div class="desc" id="play-desc">Start Playtime!</div>
+          <div class="desc" id="play-desc">Session started</div>
         </div>
       </div>
     </div>
@@ -416,7 +415,7 @@
         ipcRenderer?.on("show-playtime", (data) => {
           const d = data || {};
           title.textContent = d.displayName || "Unknown Game";
-          desc.textContent = d.description || "Start Playtime!";
+          desc.textContent = d.description || "Session started";
           header.src = d.headerUrl || "";
           updateBannerColorFromImage(header);
           if (d.scale)
@@ -425,7 +424,7 @@
           const requestedDuration = Number(d.durationMs);
           const durationMs = Number.isFinite(requestedDuration) && requestedDuration > 0 ? requestedDuration : 6000;
           document.documentElement.style.setProperty("--displaytime", `${durationMs}ms`);
-          document.documentElement.style.setProperty("--transition", `${Math.min(300, durationMs / 2)}ms`);
+          document.documentElement.style.setProperty("--transition", `${Math.min(200, durationMs / 2)}ms`);
           closed = false;
           if (holdTimer) {
             clearTimeout(holdTimer);

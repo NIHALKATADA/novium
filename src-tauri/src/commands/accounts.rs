@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 use tauri::webview::PageLoadEvent;
@@ -11,7 +11,7 @@ use crate::commands::achievements::{
 };
 use crate::commands::configs::{sanitize_config_name, write_config_preserving_fields};
 use crate::commands::prefs::preferences_update;
-use crate::commands::{atomic_write_json, read_json_safe};
+use crate::commands::atomic_write_json;
 
 const RA_API_ROOT: &str = "https://retroachievements.org/API";
 const STEAM_ID64_BASE: u64 = 76561197960265728;
@@ -122,6 +122,25 @@ pub fn steam_official_list_accounts() -> Value {
     })
 }
 
+fn write_encrypted_json(path: &Path, payload: &Value) -> Result<(), String> {
+    let secret = crate::commands::epic::token_secret();
+    let encrypted = crate::commands::epic::encrypt_tokens(payload, &secret)?;
+    crate::commands::epic::atomic_write_bytes(path, &encrypted)
+        .map_err(|e| format!("Failed to save credentials: {e}"))
+}
+
+/// Reads an auth file written by `write_encrypted_json`. Falls back to the legacy
+/// plaintext JSON format so existing users keep their login until the next write
+/// re-encrypts the file.
+fn read_encrypted_json(path: &Path) -> Option<Value> {
+    let bytes = fs::read(path).ok()?;
+    let secret = crate::commands::epic::token_secret();
+    if let Ok(val) = crate::commands::epic::decrypt_tokens(&bytes, &secret) {
+        return Some(val);
+    }
+    serde_json::from_slice::<Value>(&bytes).ok()
+}
+
 fn ra_auth_path(state: &AppState) -> PathBuf {
     state.paths.write_user_data_dir.join("retroachievements-auth.json")
 }
@@ -129,7 +148,7 @@ fn ra_auth_path(state: &AppState) -> PathBuf {
 #[tauri::command]
 pub fn retroachievements_status(state: State<'_, AppState>) -> Value {
     let p = ra_auth_path(&state);
-    if let Some(val) = read_json_safe(&p) {
+    if let Some(val) = read_encrypted_json(&p) {
         let user = val.get("username").and_then(Value::as_str).unwrap_or("");
         if !user.is_empty() {
             return json!({
@@ -173,8 +192,12 @@ pub async fn retroachievements_connect(
         .user_agent("Achievements")
         .build()
         .map_err(|e| e.to_string())?;
-    let url = format!("{RA_API_ROOT}/API_GetUserProfile.php?u={username}&y={api_key}");
-    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    let resp = client
+        .get(format!("{RA_API_ROOT}/API_GetUserProfile.php"))
+        .query(&[("u", username.as_str()), ("y", api_key.as_str())])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Ok(json!({ "success": false, "error": format!("RetroAchievements returned HTTP {}", resp.status()) }));
     }
@@ -187,7 +210,7 @@ pub async fn retroachievements_connect(
         "userId": profile["ID"],
         "userPic": profile["UserPic"],
     });
-    atomic_write_json(&ra_auth_path(&state), &stored).map_err(|e| e.to_string())?;
+    write_encrypted_json(&ra_auth_path(&state), &stored)?;
     Ok(json!({
         "success": true,
         "connected": true,
@@ -213,7 +236,7 @@ pub async fn retroachievements_import_library(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
-    let Some(auth) = read_json_safe(&ra_auth_path(&state)) else {
+    let Some(auth) = read_encrypted_json(&ra_auth_path(&state)) else {
         return Ok(json!({ "success": false, "error": "RetroAchievements not connected." }));
     };
     let username = auth["username"].as_str().unwrap_or("").to_string();
@@ -227,8 +250,19 @@ pub async fn retroachievements_import_library(
         .user_agent("Achievements")
         .build()
         .map_err(|e| e.to_string())?;
-    let prog_url = format!("{RA_API_ROOT}/API_GetUserCompletionProgress.php?u={username}&y={api_key}&c=500");
-    let data: Value = client.get(&prog_url).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+    let data: Value = client
+        .get(format!("{RA_API_ROOT}/API_GetUserCompletionProgress.php"))
+        .query(&[
+            ("u", username.as_str()),
+            ("y", api_key.as_str()),
+            ("c", "500"),
+        ])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
     let rows = data["Results"].as_array().cloned().unwrap_or_default();
 
     let mut created = 0usize;
@@ -266,8 +300,16 @@ pub async fn retroachievements_import_library(
         }
 
         // Sync achievements for each game
-        let game_url = format!("{RA_API_ROOT}/API_GetGameInfoAndUserProgress.php?u={username}&y={api_key}&g={game_id}");
-        if let Ok(resp) = client.get(&game_url).send().await {
+        if let Ok(resp) = client
+            .get(format!("{RA_API_ROOT}/API_GetGameInfoAndUserProgress.php"))
+            .query(&[
+                ("u", username.as_str()),
+                ("y", api_key.as_str()),
+                ("g", game_id.as_str()),
+            ])
+            .send()
+            .await
+        {
             if let Ok(detail) = resp.json::<Value>().await {
                 if let Some(ach_obj) = detail["Achievements"].as_object() {
                     let mut schema_arr = Vec::new();
@@ -322,7 +364,7 @@ fn xbox_auth_path(state: &AppState) -> PathBuf {
 #[tauri::command]
 pub fn xbox_pc_status(state: State<'_, AppState>) -> Value {
     let p = xbox_auth_path(&state);
-    if let Some(val) = read_json_safe(&p) {
+    if let Some(val) = read_encrypted_json(&p) {
         let connected = val.get("xuid").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
             || val.get("xstsToken").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
         if connected {
@@ -363,7 +405,13 @@ pub async fn xbox_pc_connect(app: AppHandle) -> Result<Value, String> {
             .inner_size(520.0, 720.0)
             .center()
             .incognito(true)
-            .on_new_window(|_url, _feats| tauri::webview::NewWindowResponse::Allow)
+            .on_new_window(|url, _feats| {
+                if url.scheme() == "https" {
+                    tauri::webview::NewWindowResponse::Allow
+                } else {
+                    tauri::webview::NewWindowResponse::Deny
+                }
+            })
             .on_navigation(move |nav_url| {
                 let s = nav_url.as_str();
                 if s.starts_with("https://login.live.com/oauth20_desktop.srf") {
@@ -377,7 +425,7 @@ pub async fn xbox_pc_connect(app: AppHandle) -> Result<Value, String> {
                         return false;
                     }
                 }
-                true
+                matches!(nav_url.scheme(), "https" | "about")
             })
             .build();
         if built.is_err() {
@@ -467,7 +515,7 @@ pub async fn xbox_pc_connect(app: AppHandle) -> Result<Value, String> {
         "xstsToken": xsts_token,
         "refreshToken": token_resp["refresh_token"],
     });
-    atomic_write_json(&xbox_auth_path(&st), &saved).map_err(|e| e.to_string())?;
+    write_encrypted_json(&xbox_auth_path(&st), &saved)?;
     let _ = preferences_update(json!({ "xboxPcXuid": xuid }), st);
     Ok(json!({
         "success": true,
@@ -492,7 +540,7 @@ pub async fn xbox_pc_import_library(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
-    let Some(auth) = read_json_safe(&xbox_auth_path(&state)) else {
+    let Some(auth) = read_encrypted_json(&xbox_auth_path(&state)) else {
         return Ok(json!({ "success": false, "error": "Xbox PC not connected." }));
     };
     let xuid = auth["xuid"].as_str().unwrap_or("");
@@ -902,7 +950,7 @@ pub async fn steam_cloud_connect(app: AppHandle, state: State<'_, AppState>) -> 
             .inner_size(520.0, 740.0)
             .center()
             .on_new_window(|u, _feats| {
-                if matches!(u.scheme(), "http" | "https" | "about") {
+                if u.scheme() == "https" {
                     tauri::webview::NewWindowResponse::Allow
                 } else {
                     tauri::webview::NewWindowResponse::Deny
@@ -912,7 +960,7 @@ pub async fn steam_cloud_connect(app: AppHandle, state: State<'_, AppState>) -> 
                 if let Ok(mut g) = latest_url_nav.lock() {
                     *g = Some(nav_url.clone());
                 }
-                true
+                matches!(nav_url.scheme(), "https" | "about")
             })
             .on_page_load(move |_window, payload| {
                 if let Ok(mut g) = latest_url_load.lock() {

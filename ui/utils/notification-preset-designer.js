@@ -515,17 +515,70 @@
       }
     }
 
-    if (options.achievementImage) {
-      const image = achievementIcon(root);
-      if (image) {
-        const wanted = assetUrl(options.achievementImage);
-        const enforce = () => { if (image.src !== wanted) image.src = wanted; };
-        enforce();
-        if (!image.__achievementsDesignerIconObserver) {
-          const observer = new MutationObserver(enforce);
-          observer.observe(image, { attributes: true, attributeFilter: ["src"] });
-          image.__achievementsDesignerIconObserver = observer;
+    const iconSource = options.imageSource || (options.achievementImage ? "custom" : "original");
+    const wantedIcon = iconSource === "game"
+      ? fileUrl(data.gameIconPath || data.headerPath)
+      : iconSource === "custom" && options.achievementImage
+        ? assetUrl(options.achievementImage)
+        : "";
+    const iconImage = achievementIcon(root);
+    if (iconImage) {
+      if (!iconImage.__achievementsDesignerIconOriginal) {
+        iconImage.__achievementsDesignerIconOriginal = {
+          srcAttr: iconImage.getAttribute("src"),
+          src: iconImage.src,
+          fit: iconImage.style.objectFit,
+        };
+      }
+      const originalIcon = iconImage.__achievementsDesignerIconOriginal;
+      const normalizeIconUrl = (value) => {
+        if (!value) return "";
+        try { return decodeURI(new URL(value, document.baseURI).href); }
+        catch { return String(value); }
+      };
+      const restoreOriginalIcon = () => {
+        if (originalIcon.srcAttr == null) iconImage.removeAttribute("src");
+        else if (iconImage.getAttribute("src") !== originalIcon.srcAttr)
+          iconImage.setAttribute("src", originalIcon.srcAttr);
+        if (iconImage.style.objectFit !== originalIcon.fit)
+          iconImage.style.objectFit = originalIcon.fit;
+      };
+      if (wantedIcon) {
+        iconImage.__achievementsDesignerIconTarget = wantedIcon;
+        iconImage.__achievementsDesignerIconFit = iconSource === "game" ? "cover" : originalIcon.fit;
+        const enforce = () => {
+          const targetSrc = iconImage.__achievementsDesignerIconTarget;
+          if (!targetSrc) return;
+          if (normalizeIconUrl(iconImage.src) !== normalizeIconUrl(targetSrc)) {
+            iconImage.src = targetSrc;
+          }
+          const fit = iconImage.__achievementsDesignerIconFit;
+          if (fit != null && iconImage.style.objectFit !== fit) iconImage.style.objectFit = fit;
+        };
+        if (!iconImage.__achievementsDesignerIconErrorHandler) {
+          iconImage.__achievementsDesignerIconErrorHandler = () => {
+            const targetSrc = iconImage.__achievementsDesignerIconTarget;
+            if (!targetSrc) return;
+            if (normalizeIconUrl(iconImage.src) === normalizeIconUrl(originalIcon.src)) return;
+            iconImage.__achievementsDesignerIconObserver?.disconnect();
+            delete iconImage.__achievementsDesignerIconObserver;
+            iconImage.__achievementsDesignerIconTarget = "";
+            restoreOriginalIcon();
+          };
+          iconImage.addEventListener("error", iconImage.__achievementsDesignerIconErrorHandler);
         }
+        enforce();
+        if (!iconImage.__achievementsDesignerIconObserver) {
+          const observer = new MutationObserver(enforce);
+          observer.observe(iconImage, { attributes: true, attributeFilter: ["src"] });
+          iconImage.__achievementsDesignerIconObserver = observer;
+        }
+      } else {
+        iconImage.__achievementsDesignerIconObserver?.disconnect();
+        delete iconImage.__achievementsDesignerIconObserver;
+        delete iconImage.__achievementsDesignerIconTarget;
+        delete iconImage.__achievementsDesignerIconFit;
+        restoreOriginalIcon();
       }
     }
 
@@ -667,6 +720,10 @@
     document.querySelectorAll("body, body *").forEach((element) => {
       element.__achievementsDesignerIconObserver?.disconnect();
       delete element.__achievementsDesignerIconObserver;
+      if (element.__achievementsDesignerIconErrorHandler) {
+        element.removeEventListener("error", element.__achievementsDesignerIconErrorHandler);
+        delete element.__achievementsDesignerIconErrorHandler;
+      }
       delete element.__achievementsDesignerBackground;
       delete element.__designerGlowApplied;
     });

@@ -44,7 +44,7 @@ flowchart LR
 1. **Download or Build the Binary**
    Grab the latest release executable from [Releases](https://github.com/NIHALKATADA/novium/releases) (when published) or build from source using the steps below.
 2. **Launch Novium**
-   Run `Novium.exe` (or `novium.exe`). On first boot, Novium loads your configured library folders and resolves artwork automatically.
+   Run `novium.exe` (installed under `%LOCALAPPDATA%\Programs\Novium\novium.exe`). On first boot, Novium loads your configured library folders and resolves artwork automatically.
 3. **Connect Storefronts & Folders**
    - Open **Settings** (`⚙`) to sign in with **Epic Games** or add local Steam/emulator config directories under **Watched Folders**.
    - Enable **Launch automatically when a game starts** under **Settings → Startup** so the background watcher starts Novium silently whenever you launch a game.
@@ -71,7 +71,7 @@ cd novium
 # Install Tauri CLI dev dependency
 npm install
 
-# Run Rust unit tests (77 tests)
+# Run Rust unit tests
 cd src-tauri
 cargo test
 
@@ -91,6 +91,14 @@ cargo build --release
 The compiled Windows executable is output to `src-tauri\target\release\novium.exe`.
 
 > **Data Isolation Note:** By default, development and local builds write user configs, caches, and logs to `%APPDATA%\Achievements-Tauri`. Pass `--live-appdata` only if you intentionally want reads and writes merged into `%APPDATA%\Achievements`.
+
+### Security & Data Protection
+
+- **Encrypted Credentials at Rest:** Epic Games, Steam Cloud, RetroAchievements, and Xbox authentication data is encrypted with Windows DPAPI (per-user scope). Legacy encrypted and plaintext auth files are still read for seamless migration and re-encrypted on the next save.
+- **Hardened Archive Extraction:** SAN preset archives and profile backups validate entry paths against traversal/absolute paths, reserved Windows names, and enforce entry-count and expanded-size limits.
+- **Restricted Auth Popups:** Storefront sign-in windows only allow `https` navigation and new windows.
+- **Safe Game Launching:** `.lnk`, `.bat`, and `.cmd` launch targets reject `cmd.exe` metacharacters to prevent shell command injection.
+- **Strict Content Security Policy:** Remote/untrusted script sources are disallowed while preserving bundled inline preset rendering and local `achmedia` asset loading.
 
 ---
 

@@ -1314,6 +1314,8 @@
       safeInvoke("save_backup_game_slots", { payload: payload ?? {} }, { ok: false, slots: [] }),
     renameSaveBackupSlot: (payload = {}) =>
       safeInvoke("save_backup_rename_slot", { payload: payload ?? {} }, { ok: false }),
+    deleteSaveBackupSlot: (payload = {}) =>
+      safeInvoke("save_backup_delete_slot", { payload: payload ?? {} }, { ok: false }),
     setSaveBackupCloudFilter: (payload = {}) =>
       safeInvoke("save_backup_set_cloud_filter", { payload: payload ?? {} }, { ok: false }),
     runSaveBackup: (payload = {}) =>

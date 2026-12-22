@@ -22,7 +22,7 @@ pub fn default_preferences() -> Value {
         ("showDashboardOnStart", json!(true)),
         ("finishedGames", json!([])),
         ("startMaximized", json!(false)),
-        ("closeToTray", json!(false)),
+        ("closeToTray", json!(true)),
         ("startInTray", json!(false)),
         ("launchOnGameStart", json!(true)),
         ("minimizeToTrayOnPlay", json!(false)),
@@ -445,6 +445,7 @@ mod tests {
         assert_eq!(prefs["appTheme"], "dracula");
         assert_eq!(prefs["dashboardCardLayout"], "portrait");
         assert_eq!(prefs["disableHardwareAcceleration"], true);
+        assert_eq!(prefs["closeToTray"], true);
     }
 
     #[test]

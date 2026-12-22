@@ -763,6 +763,17 @@ body {
   overflow-wrap: anywhere;
 }
 
+.dashboard-save-archive-note {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: var(--app-radius-sm, 6px);
+  border: 1px solid color-mix(in oklab, var(--ds-border-hairline) 85%, transparent);
+  background: color-mix(in oklab, var(--app-panel-bg-strong) 72%, transparent);
+  font-size: 12px;
+  line-height: 1.4;
+  color: color-mix(in oklab, var(--app-text) 80%, transparent);
+}
+
 .dashboard-checkpoint-input,
 .dashboard-save-rename-form input {
   min-width: 0;
@@ -805,6 +816,16 @@ body {
 .dashboard-checkpoint-btn:active:not(:disabled),
 .dashboard-save-mini-btn:active:not(:disabled) {
   transform: scale(0.97);
+}
+
+.dashboard-save-mini-btn.is-danger {
+  color: color-mix(in oklab, #f87171 88%, var(--app-text));
+}
+
+.dashboard-save-mini-btn.is-danger:hover:not(:disabled) {
+  background: color-mix(in oklab, #ef4444 18%, var(--app-panel-bg-strong));
+  border-color: color-mix(in oklab, #ef4444 55%, var(--ds-border-hairline));
+  color: #fecaca;
 }
 
 .dashboard-save-slots {
@@ -859,6 +880,8 @@ body {
 .dashboard-save-slot-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -2357,10 +2380,6 @@ dialog.ds-saves-dialog::backdrop {
   transition: opacity 110ms ease;
 }
 
-#mainScroll .ms-ach-card #achievementsTableBody tr:not(:has(.locked)) td:first-child {
-  box-shadow: inset 3px 0 0 var(--app-success, #22c55e);
-}
-
 #mainScroll .ms-controls-filters {
   padding: 10px 12px;
   border-radius: var(--app-radius-lg, 10px);
@@ -2685,7 +2704,6 @@ dialog.ds-saves-dialog::backdrop {
   border-radius: var(--app-radius-md, 8px);
   background: color-mix(in oklab, var(--ds-accent) 16%, var(--app-surface));
   border: 1px solid color-mix(in oklab, var(--ds-accent) 42%, transparent);
-  box-shadow: inset 3px 0 0 var(--ds-accent);
   pointer-events: none;
   opacity: 0;
   z-index: 0;

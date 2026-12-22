@@ -141,6 +141,7 @@
       table {
         width: 90%;
         border-collapse: collapse;
+        font-variant-numeric: tabular-nums;
       }
 
       table,
@@ -5850,7 +5851,7 @@
                   title="Edit image"
                   aria-label="Edit image"
                 >
-                  ✎
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
                 </button>
               </div>
               <div id="heroHeaderEditor" class="ms-hero-header-editor">
@@ -6058,7 +6059,7 @@
                           />
 
                           <label for="configPath"
-                            >Config path: ! Leave empty to generate !</label
+                            >Config path (leave blank to auto-generate):</label
                           >
                           <div class="input-with-button">
                             <input
@@ -6066,8 +6067,8 @@
                               id="configPath"
                               placeholder="Example: steam_settings"
                             />
-                            <button type="button" id="selectConfigFolder">
-                              📂
+                            <button type="button" id="selectConfigFolder" title="Select config folder" aria-label="Select config folder">
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path></svg>
                             </button>
                           </div>
 
@@ -6078,8 +6079,8 @@
                               id="savePath"
                               placeholder="Example: GSE Saves "
                             />
-                            <button type="button" id="selectSaveFolder">
-                              📂
+                            <button type="button" id="selectSaveFolder" title="Select save folder" aria-label="Select save folder">
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path></svg>
                             </button>
                           </div>
                         </div>
@@ -6097,8 +6098,8 @@
                               id="executablePath"
                               placeholder="Path to executable"
                             />
-                            <button type="button" id="selectExecutable">
-                              📂
+                            <button type="button" id="selectExecutable" title="Select executable" aria-label="Select executable">
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path></svg>
                             </button>
                             <button type="button" id="findExecutableBtn" title="Find Executable" aria-label="Find Executable" data-i18n-title="executableFinder.menu" data-i18n-aria-label="executableFinder.menu">
                               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg>
@@ -6180,9 +6181,10 @@
                               type="text"
                               id="steamAppIdInput"
                               placeholder="Mapped Steam AppID"
+                              aria-label="Mapped Steam AppID"
                             />
-                            <button type="button" id="lookupSteamIdBtn">
-                              ??
+                            <button type="button" id="lookupSteamIdBtn" title="Look up Steam AppID" aria-label="Look up Steam AppID">
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4.5 4.5"></path></svg>
                             </button>
                           </div>
                         </div>
@@ -6193,34 +6195,36 @@
                         style="
                           display: flex;
                           justify-content: center;
-                          gap: 10px;
+                          gap: 12px;
                           flex-wrap: wrap;
-                          margin-top: 5px;
+                          margin-top: 8px;
                         "
                       >
                         <button
+                          type="button"
                           id="saveBtn"
                           style="
-                            background-color: #4caf50;
-                            color: var(--app-text);
-                            border: none;
-                            padding: 10px 24px;
+                            background-color: var(--app-accent);
+                            color: var(--app-accent-contrast, #fff);
+                            border: 1px solid transparent;
+                            padding: 8px 20px;
                             border-radius: var(--app-radius-md);
-                            font-weight: bold;
+                            font-weight: 600;
                             width: auto;
                           "
                         >
                           Save Config
                         </button>
                         <button
+                          type="button"
                           id="regenSchemaBtn"
                           style="
-                            background-color: #2196f3;
+                            background-color: var(--app-input-bg);
                             color: var(--app-text);
-                            border: none;
-                            padding: 10px 24px;
+                            border: 1px solid var(--app-border-subtle);
+                            padding: 8px 20px;
                             border-radius: var(--app-radius-md);
-                            font-weight: bold;
+                            font-weight: 500;
                             width: auto;
                             display: none;
                           "
@@ -6263,17 +6267,17 @@
                     >Disable Game Progress Notifications</label
                   >
                 </div>
-                <button id="deleteConfigBtn" style="display: none">
+                <button type="button" id="deleteConfigBtn" style="display: none">
                   Delete
                 </button>
-                <button id="blacklistConfigBtn" style="display: none">
+                <button type="button" id="blacklistConfigBtn" style="display: none">
                   Add to Blacklist
                 </button>
                 <div class="button-row">
-                  <button id="editConfigBtn" style="display: none">
+                  <button type="button" id="editConfigBtn" style="display: none">
                     Edit Config
                   </button>
-                  <button id="backButton" class="hidden">Back</button>
+                  <button type="button" id="backButton" class="hidden">Back</button>
                 </div>
                 <div id="x360RecompProfileControl" class="language-controls hidden">
                   <label for="x360RecompProfileSelect" class="field-label" data-i18n="label.x360RecompProfile">Game Profile:</label>
@@ -6343,7 +6347,7 @@
                     title="Edit image"
                     aria-label="Edit image"
                   >
-                    ✎
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
                   </button>
                   <button
                     id="redownload-cover-btn"
@@ -6568,6 +6572,7 @@
               class="ach-search-input"
               type="text"
               placeholder="Search achievements…"
+              aria-label="Search achievements"
               autocomplete="off"
               spellcheck="false"
             />
@@ -6596,7 +6601,7 @@
             <tbody id="achievementsTableBody"></tbody>
           </table>
         </div>
-        <div style="height: 50px"></div>
+        <div style="height: 48px"></div>
       </div>
     </div>
 
@@ -6625,8 +6630,8 @@
 
     <!-- Hidden elements to maintain compatibility with existing code -->
     <div style="display: none">
-      <button id="testAchievementBtn">Test Achievement</button>
-      <input type="checkbox" id="disableProgressCheckbox" />
+      <button type="button" id="testAchievementBtn">Test Achievement</button>
+      <input type="checkbox" id="disableProgressCheckbox" aria-label="Disable progress notifications" />
       <input
         type="range"
         id="scaleSlider"
@@ -6634,9 +6639,10 @@
         max="3.5"
         step="0.01"
         value="1.0"
+        aria-label="Notification scale"
       />
       <span id="scaleValue">1.0</span>
-      <select id="positionDropdown">
+      <select id="positionDropdown" aria-label="Notification position">
         <option value="center-bottom">Center Bottom</option>
         <option value="center-top">Center Top</option>
         <option value="top-right">Top Right</option>
@@ -6646,8 +6652,8 @@
         <option value="bottom-left">Bottom Left</option>
         <option value="middle-left">Middle Left</option>
       </select>
-      <select id="presetDropdown"></select>
-      <select id="soundSelect"></select>
+      <select id="presetDropdown" aria-label="Notification preset"></select>
+      <select id="soundSelect" aria-label="Notification sound"></select>
       <input type="hidden" id="rarePresetValue" />
       <input type="hidden" id="rarePositionValue" />
       <input type="hidden" id="rareSoundValue" />
@@ -7591,12 +7597,12 @@
       </div>
     </div>
 
-    <div
+    <dialog
       id="appConfirmModal"
       class="modal hidden"
       aria-hidden="true"
-      role="dialog"
       aria-modal="true"
+      closedby="none"
     >
       <div class="modal-content confirm-modal">
         <h3 id="appConfirmTitle">Confirm</h3>
@@ -7631,7 +7637,7 @@
           <button id="appConfirmOkBtn" type="button">OK</button>
         </div>
       </div>
-    </div>
+    </dialog>
     <div
       id="profileRestoreOnboardingModal"
       class="modal hidden"
@@ -14302,6 +14308,11 @@
         confirmModal.classList.add("hidden");
         confirmModal.setAttribute("aria-hidden", "true");
         confirmModal.inert = false;
+        if (typeof confirmModal.close === "function" && confirmModal.open) {
+          try {
+            confirmModal.close();
+          } catch {}
+        }
         document.body.classList.remove("modal-open");
         if (confirmInputRow && confirmInput) {
           confirmInputValue = !confirmInputRow.classList.contains("hidden")
@@ -14463,6 +14474,13 @@
         confirmModal.inert = false;
         confirmModal.classList.remove("hidden");
         confirmModal.setAttribute("aria-hidden", "false");
+        if (typeof confirmModal.showModal === "function" && !confirmModal.open) {
+          try {
+            confirmModal.showModal();
+          } catch {
+            confirmModal.setAttribute("open", "");
+          }
+        }
         document.body.classList.add("modal-open");
         confirmOkBtn.disabled =
           confirmInputRequired && !String(confirmInput?.value || "").trim();
@@ -14492,6 +14510,10 @@
           if (event.target === confirmModal) {
             closeAppConfirm(false);
           }
+        });
+        confirmModal.addEventListener("cancel", (event) => {
+          event.preventDefault();
+          closeAppConfirm(false);
         });
       }
       document.addEventListener("keydown", (event) => {
@@ -14619,6 +14641,7 @@
           return { confirmed: false, checked: false, checked2: false };
         }
       }
+      window.safeConfirmWithCheckbox = safeConfirmWithCheckbox;
 
       let appUpdateAvailablePromptVersion = "";
       let appUpdateDownloadedPromptVersion = "";
@@ -21848,8 +21871,15 @@
           const res = await window.api.runSaveBackup({ configName: name });
           if (res?.ok) {
             const title = res.entry?.ludusaviTitle || name;
-            const cloud = res.entry?.cloudSynced ? " (synced to cloud)" : "";
-            showNotification(`Saves backed up for ${title}${cloud}.`, "#4CAF50");
+            if (res.entry?.cloudError) {
+              showNotification(`Local saves backed up for ${title}, but Google Drive sync failed: ${res.entry.cloudError}`, "#ff9800");
+            } else if (res.entry?.unchanged) {
+              const cloud = res.entry?.cloudSynced ? " and synced to Google Drive" : "";
+              showNotification(`Local saves for ${title} are already backed up (unchanged${cloud}).`, "#78909c");
+            } else {
+              const cloud = res.entry?.cloudSynced ? " (synced to cloud)" : "";
+              showNotification(`Saves backed up for ${title}${cloud}.`, "#4CAF50");
+            }
           } else {
             showNotification(res?.error || res?.entry?.error || "Save backup failed.", "#ff9800");
           }
@@ -23092,6 +23122,7 @@
           iconPosition: "left",
           iconOffsetX: 0,
           iconOffsetY: 0,
+          imageSource: "original",
           borderWidth: 2,
           radius: 18,
           opacity: 100,
@@ -23206,6 +23237,17 @@
           ],
           ["image", "iconOffsetX", "Icon offset X", "range", [-160, 160, 1, " px"]],
           ["image", "iconOffsetY", "Icon offset Y", "range", [-160, 160, 1, " px"]],
+          [
+            "image",
+            "imageSource",
+            "Image source",
+            "select",
+            [
+              ["Achievement image", "original"],
+              ["Game portrait", "game"],
+              ["Custom image", "custom"],
+            ],
+          ],
           ["image", "achievementImage", "Custom achievement image", "asset"],
           ["image", "logoImage", "Custom logo image", "asset"],
           [
@@ -24418,7 +24460,8 @@
                       key === "achievementImage" &&
                       (controls.has("usecustomimgicon") || controls.has("imageSource"))
                     ) {
-                      setEditorField("usecustomimgicon", true);
+                      if (controls.has("usecustomimgicon")) setEditorField("usecustomimgicon", true);
+                      if (controls.has("imageSource")) setEditorField("imageSource", "custom");
                     }
                     if (key.startsWith("rarity") && key.endsWith("Image")) {
                       if (controls.has("percentbadgeimg"))
@@ -24500,7 +24543,10 @@
                     key === "achievementImage" &&
                     (controls.has("usecustomimgicon") || controls.has("imageSource"))
                   ) {
-                    setEditorField("usecustomimgicon", false);
+                    if (controls.has("usecustomimgicon")) setEditorField("usecustomimgicon", false);
+                    if (controls.has("imageSource") && controls.get("imageSource").input.value === "custom") {
+                      setEditorField("imageSource", "original");
+                    }
                   }
                   if (
                     key.startsWith("rarity") &&
@@ -24986,6 +25032,7 @@
           "iconOffsetX",
           "iconOffsetY",
           "iconRadius",
+          "imageSource",
           "borderWidth",
           "radius",
           "opacity",

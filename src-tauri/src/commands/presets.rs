@@ -520,6 +520,9 @@ fn rewrite_native_preset_html(
         inject.push_str(&bridge_js);
         inject.push_str("\n</script>\n");
     }
+    let image_source = read_json_safe(&folder.join("custom-preset.json"))
+        .and_then(|m| m.get("imageSource").and_then(Value::as_str).map(ToString::to_string));
+    let has_designer_js = folder.join("achievements-designer.js").is_file();
     if let Ok(designer_js) = fs::read_to_string(folder.join("achievements-designer.js")) {
         if let Some(first_line) = designer_js
             .lines()
@@ -529,6 +532,14 @@ fn rewrite_native_preset_html(
             inject.push_str(first_line);
             inject.push_str("</script>\n");
         }
+    }
+    if let Some(ref src_mode) = image_source {
+        let encoded = serde_json::to_string(src_mode).unwrap_or_else(|_| "\"original\"".to_string());
+        inject.push_str(&format!(
+            "<script>window.__achievementsDesignerOptions = Object.assign(window.__achievementsDesignerOptions || {{}}, {{ imageSource: {encoded} }});</script>\n"
+        ));
+    }
+    if has_designer_js || image_source.is_some() {
         if let Ok(runtime_js) = fs::read_to_string(ui_root.join("utils").join("notification-preset-designer.js")) {
             inject.push_str("<script>\n");
             inject.push_str(&runtime_js);
@@ -641,9 +652,18 @@ fn read_san_archive_theme(archive_path: &Path) -> Result<Value, String> {
     let file = fs::File::open(archive_path).map_err(|e| e.to_string())?;
     let mut zip = ZipArchive::new(file).map_err(|e| e.to_string())?;
     for entry_name in ["usertheme.json", "customisation.json"] {
-        if let Ok(mut entry) = zip.by_name(entry_name) {
+        if let Ok(entry) = zip.by_name(entry_name) {
+            if entry.size() > 4 * 1024 * 1024 {
+                return Err("SAN preset theme file is too large.".to_string());
+            }
             let mut text = String::new();
-            entry.read_to_string(&mut text).map_err(|e| e.to_string())?;
+            let mut limited = entry.take(4 * 1024 * 1024 + 1);
+            limited
+                .read_to_string(&mut text)
+                .map_err(|e| e.to_string())?;
+            if text.len() > 4 * 1024 * 1024 {
+                return Err("SAN preset theme file is too large.".to_string());
+            }
             let clean = text.trim_start_matches('\u{FEFF}');
             let parsed: Value = serde_json::from_str(clean).map_err(|e| e.to_string())?;
             if entry_name == "customisation.json" && parsed.get("customisation").is_none() {
@@ -653,6 +673,53 @@ fn read_san_archive_theme(archive_path: &Path) -> Result<Value, String> {
         }
     }
     Err("SAN preset theme is missing.".to_string())
+}
+
+const SAN_ARCHIVE_MAX_ENTRIES: usize = 4096;
+const SAN_ARCHIVE_MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+const SAN_ARCHIVE_MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Returns a normalized forward-slash relative path if (and only if) the archive entry
+/// is a plain relative file path that cannot escape the extraction root on Windows.
+fn is_safe_san_archive_rel(raw: &str) -> Option<String> {
+    let rel = raw.replace('\\', "/");
+    if rel.is_empty() || rel.starts_with('/') || rel.len() > 512 {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for part in rel.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return None;
+        }
+        if part.ends_with(' ') || part.ends_with('.') {
+            return None;
+        }
+        if part
+            .chars()
+            .any(|c| c < '\u{20}' || matches!(c, ':' | '/' | '\\' | '<' | '>' | '"' | '|' | '?' | '*'))
+        {
+            return None;
+        }
+        let stem = part
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if matches!(
+            stem.as_str(),
+            "con" | "prn" | "aux" | "nul"
+                | "com1" | "com2" | "com3" | "com4" | "com5" | "com6" | "com7" | "com8" | "com9"
+                | "lpt1" | "lpt2" | "lpt3" | "lpt4" | "lpt5" | "lpt6" | "lpt7" | "lpt8" | "lpt9"
+        ) {
+            return None;
+        }
+        parts.push(part);
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts.join("/"))
 }
 
 fn extract_san_archive_to_cache(
@@ -672,21 +739,37 @@ fn extract_san_archive_to_cache(
 
     let file = fs::File::open(archive_path).map_err(|e| e.to_string())?;
     let mut zip = ZipArchive::new(file).map_err(|e| e.to_string())?;
+    if zip.len() > SAN_ARCHIVE_MAX_ENTRIES {
+        return Err("SAN preset contains too many files.".to_string());
+    }
+    let mut total_written: u64 = 0;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
         if entry.is_dir() {
             continue;
         }
-        let rel = entry.name().replace('\\', "/");
-        if rel.starts_with('/') || rel.split('/').any(|s| s == ".." || s.is_empty()) {
+        let Some(rel) = is_safe_san_archive_rel(entry.name()) else {
+            continue;
+        };
+        let out_path = cache_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if !out_path.starts_with(&cache_dir) {
             continue;
         }
-        let out_path = cache_dir.join(rel.replace('/', "\\"));
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let mut buf = Vec::new();
-        entry.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        {
+            let mut limited = (&mut entry).take(SAN_ARCHIVE_MAX_FILE_BYTES + 1);
+            limited.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        }
+        if buf.len() as u64 > SAN_ARCHIVE_MAX_FILE_BYTES {
+            return Err("SAN preset contains an oversized file.".to_string());
+        }
+        total_written = total_written.saturating_add(buf.len() as u64);
+        if total_written > SAN_ARCHIVE_MAX_TOTAL_BYTES {
+            return Err("SAN preset expands to too much data.".to_string());
+        }
         fs::write(&out_path, &buf).map_err(|e| e.to_string())?;
     }
     Ok(cache_dir)
@@ -1261,7 +1344,16 @@ pub fn pick_sample_icon_url(paths: &AppPaths, sample_state: &str) -> String {
 
 fn load_san_preset_markup(paths: &AppPaths, preset_key: &str) -> (String, (u32, u32)) {
     let presets_root = san_runtime_dir(paths).join("notify").join("presets");
-    let candidate = presets_root.join(preset_key).join("index.html");
+    let safe_key = if is_safe_single_name(preset_key)
+        && preset_key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        preset_key
+    } else {
+        "default"
+    };
+    let candidate = presets_root.join(safe_key).join("index.html");
     let fallback = presets_root.join("default").join("index.html");
     let raw = fs::read_to_string(&candidate)
         .or_else(|_| fs::read_to_string(&fallback))
@@ -1316,7 +1408,16 @@ pub fn build_san_theme_payload(paths: &AppPaths, san_id: &str) -> Result<Value, 
         .and_then(Value::as_str)
         .unwrap_or("default")
         .to_ascii_lowercase();
-    let (preset_html, (w, h)) = load_san_preset_markup(paths, &preset_key);
+    let css_key = if is_safe_single_name(&preset_key)
+        && preset_key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        preset_key.as_str()
+    } else {
+        "default"
+    };
+    let (preset_html, (w, h)) = load_san_preset_markup(paths, css_key);
     let scale = cust
         .get("scale")
         .and_then(Value::as_f64)
@@ -1344,7 +1445,7 @@ pub fn build_san_theme_payload(paths: &AppPaths, san_id: &str) -> Result<Value, 
 
     Ok(json!({
         "id": san_id,
-        "presetKey": preset_key,
+        "presetKey": css_key,
         "width": width,
         "height": height,
         "layoutWidth": layout_w,
@@ -1361,7 +1462,7 @@ pub fn build_san_theme_payload(paths: &AppPaths, san_id: &str) -> Result<Value, 
             "globalCssUrl": "http://tauri.localhost/assets/san-runtime/dist/app/global.css",
             "baseCssUrl": "http://tauri.localhost/assets/san-runtime/notify/base.css",
             "baseAnimCssUrl": "http://tauri.localhost/assets/san-runtime/notify/baseanim.css",
-            "presetCssUrl": format!("http://tauri.localhost/assets/san-runtime/notify/presets/{preset_key}/styles.css"),
+            "presetCssUrl": format!("http://tauri.localhost/assets/san-runtime/notify/presets/{css_key}/styles.css"),
         }
     }))
 }
@@ -1588,6 +1689,16 @@ pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
         .filter(|n| *n > 0.0)
         .map(|s| (s * 1000.0).round() as u32)
         .unwrap_or_else(|| parse_preset_duration_ms(&raw_idx));
+    let image_source = read_json_safe(&folder.join("custom-preset.json"))
+        .and_then(|m| m.get("imageSource").and_then(Value::as_str).map(ToString::to_string))
+        .or_else(|| request.get("imageSource").and_then(Value::as_str).map(ToString::to_string))
+        .unwrap_or_else(|| "original".to_string());
+    let game_icon_path = request
+        .get("gameIconPath")
+        .or_else(|| request.get("coverPath"))
+        .and_then(Value::as_str)
+        .and_then(resolve_request_media_url)
+        .unwrap_or_else(|| header_path.clone());
     json!({
         "ok": true,
         "isSan": false,
@@ -1596,13 +1707,15 @@ pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
         "height": h,
         "durationMs": duration_ms,
         "headerPath": header_path,
-        "gameIconPath": "",
+        "gameIconPath": game_icon_path,
         "payload": {
             "name": ach_name,
             "displayName": display_name,
             "description": description,
             "iconPath": icon_path,
             "headerPath": header_path,
+            "gameIconPath": game_icon_path,
+            "imageSource": image_source,
             "isPlatinum": is_platinum,
             "isRare": is_rare,
             "rarityPct": rarity_pct,
@@ -1773,5 +1886,54 @@ mod tests {
         let loaded_san = load_san_preset_draft_from(&paths, "MySan");
         assert_eq!(loaded_san["ok"], true);
         assert_eq!(loaded_san["customisation"]["primarycolor"], "#654321");
+    }
+
+    #[test]
+    fn test_san_archive_extraction_blocks_zip_slip_and_traversal_names() {
+        assert_eq!(is_safe_san_archive_rel("images/icon.png").as_deref(), Some("images/icon.png"));
+        assert!(is_safe_san_archive_rel("../evil.txt").is_none());
+        assert!(is_safe_san_archive_rel("../../evil.txt").is_none());
+        assert!(is_safe_san_archive_rel("a/../../evil.txt").is_none());
+        assert!(is_safe_san_archive_rel("/absolute/evil.txt").is_none());
+        assert!(is_safe_san_archive_rel("C:/Users/evil.txt").is_none());
+        assert!(is_safe_san_archive_rel("C:\\Users\\evil.txt").is_none());
+        assert!(is_safe_san_archive_rel("file.txt:ads").is_none());
+        assert!(is_safe_san_archive_rel("CON.txt").is_none());
+        assert!(is_safe_san_archive_rel("dir/name ").is_none());
+        assert!(is_safe_san_archive_rel("dir/name.").is_none());
+        assert!(is_safe_san_archive_rel("").is_none());
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = test_paths(tmp.path());
+        let archive_path = tmp.path().join("malicious.san");
+        {
+            let f = fs::File::create(&archive_path).unwrap();
+            let mut w = ZipWriter::new(f);
+            let opts = FileOptions::default();
+            w.start_file("usertheme.json", opts).unwrap();
+            w.write_all(br#"{"label":"Evil"}"#).unwrap();
+            w.start_file("../escaped.txt", opts).unwrap();
+            w.write_all(b"escaped").unwrap();
+            w.start_file("C:/novium-zip-slip-test.txt", opts).unwrap();
+            w.write_all(b"escaped-drive").unwrap();
+            w.start_file("assets/ok.png", opts).unwrap();
+            w.write_all(b"PNG").unwrap();
+            w.finish().unwrap();
+        }
+
+        let cache = extract_san_archive_to_cache(&paths, "Evil", &archive_path).unwrap();
+        assert!(cache.join("assets").join("ok.png").is_file());
+        assert!(!paths.write_user_data_dir.join("san-cache").join("escaped.txt").exists());
+        assert!(!paths.write_user_data_dir.join("escaped.txt").exists());
+        assert!(!paths.write_user_data_dir.join("novium-zip-slip-test.txt").exists());
+        assert!(!std::path::Path::new("C:/novium-zip-slip-test.txt").exists());
+    }
+
+    #[test]
+    fn test_san_theme_preset_key_traversal_falls_back_to_default_html() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = test_paths(tmp.path());
+        let (html, _dims) = load_san_preset_markup(&paths, "../../../secret");
+        assert!(html.contains("outerwrapper"));
     }
 }

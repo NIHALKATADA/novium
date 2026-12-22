@@ -58,6 +58,7 @@ mod win32_windows {
     const GWL_EXSTYLE: i32 = -20;
     const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
     const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+    const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
     const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
     const DWMWA_CLOAKED: u32 = 14;
 
@@ -76,6 +77,12 @@ mod win32_windows {
             hwnd: *mut c_void,
             dw_attribute: u32,
             pv_attribute: *mut c_void,
+            cb_attribute: u32,
+        ) -> i32;
+        fn DwmSetWindowAttribute(
+            hwnd: *mut c_void,
+            dw_attribute: u32,
+            pv_attribute: *const c_void,
             cb_attribute: u32,
         ) -> i32;
     }
@@ -109,7 +116,6 @@ mod win32_windows {
     const SWP_NOSIZE: u32 = 0x0001;
     const SWP_NOMOVE: u32 = 0x0002;
     const SWP_NOACTIVATE: u32 = 0x0010;
-    const SWP_FRAMECHANGED: u32 = 0x0020;
     const SWP_SHOWWINDOW: u32 = 0x0040;
 
     struct CollectCtx {
@@ -271,7 +277,7 @@ mod win32_windows {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
             ok != 0
         }
@@ -294,6 +300,45 @@ mod win32_windows {
             );
         }
     }
+
+    pub fn disable_dwm_transitions(window: &super::WebviewWindow) {
+        let Ok(hwnd) = window.hwnd() else {
+            return;
+        };
+        let raw = hwnd.0 as *mut c_void;
+        let disable: i32 = 1;
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                raw,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                (&disable as *const i32).cast::<c_void>(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+
+    pub fn bring_window_to_front(window: &super::WebviewWindow) {
+        let Ok(hwnd) = window.hwnd() else {
+            return;
+        };
+        let raw = hwnd.0 as *mut c_void;
+        unsafe {
+            let cur = GetWindowLongPtrW(raw, GWL_EXSTYLE);
+            let next = cur & !WS_EX_NOACTIVATE;
+            if next != cur {
+                let _ = SetWindowLongPtrW(raw, GWL_EXSTYLE, next);
+            }
+            let _ = SetWindowPos(
+                raw,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+        }
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -313,6 +358,8 @@ mod win32_windows {
         false
     }
     pub fn push_window_to_bottom_no_activate(_window: &super::WebviewWindow) {}
+    pub fn disable_dwm_transitions(_window: &super::WebviewWindow) {}
+    pub fn bring_window_to_front(_window: &super::WebviewWindow) {}
 }
 
 pub fn latch_startup_foreground() {
@@ -575,6 +622,18 @@ fn resolve_target_monitor_and_bounds(app: &AppHandle, prefs: &Value) -> (Option<
 }
 
 pub fn apply_main_window_prefs(window: &WebviewWindow, app: &AppHandle, show_if_not_tray: bool) {
+    apply_main_window_prefs_inner(window, app, show_if_not_tray, false);
+}
+
+fn apply_main_window_prefs_inner(
+    window: &WebviewWindow,
+    app: &AppHandle,
+    show_if_not_tray: bool,
+    user_requested: bool,
+) {
+    if user_requested {
+        LAUNCHED_WITH_EXTERNAL_FG.store(false, Ordering::Release);
+    }
     let prefs = app
         .try_state::<AppState>()
         .and_then(|s| s.prefs.lock().ok().map(|g| g.clone()))
@@ -611,9 +670,10 @@ pub fn apply_main_window_prefs(window: &WebviewWindow, app: &AppHandle, show_if_
         .get("startMaximized")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let background_open =
-        win32_windows::external_app_has_foreground() || LAUNCHED_WITH_EXTERNAL_FG.load(Ordering::Acquire);
-    if start_maximized && (show_if_not_tray || !background_open) && !background_open {
+    let background_open = !user_requested
+        && (win32_windows::external_app_has_foreground()
+            || LAUNCHED_WITH_EXTERNAL_FG.load(Ordering::Acquire));
+    if start_maximized && !background_open {
         let _ = window.maximize();
     }
 
@@ -624,18 +684,20 @@ pub fn apply_main_window_prefs(window: &WebviewWindow, app: &AppHandle, show_if_
                 let _ = window.show();
             }
             // Clear WS_EX_NOACTIVATE after show settles on the UI thread while keeping the
-            // window pinned at HWND_BOTTOM so removing the style never bumps it forward.
+            // window pinned at HWND_BOTTOM only if the launch is still in background mode.
             let win_clone = window.clone();
             let app_clone = app.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(250));
                 let _ = app_clone.run_on_main_thread(move || {
                     win32_windows::set_window_no_activate_style(&win_clone, false);
-                    win32_windows::push_window_to_bottom_no_activate(&win_clone);
+                    if LAUNCHED_WITH_EXTERNAL_FG.load(Ordering::Acquire) {
+                        win32_windows::push_window_to_bottom_no_activate(&win_clone);
+                    }
                 });
             });
         } else {
-            win32_windows::set_window_no_activate_style(window, false);
+            win32_windows::bring_window_to_front(window);
             let _ = window.show();
             let _ = window.set_focus();
         }
@@ -646,13 +708,13 @@ pub fn create_splash_window(app: &AppHandle) {
     if MAIN_REVEALED.load(Ordering::Acquire) || app.get_webview_window(SPLASH_WINDOW_LABEL).is_some() {
         return;
     }
-    let _ = SPLASH_STARTED_AT.set(Instant::now());
     let has_external_fg = launched_in_background();
     if has_external_fg {
         // An external (e.g. maximized) app owns foreground: skip the splash card so
         // launch never flashes or interrupts the user's active window.
         return;
     }
+    let _ = SPLASH_STARTED_AT.set(Instant::now());
     let (prefs_snapshot, theme) = app
         .try_state::<AppState>()
         .and_then(|s| s.prefs.lock().ok().map(|g| g.clone()))
@@ -713,16 +775,31 @@ pub fn reveal_main_and_close_splash(app: &AppHandle) {
             std::thread::sleep(remaining_splash);
         }
         let ui_handle = handle.clone();
+        if handle
+            .run_on_main_thread(move || {
+                if let Some(splash) = ui_handle.get_webview_window(SPLASH_WINDOW_LABEL) {
+                    win32_windows::disable_dwm_transitions(&splash);
+                    let _ = splash.hide();
+                }
+                if let Some(main_win) = ui_handle.get_webview_window(MAIN_WINDOW_LABEL) {
+                    let _ = main_win.set_background_color(Some(tauri::window::Color(9, 9, 11, 255)));
+                    apply_main_window_prefs(&main_win, &ui_handle, true);
+                }
+            })
+            .is_err()
+        {
+            MAIN_REVEALED.store(false, Ordering::Release);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(80));
+        let splash_handle = handle.clone();
         let _ = handle.run_on_main_thread(move || {
-            if let Some(main_win) = ui_handle.get_webview_window(MAIN_WINDOW_LABEL) {
-                apply_main_window_prefs(&main_win, &ui_handle, true);
+            if let Some(splash) = splash_handle.get_webview_window(SPLASH_WINDOW_LABEL) {
+                win32_windows::disable_dwm_transitions(&splash);
+                let _ = splash.hide();
+                let _ = splash.close();
             }
         });
-        std::thread::sleep(Duration::from_millis(140));
-        if let Some(splash) = handle.get_webview_window(SPLASH_WINDOW_LABEL) {
-            let _ = splash.hide();
-            let _ = splash.close();
-        }
     });
 }
 
@@ -763,17 +840,18 @@ pub fn save_main_window_bounds(app: &AppHandle, window: &WebviewWindow) {
 }
 
 pub fn ensure_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    LAUNCHED_WITH_EXTERNAL_FG.store(false, Ordering::Release);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-        if win32_windows::external_app_has_foreground() {
-            if !win32_windows::show_window_no_activate(&window, 0) {
-                let _ = window.show();
-            }
-            return Ok(window);
-        }
+        let was_max = window.is_maximized().unwrap_or(false);
+        win32_windows::bring_window_to_front(&window);
         if window.is_minimized().unwrap_or(false) {
             let _ = window.unminimize();
         }
         let _ = window.show();
+        if was_max {
+            let _ = window.unmaximize();
+            let _ = window.maximize();
+        }
         let _ = window.set_focus();
         return Ok(window);
     }
@@ -788,16 +866,23 @@ pub fn ensure_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .min_inner_size(MAIN_WINDOW_MIN_WIDTH, MAIN_WINDOW_MIN_HEIGHT)
     .decorations(false)
     .transparent(false)
+    .background_color(tauri::window::Color(9, 9, 11, 255))
     .visible(false)
     .build()?;
 
-    apply_main_window_prefs(&window, app, true);
+    apply_main_window_prefs_inner(&window, app, true, true);
     Ok(window)
+}
+
+pub fn hide_window_cleanly(window: &WebviewWindow) {
+    win32_windows::disable_dwm_transitions(window);
+    let _ = window.hide();
 }
 
 pub fn destroy_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         save_main_window_bounds(app, &window);
+        hide_window_cleanly(&window);
         let _ = window.destroy();
     }
 }
@@ -816,14 +901,19 @@ pub fn minimize_window(window: WebviewWindow) -> Result<(), String> {
 
 #[tauri::command]
 pub fn maximize_window(window: WebviewWindow) -> Result<bool, String> {
+    LAUNCHED_WITH_EXTERNAL_FG.store(false, Ordering::Release);
+    win32_windows::bring_window_to_front(&window);
     let currently_maximized = window.is_maximized().map_err(|e| e.to_string())?;
-    if currently_maximized {
+    let next_maximized = if currently_maximized {
         window.unmaximize().map_err(|e| e.to_string())?;
-        Ok(false)
+        false
     } else {
         window.maximize().map_err(|e| e.to_string())?;
-        Ok(true)
-    }
+        true
+    };
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(next_maximized)
 }
 
 #[tauri::command]
@@ -882,13 +972,14 @@ pub fn should_close_to_tray(app: &AppHandle) -> bool {
                 .ok()
                 .and_then(|prefs| prefs.get("closeToTray").and_then(serde_json::Value::as_bool))
         })
-        .unwrap_or(false)
+        .unwrap_or(true)
 }
 
 #[tauri::command]
 pub fn close_window(app: AppHandle) {
     if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         save_main_window_bounds(&app, &win);
+        hide_window_cleanly(&win);
     }
     if should_close_to_tray(&app) {
         schedule_destroy_main_window(&app);
@@ -914,6 +1005,7 @@ pub fn tray_action(action: String, app: AppHandle) -> Result<(), String> {
         Some(TrayAction::Exit) => {
             if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 save_main_window_bounds(&app, &win);
+                hide_window_cleanly(&win);
             }
             if let Some(state) = app.try_state::<AppState>() {
                 state.allow_exit.store(true, Ordering::SeqCst);

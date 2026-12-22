@@ -369,7 +369,138 @@ pub(crate) fn token_secret() -> String {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod dpapi {
+    use core::ffi::c_void;
+    use std::ptr;
+
+    #[repr(C)]
+    struct DataBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    #[link(name = "crypt32")]
+    unsafe extern "system" {
+        fn CryptProtectData(
+            data_in: *const DataBlob,
+            data_descr: *const u16,
+            optional_entropy: *const DataBlob,
+            reserved: *mut c_void,
+            prompt_struct: *mut c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+        fn CryptUnprotectData(
+            data_in: *const DataBlob,
+            data_descr: *mut *mut u16,
+            optional_entropy: *const DataBlob,
+            reserved: *mut c_void,
+            prompt_struct: *mut c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(hmem: *mut c_void) -> *mut c_void;
+    }
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+
+    fn blob_from_slice(data: &[u8]) -> Result<DataBlob, String> {
+        let len = u32::try_from(data.len()).map_err(|_| "Secret payload is too large".to_string())?;
+        Ok(DataBlob {
+            cb_data: len,
+            pb_data: data.as_ptr() as *mut u8,
+        })
+    }
+
+    fn take_out_blob(out: &DataBlob) -> Result<Vec<u8>, String> {
+        if out.pb_data.is_null() || out.cb_data == 0 {
+            return Ok(Vec::new());
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(out.pb_data, out.cb_data as usize) }.to_vec();
+        unsafe {
+            LocalFree(out.pb_data as *mut c_void);
+        }
+        Ok(bytes)
+    }
+
+    pub fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+        let input = blob_from_slice(plain)?;
+        let mut out = DataBlob {
+            cb_data: 0,
+            pb_data: ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptProtectData(
+                &input,
+                ptr::null(),
+                ptr::null(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
+        };
+        if ok == 0 {
+            return Err(format!(
+                "Windows DPAPI encryption failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        take_out_blob(&out)
+    }
+
+    pub fn unprotect(cipher: &[u8]) -> Result<Vec<u8>, String> {
+        let input = blob_from_slice(cipher)?;
+        let mut out = DataBlob {
+            cb_data: 0,
+            pb_data: ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptUnprotectData(
+                &input,
+                ptr::null_mut(),
+                ptr::null(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )
+        };
+        if ok == 0 {
+            return Err(format!(
+                "Windows DPAPI decryption failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        take_out_blob(&out)
+    }
+}
+
 pub(crate) fn encrypt_tokens(payload: &Value, secret: &str) -> Result<Vec<u8>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = secret;
+        let plain = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+        let protected = dpapi::protect(&plain)?;
+        let envelope = json!({
+            "v": 2,
+            "dpapi": B64.encode(protected),
+        });
+        return serde_json::to_vec(&envelope).map_err(|e| e.to_string());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        encrypt_tokens_v1(payload, secret)
+    }
+}
+
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn encrypt_tokens_v1(payload: &Value, secret: &str) -> Result<Vec<u8>, String> {
     let mut salt = [0u8; 16];
     let mut iv = [0u8; 12];
     rand::thread_rng().fill_bytes(&mut salt);
@@ -398,6 +529,25 @@ pub(crate) fn encrypt_tokens(payload: &Value, secret: &str) -> Result<Vec<u8>, S
 
 pub(crate) fn decrypt_tokens(raw: &[u8], secret: &str) -> Result<Value, String> {
     let envelope: Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+    let version = envelope.get("v").and_then(Value::as_u64).unwrap_or(1);
+    if version == 2 {
+        #[cfg(target_os = "windows")]
+        {
+            let protected = B64
+                .decode(envelope["dpapi"].as_str().unwrap_or(""))
+                .map_err(|e| e.to_string())?;
+            let plain = dpapi::unprotect(&protected)?;
+            return serde_json::from_slice(&plain).map_err(|e| e.to_string());
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            return Err("DPAPI-protected credentials can only be decrypted on Windows".to_string());
+        }
+    }
+    decrypt_tokens_v1(&envelope, secret)
+}
+
+fn decrypt_tokens_v1(envelope: &Value, secret: &str) -> Result<Value, String> {
     let salt = B64
         .decode(envelope["s"].as_str().unwrap_or(""))
         .map_err(|e| e.to_string())?;
@@ -697,7 +847,7 @@ async fn wait_for_epic_auth_code(app: &AppHandle, cfg: &EpicAuthConfig) -> Resul
             .user_agent(EPIC_LAUNCHER_USER_AGENT)
             .initialization_script(EPIC_AUTH_BRIDGE_JS)
             .on_new_window(move |url, _features| {
-                if matches!(url.scheme(), "http" | "https" | "about") {
+                if url.scheme() == "https" {
                     tauri::webview::NewWindowResponse::Allow
                 } else {
                     tauri::webview::NewWindowResponse::Deny
@@ -710,7 +860,7 @@ async fn wait_for_epic_auth_code(app: &AppHandle, cfg: &EpicAuthConfig) -> Resul
                     }
                     return false;
                 }
-                true
+                matches!(url.scheme(), "https" | "about")
             })
             .on_page_load(move |_win, payload| {
                 if let Some(res) = extract_auth_result_from_url(payload.url(), &cfg_load) {
@@ -1644,13 +1794,17 @@ async fn download_binary_cached(client: &Client, url: &str, dest: &Path) -> bool
     let Ok(res) = client.get(parsed).send().await else {
         return false;
     };
+    const MAX_ASSET_BYTES: usize = 25 * 1024 * 1024;
     if !res.status().is_success() {
+        return false;
+    }
+    if res.content_length().is_some_and(|len| len > MAX_ASSET_BYTES as u64) {
         return false;
     }
     let Ok(bytes) = res.bytes().await else {
         return false;
     };
-    if bytes.is_empty() {
+    if bytes.is_empty() || bytes.len() > MAX_ASSET_BYTES {
         return false;
     }
     atomic_write_bytes(dest, &bytes).is_ok()
@@ -4260,11 +4414,29 @@ mod tests {
         let normalized = normalize_token_lifetimes(payload);
         let encrypted = encrypt_tokens(&normalized, DEFAULT_EPIC_TOKEN_SECRET).unwrap();
         let envelope: Value = serde_json::from_slice(&encrypted).unwrap();
+        #[cfg(target_os = "windows")]
+        assert_eq!(envelope["v"], 2);
+        #[cfg(not(target_os = "windows"))]
         assert_eq!(envelope["v"], 1);
+        assert!(!String::from_utf8_lossy(&encrypted).contains("tok_abc123"));
         let decrypted = decrypt_tokens(&encrypted, DEFAULT_EPIC_TOKEN_SECRET).unwrap();
         assert_eq!(decrypted["access_token"], "tok_abc123");
         assert_eq!(decrypted["account_id"], "0123456789abcdef0123456789abcdef");
         assert!(decrypted["expires_at"].as_u64().unwrap_or(0) > 0);
+    }
+
+    #[test]
+    fn test_legacy_v1_tokens_still_decrypt() {
+        let payload = json!({
+            "access_token": "legacy_tok",
+            "refresh_token": "legacy_ref",
+        });
+        let encrypted = encrypt_tokens_v1(&payload, "legacy-secret").unwrap();
+        let envelope: Value = serde_json::from_slice(&encrypted).unwrap();
+        assert_eq!(envelope["v"], 1);
+        let decrypted = decrypt_tokens(&encrypted, "legacy-secret").unwrap();
+        assert_eq!(decrypted["access_token"], "legacy_tok");
+        assert_eq!(decrypted["refresh_token"], "legacy_ref");
     }
 
     #[test]

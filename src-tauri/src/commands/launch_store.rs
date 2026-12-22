@@ -593,6 +593,28 @@ fn persist_candidate_to_config(paths: &crate::paths::AppPaths, cfg: &Value, cand
     Ok(())
 }
 
+/// Metacharacters that `cmd.exe` still interprets even when the token is passed
+/// as a single argument, which would allow shell command injection through
+/// `.lnk`/`.bat`/`.cmd` launch targets or their arguments.
+fn has_cmd_shell_metacharacters(raw: &str) -> bool {
+    raw.chars().any(|c| {
+        matches!(
+            c,
+            '&' | '|' | '<' | '>' | '^' | '%' | '!' | '"' | '\r' | '\n' | '\0'
+        )
+    })
+}
+
+fn validate_cmd_launch_input(exe_path: &str, args: &str) -> Result<(), String> {
+    if has_cmd_shell_metacharacters(exe_path) {
+        return Err("Executable path contains characters that are not allowed for shell-launched targets.".to_string());
+    }
+    if has_cmd_shell_metacharacters(args) {
+        return Err("Launch arguments contain characters that are not allowed for shell-launched targets.".to_string());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn launch_executable(
     exe_or_payload: Value,
@@ -649,6 +671,11 @@ pub fn launch_executable(
         .or_else(|| path.parent().map(Path::to_path_buf));
 
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if matches!(ext.as_str(), "lnk" | "bat" | "cmd") {
+        if let Err(err) = validate_cmd_launch_input(&exe_path, raw_args) {
+            return json!({ "success": false, "error": err });
+        }
+    }
     let spawn_res = if ext == "lnk" || ext == "bat" || ext == "cmd" {
         let mut cmd = Command::new("cmd");
         #[cfg(target_os = "windows")]
@@ -1003,5 +1030,16 @@ mod tests {
         let crash = Path::new(r"E:\SteamLibrary\steamapps\common\BlackMythWukong\Engine\Binaries\Win64\CrashReportClient.exe");
         assert!(score_executable(game, &tokens, &compact, "") > 0);
         assert!(score_executable(crash, &tokens, &compact, "") < 0);
+    }
+
+    #[test]
+    fn rejects_cmd_metacharacters_for_shell_launched_targets() {
+        assert!(validate_cmd_launch_input(r"C:\Games\My Game\launch.bat", "").is_ok());
+        assert!(validate_cmd_launch_input(r"C:\Games\launch.lnk", "--fullscreen").is_ok());
+        assert!(validate_cmd_launch_input(r"C:\Games\evil&calc.exe", "").is_err());
+        assert!(validate_cmd_launch_input(r"C:\Games\evil|calc.bat", "").is_err());
+        assert!(validate_cmd_launch_input(r"C:\Games\launch.bat", "arg & calc.exe").is_err());
+        assert!(validate_cmd_launch_input(r"C:\Games\launch.bat", "100%PATH%").is_err());
+        assert!(validate_cmd_launch_input(r"C:\Games\launch.bat", "line1\nline2").is_err());
     }
 }

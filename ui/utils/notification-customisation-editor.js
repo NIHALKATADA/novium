@@ -26,7 +26,7 @@
   const nativeSections = [
     ["layout", ["scale", "displayTime", "animationSpeed", "radius", "width", "height", "padding", "gap"]],
     ["background", ["backgroundMode", "backgroundImage", "background", "background2", "gradientAngle", "backgroundBlur", "backgroundCoverTransparency", "opacity"]],
-    ["image", ["achievementImage", "iconSize", "iconRadius", "iconPosition", "iconOffsetX", "iconOffsetY"]],
+    ["image", ["imageSource", "achievementImage", "iconSize", "iconRadius", "iconPosition", "iconOffsetX", "iconOffsetY"]],
     ["logo", ["logoMode", "logoLibrary", "logoImage", "logoSize", "logoPosition", "logoOffsetX", "logoOffsetY"]],
     ["decoration", ["decorationMode", "decorationImage", "decorationSize", "decorationPosition", "decorationOffsetX", "decorationOffsetY"]],
     ["text", ["fontFamily", "customFont", "fontWeight", "text", "titleSize", "textAlign", "titleCase", "showDescription", "mutedText", "detailSize", "descriptionLines"]],
@@ -58,7 +58,14 @@
         dependencies: [parent],
       };
     };
-    state(["iconSize", "iconRadius", "iconOffsetX", "iconOffsetY", "achievementImage"], values.iconPosition !== "hidden", "iconPosition");
+    const iconVisible = values.iconPosition !== "hidden";
+    const imageSource = values.imageSource || (values.achievementImage ? "custom" : "original");
+    state(["imageSource", "iconSize", "iconRadius", "iconOffsetX", "iconOffsetY"], iconVisible, "iconPosition");
+    state(
+      ["achievementImage"],
+      iconVisible && imageSource === "custom",
+      iconVisible ? "imageSource" : "iconPosition",
+    );
     state(["background"], style !== "inherit", "backgroundMode");
     state(["background2", "gradientAngle"], ["gradient", "image", "gamecover"].includes(style), "backgroundMode");
     state(["backgroundBlur", "backgroundCoverTransparency"], ["image", "gamecover"].includes(style), "backgroundMode");

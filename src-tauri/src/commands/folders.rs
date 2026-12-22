@@ -698,26 +698,56 @@ fn scan_and_seed_folder_configs(
     (created, skipped, seeded_names)
 }
 
+fn steam_icon_candidate_urls(url: &str) -> Vec<String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![trimmed.to_string()];
+    let suffix = trimmed
+        .split("/community_assets/images/apps/")
+        .nth(1)
+        .or_else(|| trimmed.split("/steamcommunity/public/images/apps/").nth(1));
+    if let Some(rest) = suffix {
+        for base in [
+            "https://shared.fastly.steamstatic.com/community_assets/images/apps/",
+            "https://shared.akamai.steamstatic.com/community_assets/images/apps/",
+            "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/",
+        ] {
+            let candidate = format!("{base}{rest}");
+            if !out.iter().any(|existing| existing == &candidate) {
+                out.push(candidate);
+            }
+        }
+    }
+    out
+}
+
 async fn download_steam_icon_if_missing(client: &Client, url: &str, dest: &Path) -> bool {
     if dest.is_file() && fs::metadata(dest).is_ok_and(|m| m.len() > 0) {
         return true;
     }
-    let Ok(res) = client.get(url).send().await else {
-        return false;
-    };
-    if !res.status().is_success() {
-        return false;
+    for candidate in steam_icon_candidate_urls(url) {
+        let Ok(res) = client.get(&candidate).send().await else {
+            continue;
+        };
+        if !res.status().is_success() {
+            continue;
+        }
+        let Ok(bytes) = res.bytes().await else {
+            continue;
+        };
+        if bytes.is_empty() {
+            continue;
+        }
+        if let Some(parent) = dest.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if fs::write(dest, &bytes).is_ok() {
+            return true;
+        }
     }
-    let Ok(bytes) = res.bytes().await else {
-        return false;
-    };
-    if bytes.is_empty() {
-        return false;
-    }
-    if let Some(parent) = dest.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    fs::write(dest, &bytes).is_ok()
+    false
 }
 
 fn is_emulator_steam_settings_dir(dir: &Path, expected_appid: &str) -> bool {
@@ -999,7 +1029,7 @@ pub async fn fetch_and_write_steam_schema_with_langs(
         if !icon_file.is_empty() && !icon_file.contains('/') && !icon_file.contains('\\') {
             icon_rel = format!("img/{icon_file}");
             let dest = img_dir.join(&icon_file);
-            let u = format!("https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/{id}/{icon_file}");
+            let u = format!("https://shared.fastly.steamstatic.com/community_assets/images/apps/{id}/{icon_file}");
             deferred_icons.push((u, dest));
         }
 
@@ -1007,7 +1037,7 @@ pub async fn fetch_and_write_steam_schema_with_langs(
         if !icon_gray_file.is_empty() && !icon_gray_file.contains('/') && !icon_gray_file.contains('\\') {
             gray_rel = format!("img/{icon_gray_file}");
             let dest = img_dir.join(&icon_gray_file);
-            let u = format!("https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/{id}/{icon_gray_file}");
+            let u = format!("https://shared.fastly.steamstatic.com/community_assets/images/apps/{id}/{icon_gray_file}");
             deferred_icons.push((u, dest));
         }
 
@@ -1156,7 +1186,7 @@ pub async fn ensure_steam_schemas_for_configs(
                     }
                     let dest = effective_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
                     if !dest.is_file() || fs::metadata(&dest).is_ok_and(|m| m.len() == 0) {
-                        let url = format!("https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/{appid}/{file_name}");
+                        let url = format!("https://shared.fastly.steamstatic.com/community_assets/images/apps/{appid}/{file_name}");
                         deferred_icons.push((url, dest));
                     }
                 }
@@ -1604,5 +1634,17 @@ mod tests {
         let seeded = super::seed_steam_settings_achievements_if_missing(&cfg, "2358720", &schema_dir);
         assert_eq!(seeded, 1);
         assert!(steam_settings.join("achievements.json").is_file());
+    }
+
+    #[test]
+    fn test_steam_icon_candidate_urls_fallbacks() {
+        let legacy = "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/4115450/abc.jpg";
+        let cands = super::steam_icon_candidate_urls(legacy);
+        assert_eq!(cands[0], legacy);
+        assert!(cands.iter().any(|u| u == "https://shared.fastly.steamstatic.com/community_assets/images/apps/4115450/abc.jpg"));
+        assert!(cands.iter().any(|u| u == "https://shared.akamai.steamstatic.com/community_assets/images/apps/4115450/abc.jpg"));
+
+        let epic = "https://cdn1.epicgames.com/item/foo/icon.png";
+        assert_eq!(super::steam_icon_candidate_urls(epic), vec![epic.to_string()]);
     }
 }
