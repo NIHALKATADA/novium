@@ -94,11 +94,22 @@ The compiled Windows executable is output to `src-tauri\target\release\novium.ex
 
 ### Security & Data Protection
 
-- **Encrypted Credentials at Rest:** Epic Games, Steam Cloud, RetroAchievements, and Xbox authentication data is encrypted with Windows DPAPI (per-user scope). Legacy encrypted and plaintext auth files are still read for seamless migration and re-encrypted on the next save.
+- **Encrypted Credentials at Rest:** Epic Games, Steam Cloud, RetroAchievements, and Xbox authentication data is encrypted with Windows DPAPI (per-user scope). The Steam Web API key in preferences is encrypted with the same DPAPI envelope. Legacy encrypted and plaintext auth files/keys are still read for seamless migration and re-encrypted on the next save.
+- **Redacted Logs:** App and UI logs automatically mask token-like values (`Authorization`, `Cookie`, `access_token`, `webApiKey`, `steamApiKey`, RetroAchievements `y=` query keys, etc.).
 - **Hardened Archive Extraction:** SAN preset archives and profile backups validate entry paths against traversal/absolute paths, reserved Windows names, and enforce entry-count and expanded-size limits.
 - **Restricted Auth Popups:** Storefront sign-in windows only allow `https` navigation and new windows.
 - **Safe Game Launching:** `.lnk`, `.bat`, and `.cmd` launch targets reject `cmd.exe` metacharacters to prevent shell command injection.
 - **Strict Content Security Policy:** Remote/untrusted script sources are disallowed while preserving bundled inline preset rendering and local `achmedia` asset loading.
+
+### Prior Art & References
+
+Novium builds on ideas and security practices proven by other open-source game-library tools:
+
+- **[Ludusavi](https://github.com/mtkennerly/ludusavi)** — Rust save-backup engine and manifest format; reference for safe save/backup path handling and restore flows.
+- **[Playnite](https://github.com/JosefNemec/Playnite)** — multi-storefront library management; reference for Windows DPAPI credential protection in desktop game launchers.
+- **[Heroic Games Launcher](https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher)** — storefront login and launcher integration; reference for restricting auth window navigation and redacting secrets from logged commands/output.
+- **[Achievement Watcher](https://github.com/xan105/Achievement-Watcher)** and **[Achievement Watcher Next](https://github.com/Shirowwww/Achievement-Watcher-Next)** — achievement file parsing, local-first library tracking, cached/encrypted sessions, and notification presets.
+- **[Achievements](https://github.com/PSerban93/Achievements)** — predecessor project and inspiration for Novium's feature set.
 
 ---
 

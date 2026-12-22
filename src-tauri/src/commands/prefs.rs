@@ -1,12 +1,56 @@
 use std::path::Path;
 use std::sync::Mutex;
 
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
 use serde_json::{json, Map, Value};
 use tauri::State;
 
 use crate::app_state::AppState;
 use crate::commands::{atomic_write_json, merge_json_objects_recursive, read_json_safe};
 use crate::paths::AppPaths;
+
+const ENCRYPTED_PREF_SECRET_PREFIX: &str = "dpapi:v2:";
+
+fn encrypt_pref_secret(plain: &str) -> Result<String, String> {
+    let secret = crate::commands::epic::token_secret();
+    let encrypted = crate::commands::epic::encrypt_tokens(&json!(plain), &secret)?;
+    Ok(format!("{ENCRYPTED_PREF_SECRET_PREFIX}{}", B64.encode(encrypted)))
+}
+
+fn decrypt_pref_secret(stored: &str) -> Option<String> {
+    let encoded = stored.strip_prefix(ENCRYPTED_PREF_SECRET_PREFIX)?;
+    let raw = B64.decode(encoded).ok()?;
+    let secret = crate::commands::epic::token_secret();
+    match crate::commands::epic::decrypt_tokens(&raw, &secret).ok()? {
+        Value::String(plain) => Some(plain),
+        _ => None,
+    }
+}
+
+fn decrypt_preferences_from_disk(mut prefs: Value) -> Value {
+    if let Some(map) = prefs.as_object_mut() {
+        if let Some(Value::String(stored)) = map.get("steamApiKey") {
+            if let Some(plain) = decrypt_pref_secret(stored) {
+                map.insert("steamApiKey".to_string(), Value::String(plain));
+            }
+        }
+    }
+    prefs
+}
+
+fn encrypt_preferences_for_disk(prefs: &Value) -> Result<Value, String> {
+    let mut out = prefs.clone();
+    if let Some(map) = out.as_object_mut() {
+        if let Some(Value::String(plain)) = map.get("steamApiKey").cloned() {
+            if !plain.trim().is_empty() && !plain.starts_with(ENCRYPTED_PREF_SECRET_PREFIX) {
+                let encrypted = encrypt_pref_secret(&plain)?;
+                map.insert("steamApiKey".to_string(), Value::String(encrypted));
+            }
+        }
+    }
+    Ok(out)
+}
 
 pub fn default_preferences() -> Value {
     let mut map = Map::new();
@@ -155,7 +199,7 @@ pub fn load_or_init_prefs(paths: &AppPaths) -> Value {
         }
     }
 
-    base
+    decrypt_preferences_from_disk(base)
 }
 
 pub fn load_or_init_ui_state(paths: &AppPaths, prefs: &Value) -> Value {
@@ -216,6 +260,7 @@ fn persist_state_update(
     default_base: fn() -> Value,
     lock_label: &str,
     err_msg: &str,
+    encrypt_secrets: bool,
 ) -> Result<Value, String> {
     let _write_guard = write_lock
         .lock()
@@ -229,7 +274,12 @@ fn persist_state_update(
     };
 
     let candidate = stage_merged_object(&snapshot, patch, skip_keys, default_base, err_msg)?;
-    atomic_write_json(write_path, &candidate).map_err(|e| e.to_string())?;
+    let disk_candidate = if encrypt_secrets {
+        encrypt_preferences_for_disk(&candidate)?
+    } else {
+        candidate.clone()
+    };
+    atomic_write_json(write_path, &disk_candidate).map_err(|e| e.to_string())?;
 
     {
         let mut guard = cache
@@ -254,7 +304,8 @@ pub fn apply_preferences_update(
         default_preferences,
         "preferences patch must be a JSON object",
     )?;
-    atomic_write_json(write_path, &candidate).map_err(|e| e.to_string())?;
+    let disk_candidate = encrypt_preferences_for_disk(&candidate)?;
+    atomic_write_json(write_path, &disk_candidate).map_err(|e| e.to_string())?;
     *prefs = candidate;
     Ok(sanitize_preferences_for_renderer(prefs))
 }
@@ -377,6 +428,7 @@ pub fn preferences_update(
         default_preferences,
         "preferences state",
         "preferences patch must be a JSON object",
+        true,
     )?;
     if let Some(obj) = patch.as_object() {
         if obj.keys().any(|k| k.starts_with("overlayController")) {
@@ -400,6 +452,7 @@ pub fn save_dashboard_ui_state(patch: Value, state: State<'_, AppState>) -> Resu
         empty_object,
         "UI state",
         "dashboard UI state patch must be a JSON object",
+        false,
     )
 }
 
@@ -491,12 +544,33 @@ mod tests {
         let disk: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&paths.preferences_write_path).unwrap())
                 .unwrap();
-        assert_eq!(disk["steamApiKey"], "SECRET1234");
+        let stored_key = disk["steamApiKey"].as_str().unwrap_or("");
+        assert!(stored_key.starts_with(ENCRYPTED_PREF_SECRET_PREFIX));
+        assert!(!stored_key.contains("SECRET1234"));
         assert_eq!(disk["appTheme"], "oled");
+
+        let reloaded = load_or_init_prefs(&paths);
+        assert_eq!(reloaded["steamApiKey"], "SECRET1234");
+        assert_eq!(reloaded["appTheme"], "oled");
 
         assert!(sanitized.get("steamApiKey").is_none());
         assert_eq!(sanitized["steamApiKeyMasked"], "****1234");
         assert_eq!(sanitized["appTheme"], "oled");
+    }
+
+    #[test]
+    fn test_legacy_plaintext_steam_api_key_loads() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let roaming = tmp.path().join("roaming");
+        let paths = resolve_app_paths(PathBuf::from(r"C:\app\resources"), roaming, false);
+        fs::create_dir_all(&paths.write_user_data_dir).unwrap();
+        fs::write(
+            &paths.preferences_write_path,
+            r#"{"steamApiKey":"LEGACYKEY99","appTheme":"dracula"}"#,
+        )
+        .unwrap();
+        let prefs = load_or_init_prefs(&paths);
+        assert_eq!(prefs["steamApiKey"], "LEGACYKEY99");
     }
 
     #[test]
@@ -580,6 +654,7 @@ mod tests {
             default_preferences,
             "preferences state",
             "preferences patch must be a JSON object",
+            true,
         )
         .expect_err("persisted update to blocked path should fail");
         assert!(!state_err.is_empty());

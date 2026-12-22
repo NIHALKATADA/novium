@@ -18,6 +18,140 @@ const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_REG_VALUE: &str = "Achievements";
 const GAME_WATCHER_REG_VALUE: &str = "NoviumGameWatcher";
 
+fn starts_with_ascii_ci(s: &str, at: usize, needle: &str) -> bool {
+    let bytes = s.as_bytes();
+    let end = at + needle.len();
+    end <= bytes.len() && s[at..end].eq_ignore_ascii_case(needle)
+}
+
+fn is_log_value_delimiter(b: u8) -> bool {
+    matches!(
+        b,
+        b'&' | b' ' | b'\t' | b'\r' | b'\n' | b',' | b';' | b'"' | b'\'' | b'}' | b']' | b')'
+    )
+}
+
+/// Redacts credentials and tokens that may appear in URLs, JSON payloads,
+/// headers, or error messages before they are written to `app.log`.
+pub fn redact_log_secrets(msg: &str) -> String {
+    const KEYS: &[&str] = &[
+        "authorization",
+        "set-cookie",
+        "access_token",
+        "refresh_token",
+        "steamloginsecure",
+        "xststoken",
+        "webapikey",
+        "steamapikey",
+        "api_key",
+        "apikey",
+        "password",
+        "cookie",
+        "token",
+        "code",
+        "key",
+        "y",
+    ];
+    let bytes = msg.as_bytes();
+    let mut out = String::with_capacity(msg.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // Redact "Bearer <token>" / "Basic <token>" credentials.
+        if starts_with_ascii_ci(msg, i, "bearer ") || starts_with_ascii_ci(msg, i, "basic ") {
+            let prefix_len = 7;
+            out.push_str(&msg[i..i + prefix_len]);
+            let mut j = i + prefix_len;
+            while j < bytes.len() && bytes[j] == b' ' {
+                out.push(' ');
+                j += 1;
+            }
+            let start = j;
+            while j < bytes.len() && !is_log_value_delimiter(bytes[j]) {
+                j += 1;
+            }
+            if j > start {
+                out.push_str("<redacted>");
+            }
+            i = j;
+            continue;
+        }
+
+        if i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_' || bytes[i - 1] == b'-') {
+            let mut matched: Option<(&str, usize)> = None;
+            for key in KEYS {
+                if !starts_with_ascii_ci(msg, i, key) {
+                    continue;
+                }
+                let key_end = i + key.len();
+                if key_end < bytes.len()
+                    && (bytes[key_end].is_ascii_alphanumeric()
+                        || bytes[key_end] == b'_'
+                        || bytes[key_end] == b'-')
+                {
+                    continue;
+                }
+                if *key == "y" && (i == 0 || !matches!(bytes[i - 1], b'?' | b'&')) {
+                    continue;
+                }
+                let mut j = key_end;
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'"' | b'\'') {
+                    j += 1;
+                }
+                if j < bytes.len() && matches!(bytes[j], b'=' | b':') {
+                    matched = Some((key, j));
+                    break;
+                }
+            }
+            if let Some((key, sep_idx)) = matched {
+                out.push_str(&msg[i..=sep_idx]);
+                let mut j = sep_idx + 1;
+                while j < bytes.len() && bytes[j] == b' ' {
+                    out.push(' ');
+                    j += 1;
+                }
+                let quote = if j < bytes.len() && matches!(bytes[j], b'"' | b'\'') {
+                    let q = bytes[j];
+                    out.push(q as char);
+                    j += 1;
+                    Some(q)
+                } else {
+                    None
+                };
+                let redact_to_eol = matches!(
+                    key.to_ascii_lowercase().as_str(),
+                    "authorization" | "cookie" | "set-cookie"
+                );
+                let start = j;
+                while j < bytes.len() {
+                    let b = bytes[j];
+                    if redact_to_eol {
+                        if b == b'\r' || b == b'\n' {
+                            break;
+                        }
+                    } else if let Some(q) = quote {
+                        if b == q || b == b'\r' || b == b'\n' {
+                            break;
+                        }
+                    } else if is_log_value_delimiter(b) {
+                        break;
+                    }
+                    j += 1;
+                }
+                if j > start {
+                    out.push_str("<redacted>");
+                }
+                i = j;
+                continue;
+            }
+        }
+
+        let ch = msg[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 pub fn append_app_log(logs_dir: &Path, level: &str, msg: &str) {
     let _ = fs::create_dir_all(logs_dir);
     let path = logs_dir.join("app.log");
@@ -40,6 +174,7 @@ pub fn append_app_log(logs_dir: &Path, level: &str, msg: &str) {
         .chars()
         .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
         .collect();
+    let clean_msg = redact_log_secrets(&clean_msg);
     let line = format!("[{ts}] [{clean_level}] {clean_msg}\n");
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = f.write_all(line.as_bytes());
@@ -580,4 +715,40 @@ pub fn app_update_install() -> Value {
         "success": false,
         "error": "Upstream auto-update is disabled in Novium.",
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact_log_secrets;
+
+    #[test]
+    fn redacts_retroachievements_api_key_from_url() {
+        let msg = "GET https://retroachievements.org/API/API_GetUserProfile.php?u=alice&y=SECRETKEY123";
+        let out = redact_log_secrets(msg);
+        assert!(!out.contains("SECRETKEY123"));
+        assert!(out.contains("u=alice"));
+        assert!(out.contains("y=<redacted>"));
+    }
+
+    #[test]
+    fn redacts_json_and_header_secrets() {
+        let out = redact_log_secrets(r#"{"access_token":"abc123","steamApiKey":"steamsecret","x":1}"#);
+        assert!(!out.contains("abc123"));
+        assert!(!out.contains("steamsecret"));
+        assert!(out.contains(r#""x":1"#));
+
+        let bearer = redact_log_secrets("Authorization: Bearer tok.abc.def");
+        assert!(!bearer.contains("tok.abc.def"));
+        assert!(bearer.contains("Authorization: <redacted>"));
+
+        let cookie = redact_log_secrets("Cookie: steamLoginSecure=7656119%7C%7Cabc; other=1");
+        assert!(!cookie.contains("steamLoginSecure"));
+        assert!(!cookie.contains("abc"));
+    }
+
+    #[test]
+    fn preserves_ordinary_log_text() {
+        let msg = "Loaded 12 games from Steam library";
+        assert_eq!(redact_log_secrets(msg), msg);
+    }
 }
