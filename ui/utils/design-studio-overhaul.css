@@ -21,10 +21,33 @@
   --ds-font-ui: "Segoe UI Variable Text", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   --ds-font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --ds-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ds-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
   --ds-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --ds-dur-freq: 140ms;
   --ds-dur-ui: 180ms;
   --ds-dur-overlay: 220ms;
+  --ds-transition-card:
+    opacity var(--ds-dur-ui) var(--ds-ease-out),
+    transform var(--ds-dur-ui) var(--ds-ease-out),
+    border-color var(--ds-dur-ui) var(--ds-ease-out);
+  --ds-transition-color:
+    color var(--ds-dur-ui) var(--ds-ease-out),
+    background-color var(--ds-dur-ui) var(--ds-ease-out),
+    border-color var(--ds-dur-ui) var(--ds-ease-out),
+    opacity var(--ds-dur-ui) var(--ds-ease-out);
+  --ds-transition-color-fast:
+    color var(--ds-dur-freq) ease,
+    background-color var(--ds-dur-freq) ease,
+    border-color var(--ds-dur-freq) ease,
+    opacity var(--ds-dur-freq) ease;
+
+  --ds-shadow-card: var(--app-shadow-control, 0 4px 12px rgba(0, 0, 0, 0.24));
+  --ds-shadow-card-hover: 0 8px 18px rgba(0, 0, 0, 0.28);
+  --ds-shadow-popover: 0 10px 24px rgba(0, 0, 0, 0.45);
+  --ds-shadow-item-hover: 0 6px 14px rgba(0, 0, 0, 0.22);
+  --ds-shadow-cover: 0 12px 28px rgba(0, 0, 0, 0.48);
+  --ds-shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.56);
+  --ds-shadow-thumb: 0 1px 4px rgba(0, 0, 0, 0.45);
 
   --ds-accent: var(--app-accent, #bd93f9);
   --ds-accent-2: var(--app-accent-2, #8be9fd);
@@ -42,11 +65,27 @@
   --ds-surface-popover: color-mix(in oklab, var(--app-panel-bg) 97%, transparent);
   --ds-surface-pill: color-mix(in oklab, var(--app-panel-bg-strong) 92%, transparent);
 
+  /* Semantic text roles (derived from theme neutrals, OKLCH-mixed) */
+  --ds-text-primary: var(--app-text);
+  --ds-text-secondary: color-mix(in oklab, var(--app-text) 82%, var(--app-muted));
+  --ds-text-muted: var(--app-muted);
+  --ds-on-accent: var(--app-on-accent, #f8f8f2);
+  /* Interaction surfaces — soft accent tints instead of harsh rings */
+  --ds-hover-surface: color-mix(in oklab, var(--ds-accent) 6%, transparent);
+  --ds-hover-surface-strong: color-mix(in oklab, var(--ds-accent) 11%, transparent);
+  --ds-active-surface: color-mix(in oklab, var(--ds-accent) 14%, transparent);
+
   --ds-z-header: 40;
   --ds-z-popover: 80;
   --ds-z-backdrop: 150;
   --ds-z-spotlight: 160;
   --ds-z-toast: 950;
+  --ds-z-toast-floating: 200002;
+
+  --ds-toast-success: var(--app-success, #4caf50);
+  --ds-toast-info: var(--app-accent-2, #2196f3);
+  --ds-toast-warn: var(--app-warning, #ff9800);
+  --ds-toast-error: var(--app-danger, #f44336);
 }
 
 @supports (animation-timing-function: linear(0, 1)) {
@@ -103,6 +142,8 @@
 :root[data-theme="metro"],
 :root[data-theme="aero"] {
   --ds-on-success: #ffffff;
+  --ds-shadow-card-hover: 0 6px 14px rgba(15, 23, 42, 0.12);
+  --ds-shadow-item-hover: 0 4px 10px rgba(15, 23, 42, 0.1);
 }
 
 /* ---------- 1. Base Typography, Scrollbars & Clean Keyboard Focus ---------- */
@@ -1044,6 +1085,15 @@ body {
   contain-intrinsic-size: auto 260px 146px;
 }
 
+.dashboard-home-sections:not([data-section-format="strip"]) .dashboard-shelf-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 168px 252px;
+}
+
+#dashboardPanel[data-card-layout="landscape"] .dashboard-home-sections:not([data-section-format="strip"]) .dashboard-shelf-card {
+  contain-intrinsic-size: auto 260px 146px;
+}
+
 #dashboardPanel .dash-card {
   --card-r: var(--app-radius-lg, 10px);
   position: relative;
@@ -1053,13 +1103,10 @@ body {
   background: color-mix(in oklab, var(--app-card-bg) 94%, transparent) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  box-shadow: var(--app-shadow-control, 0 4px 12px rgba(0, 0, 0, 0.24));
+  box-shadow: var(--ds-shadow-card);
   contain: layout style !important;
   opacity: 1;
-  transition:
-    opacity var(--ds-dur-ui) var(--ds-ease-out),
-    transform var(--ds-dur-ui) var(--ds-ease-out),
-    border-color var(--ds-dur-ui) var(--ds-ease-out);
+  transition: var(--ds-transition-card);
 }
 
 #dashboardPanel .dash-card::after {
@@ -1067,7 +1114,7 @@ body {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.42), 0 0 0 1px var(--ds-accent-border);
+  box-shadow: var(--ds-shadow-card-hover);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--ds-dur-ui) var(--ds-ease-out);
@@ -1109,13 +1156,13 @@ body {
 
 @media (hover: hover) {
   #dashboardPanel .dash-card:not(.dash-card-3d-hover):hover {
-    transform: translate3d(0, -5px, 0);
+    transform: translate3d(0, -2px, 0);
     outline: none !important;
-    border-color: var(--ds-accent-border) !important;
+    border-color: color-mix(in oklab, var(--ds-accent) 32%, transparent) !important;
   }
 
   #dashboardPanel .dash-card:hover .dash-thumb {
-    transform: scale(1.048);
+    transform: scale(1.02);
   }
 }
 
@@ -1177,7 +1224,14 @@ body {
 }
 
 #dashboardPanel .dash-card:hover .dash-name {
-  background: color-mix(in oklab, var(--app-hover-bg) 82%, var(--app-card-bg)) !important;
+  background: color-mix(in oklab, var(--app-card-bg) 96%, var(--ds-accent) 4%) !important;
+}
+
+#dashboardPanel .dash-card:hover .dash-title-text {
+  background-image: linear-gradient(var(--ds-accent), var(--ds-accent));
+  background-repeat: no-repeat;
+  background-position: 0 100%;
+  background-size: 100% 2px;
 }
 
 .dash-title-text {
@@ -1368,7 +1422,7 @@ body {
   border-radius: var(--app-radius-panel, 16px);
   background: var(--ds-surface-popover);
   border: 1px solid var(--ds-border-hairline);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--ds-shadow-popover);
   contain: layout style paint;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
@@ -1402,7 +1456,7 @@ body {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.36);
+  box-shadow: var(--ds-shadow-item-hover);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--ds-dur-freq) var(--ds-ease-out);
@@ -1412,7 +1466,14 @@ body {
   box-shadow: none;
 }
 
-.ds-search-item:hover:not(:disabled),
+.ds-search-item:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: color-mix(in oklab, var(--ds-accent) 42%, transparent);
+  background: var(--ds-hover-surface);
+  outline: none;
+  box-shadow: none;
+}
+
 .ds-search-item[aria-selected="true"],
 .ds-search-item:focus-visible {
   transform: translateY(-2px);
@@ -1700,7 +1761,7 @@ body {
   width: 92px !important;
   height: 126px !important;
   border-radius: var(--app-radius-lg, 10px) !important;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48) !important;
+  box-shadow: var(--ds-shadow-cover) !important;
   border: 1px solid var(--ds-border-hairline) !important;
 }
 
@@ -2176,7 +2237,7 @@ dialog.ds-saves-dialog {
   border: 1px solid var(--ds-border-hairline);
   background: var(--app-panel-bg-strong);
   color: var(--app-text);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
+  box-shadow: var(--ds-shadow-dialog);
 }
 
 dialog.ds-saves-dialog:modal {
@@ -2187,7 +2248,13 @@ dialog.ds-saves-dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
   background: rgba(0, 0, 0, 0.58);
+  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
+}
+
+:root[data-hardware-acceleration="off"] dialog.ds-saves-dialog::backdrop {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .ds-saves-dialog-header {
@@ -2651,25 +2718,124 @@ dialog.ds-saves-dialog::backdrop {
 }
 
 /* Upgraded Toast Pill Notification */
+.ds-toast-region {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  z-index: var(--ds-z-toast-floating, 200002);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
 .ds-toast-pill {
-  top: auto !important;
-  bottom: 20px !important;
-  width: max-content !important;
-  max-width: min(560px, calc(100vw - 32px)) !important;
-  white-space: normal !important;
-  text-align: center;
+  --ds-toast-accent: var(--ds-accent);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 10px 10px 10px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in oklab, var(--ds-toast-accent) 36%, var(--ds-border-hairline));
+  background: color-mix(in oklab, var(--ds-surface-popover) 96%, var(--ds-toast-accent) 4%);
+  color: var(--app-text);
+  box-shadow: var(--ds-shadow-popover, 0 10px 24px rgba(0, 0, 0, 0.45));
+  font-family: var(--ds-font-ui);
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1.35;
-  overflow: hidden !important;
-  padding: 10px 16px !important;
-  border-radius: 12px !important;
-  background: var(--ds-surface-popover) !important;
-  color: var(--app-text) !important;
-  border: 1px solid color-mix(in oklab, var(--ds-toast-accent, var(--ds-accent)) 36%, var(--ds-border-hairline)) !important;
-  box-shadow: var(--app-shadow-modal, 0 16px 38px rgba(0, 0, 0, 0.48)) !important;
-  font-family: var(--ds-font-ui) !important;
-  font-size: 13px !important;
-  font-weight: 500 !important;
-  animation: dsPopoverDown 280ms var(--ds-spring) both !important;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+  user-select: none;
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 280ms var(--ds-ease-out),
+    transform 680ms cubic-bezier(0.28, 1.24, 0.45, 1);
+}
+
+.ds-toast-pill.is-success { --ds-toast-accent: var(--ds-toast-success); }
+.ds-toast-pill.is-info { --ds-toast-accent: var(--ds-toast-info); }
+.ds-toast-pill.is-warn { --ds-toast-accent: var(--ds-toast-warn); }
+.ds-toast-pill.is-error { --ds-toast-accent: var(--ds-toast-error); }
+
+.ds-toast-pill.is-entering {
+  opacity: 0;
+  transform: translateY(calc(100% + 28px));
+}
+
+.ds-toast-pill.is-leaving {
+  opacity: 0;
+  transform: translateY(calc(100% + 24px));
+  transition:
+    opacity 220ms ease-in,
+    transform 320ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.ds-toast-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--ds-toast-accent) 18%, transparent);
+  color: var(--ds-toast-accent);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ds-toast-message {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ds-toast-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--app-muted);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color var(--ds-dur-freq) ease,
+    background-color var(--ds-dur-freq) ease;
+}
+
+.ds-toast-dismiss:hover {
+  background: color-mix(in oklab, var(--ds-toast-accent) 14%, transparent);
+  color: var(--app-text);
+}
+
+.ds-toast-dismiss:focus-visible {
+  outline: 2px solid var(--ds-toast-accent);
+  outline-offset: 2px;
+}
+
+.ds-toast-pill[data-paused="true"] .ds-toast-icon {
+  opacity: 0.72;
 }
 
 /* ---------- 12. High-End Settings Shell, Sliding Rail & UX Controls ---------- */
@@ -2881,8 +3047,8 @@ dialog.ds-saves-dialog::backdrop {
   color: var(--ds-accent);
 }
 
-#notificationTab.ds-san-mode .ds-notif-classic-row,
-#notificationTab:not(.ds-san-mode) .ds-notif-san-row {
+#settingsMenu #notificationTab.ds-san-mode .settings-control.ds-notif-classic-row,
+#settingsMenu #notificationTab:not(.ds-san-mode) .settings-control.ds-notif-san-row {
   display: none !important;
 }
 
@@ -3108,12 +3274,63 @@ dialog.ds-saves-dialog::backdrop {
   font-weight: 600;
 }
 
+.ds-studio-profile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--ds-border-hairline);
+  background: color-mix(in oklab, var(--app-card-bg, #121218) 84%, transparent);
+}
+
+.ds-studio-profile-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ds-text-secondary, var(--app-text-muted));
+  letter-spacing: 0.01em;
+}
+
+.ds-studio-profile-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ds-studio-profile-pill {
+  min-height: 30px;
+  padding: 5px 12px;
+  border-radius: var(--app-radius-pill, 999px);
+  border: 1px solid var(--ds-border-hairline);
+  background: color-mix(in oklab, var(--app-surface-2, #18181f) 78%, transparent);
+  color: var(--app-text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.ds-studio-profile-pill:hover:not(:disabled) {
+  color: var(--app-text);
+  border-color: var(--ds-accent-border);
+}
+
+.ds-studio-profile-pill.is-active {
+  background: var(--ds-accent-soft);
+  border-color: var(--ds-accent);
+  color: var(--app-text);
+}
+
 .ds-seg-hidden {
   display: none !important;
 }
 
 .settings-tabs-content.settings-search-active .ds-segmented-bar,
-.settings-tabs-content.settings-search-active .ds-emulator-chips {
+.settings-tabs-content.settings-search-active .ds-emulator-chips,
+.settings-tabs-content.settings-search-active .ds-studio-profile-bar {
   display: none !important;
 }
 
@@ -3497,6 +3714,146 @@ dialog.ds-saves-dialog::backdrop {
   min-width: 0;
 }
 
+/* ---------- Phase 3: OKLCH accent preset chips ---------- */
+#settingsMenu .palette-presets-group {
+  border: 1px solid var(--ds-border-hairline);
+  border-radius: var(--app-radius-md);
+  padding: 10px;
+  margin: 0;
+}
+#settingsMenu .palette-presets-group legend {
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--settings-muted-text, var(--app-muted));
+}
+.theme-palette-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+#settingsMenu .theme-palette-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px;
+  margin: 0;
+  text-align: left;
+  background: var(--ds-surface-recessed);
+  color: var(--app-text);
+  border: 1px solid var(--ds-border-hairline);
+  border-radius: var(--app-radius-md);
+  box-shadow: none;
+  cursor: pointer;
+  transition: border-color var(--ds-dur-freq) ease, transform var(--ds-dur-freq) ease;
+}
+#settingsMenu .theme-palette-preset:hover:not(:disabled),
+#settingsMenu .theme-palette-preset:focus-visible {
+  border-color: var(--ds-accent-border);
+  transform: translateY(-1px);
+}
+#settingsMenu .theme-palette-preset:focus-visible {
+  outline: 2px solid var(--ds-accent);
+  outline-offset: 1px;
+}
+#settingsMenu .theme-palette-preset:active:not(:disabled) {
+  transform: translateY(0);
+}
+.theme-palette-preset-swatch {
+  display: flex;
+  width: 100%;
+  height: 16px;
+  border-radius: var(--app-radius-sm);
+  overflow: hidden;
+}
+.theme-palette-preset-swatch > i {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.theme-palette-preset-name {
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- Phase 3: live WCAG contrast panel ---------- */
+#settingsMenu .theme-contrast-group {
+  border: 1px solid var(--ds-border-hairline);
+  border-radius: var(--app-radius-md);
+  padding: 10px;
+  margin: 0;
+}
+#settingsMenu .theme-contrast-group legend {
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--settings-muted-text, var(--app-muted));
+}
+.theme-contrast-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 6px 14px;
+}
+.theme-contrast-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+.theme-contrast-swatches {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+.theme-contrast-swatches > i {
+  width: 18px;
+  height: 12px;
+  border: 1px solid var(--ds-border-hairline);
+  border-radius: var(--app-radius-sm);
+}
+.theme-contrast-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--app-text);
+}
+.theme-contrast-ratio {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--app-muted);
+}
+.theme-contrast-badge {
+  flex: 0 0 auto;
+  min-width: 56px;
+  padding: 2px 6px;
+  border-radius: var(--app-radius-pill);
+  font-size: 9px;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.02em;
+}
+.theme-contrast-pass {
+  background: color-mix(in oklab, var(--app-success, #50fa7b) 18%, transparent);
+  color: var(--app-success, #50fa7b);
+}
+.theme-contrast-warn {
+  background: color-mix(in oklab, var(--app-warning, #ffb86c) 18%, transparent);
+  color: var(--app-warning, #ffb86c);
+}
+.theme-contrast-fail {
+  background: color-mix(in oklab, var(--app-danger, #ff5555) 18%, transparent);
+  color: var(--app-danger, #ff5555);
+}
+.theme-contrast-na {
+  background: color-mix(in oklab, var(--app-muted) 14%, transparent);
+  color: var(--app-muted);
+}
+
 #settingsMenu select {
   min-height: 34px;
   padding: 6px 28px 6px 10px;
@@ -3558,7 +3915,7 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: 50%;
   background: var(--ds-accent);
   border: 2px solid var(--app-bg, #0b0e14);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--ds-shadow-thumb);
   transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -3945,6 +4302,12 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   .ds-toast-pill {
     animation: none !important;
   }
+
+  .ds-toast-pill,
+  .ds-toast-pill.is-entering,
+  .ds-toast-pill.is-leaving {
+    transition: none !important;
+  }
 }
 
 /* ---------- 10. Keyframes & Comprehensive Reduced-Motion Support ---------- */
@@ -4066,7 +4429,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   #dashboardSortIcons button,
   #dashboardPlatformOptions button,
   .dash-card .dash-finish {
-    transition: color var(--ds-dur-freq) ease, background-color var(--ds-dur-freq) ease, border-color var(--ds-dur-freq) ease, opacity var(--ds-dur-freq) ease !important;
+    transition: var(--ds-transition-color-fast) !important;
     transform: none !important;
   }
 
@@ -4312,4 +4675,681 @@ dialog.ds-steam-cloud-dialog::backdrop {
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
+}
+
+/* ---------- 16. Portable Save Import, Quick Setup, Checklist & Tour ---------- */
+.ds-config-quickfill {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  border-radius: var(--app-radius-md, 8px);
+  background: var(--ds-hover-surface, color-mix(in oklab, var(--app-text) 5%, transparent));
+  border: 1px dashed color-mix(in oklab, var(--ds-accent) 42%, var(--ds-border-hairline));
+}
+
+.ds-config-quickfill label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ds-text-primary, var(--app-text));
+}
+
+.ds-config-quickfill input[type="text"] {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+.ds-config-quickfill.is-drag-over {
+  border-style: solid;
+  border-color: var(--ds-accent);
+  background: var(--ds-hover-surface-strong, color-mix(in oklab, var(--ds-accent) 12%, transparent));
+}
+
+.ds-config-quickfill-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ds-text-secondary, var(--app-muted));
+}
+
+.ds-ludusavi-setup-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  border-radius: var(--app-radius-md, 8px);
+  background: var(--ds-hover-surface, color-mix(in oklab, var(--ds-accent) 10%, transparent));
+  border: 1px solid color-mix(in oklab, var(--ds-accent) 34%, var(--ds-border-hairline));
+  font-size: 12.5px;
+  color: var(--ds-text-primary, var(--app-text));
+}
+
+.ds-save-import-dialog {
+  width: min(520px, 92vw);
+}
+
+.ds-save-import-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+
+.ds-save-import-summary {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--app-radius-md, 8px);
+  background: var(--ds-hover-surface, color-mix(in oklab, var(--app-text) 5%, transparent));
+  border: 1px solid var(--ds-border-hairline);
+  font-size: 12.5px;
+  color: var(--ds-text-primary, var(--app-text));
+}
+
+.ds-save-import-warning {
+  padding: 10px 12px;
+  border-radius: var(--app-radius-md, 8px);
+  border: 1px solid color-mix(in oklab, #ff9800 50%, var(--ds-border-hairline));
+  background: color-mix(in oklab, #ff9800 12%, transparent);
+  color: var(--ds-text-primary, var(--app-text));
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.ds-save-import-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ds-save-import-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ds-text-secondary, var(--app-muted));
+}
+
+.ds-save-import-dest-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ds-save-import-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: var(--app-radius-sm, 6px);
+  background: var(--ds-surface-input);
+  border: 1px solid var(--ds-border-hairline);
+  font-size: 11.5px;
+  color: var(--ds-text-primary, var(--app-text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-save-import-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--ds-text-primary, var(--app-text));
+  cursor: pointer;
+}
+
+.ds-save-import-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.ds-quick-setup-dialog {
+  width: min(680px, 94vw);
+  max-height: 88vh;
+  padding: 0;
+  border-radius: var(--app-radius-xl, 16px);
+  border: 1px solid var(--ds-border-hairline);
+  background: color-mix(in oklab, var(--app-panel-bg) 98%, transparent);
+  color: var(--ds-text-primary, var(--app-text));
+  box-shadow: var(--ds-shadow-md, 0 20px 48px rgba(0, 0, 0, 0.45));
+  overflow: hidden;
+}
+
+.ds-quick-setup-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.62);
+}
+
+.ds-quick-setup-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 12px;
+  border-bottom: 1px solid var(--ds-border-hairline);
+}
+
+.ds-quick-setup-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.ds-quick-setup-sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--ds-text-secondary, var(--app-muted));
+}
+
+.ds-qs-stepper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--ds-border-hairline);
+  background: var(--ds-hover-surface, color-mix(in oklab, var(--app-text) 4%, transparent));
+}
+
+.ds-qs-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--ds-text-muted, var(--app-muted));
+}
+
+.ds-qs-step > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--ds-border-hairline);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.ds-qs-step.is-active {
+  color: var(--ds-text-primary, var(--app-text));
+  font-weight: 600;
+}
+
+.ds-qs-step.is-active > span {
+  background: var(--ds-accent);
+  border-color: var(--ds-accent);
+  color: var(--ds-on-accent, #fff);
+}
+
+.ds-qs-step.is-done > span {
+  background: color-mix(in oklab, var(--ds-accent) 22%, transparent);
+  border-color: var(--ds-accent);
+  color: var(--ds-accent);
+}
+
+.ds-qs-body {
+  padding: 18px 20px;
+  max-height: 54vh;
+  overflow-y: auto;
+}
+
+.ds-qs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ds-qs-panel[hidden] {
+  display: none;
+}
+
+.ds-qs-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ds-qs-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  padding: 16px;
+  border-radius: var(--app-radius-lg, 12px);
+  border: 1px solid var(--ds-border-hairline);
+  background: var(--ds-hover-surface, color-mix(in oklab, var(--app-text) 5%, transparent));
+  color: var(--ds-text-primary, var(--app-text));
+  cursor: pointer;
+  transition:
+    background-color var(--ds-transition-fast, 160ms ease),
+    border-color var(--ds-transition-fast, 160ms ease);
+}
+
+.ds-qs-choice-card.is-primary {
+  border-color: color-mix(in oklab, var(--ds-accent) 45%, var(--ds-border-hairline));
+}
+
+.ds-qs-choice-card:hover {
+  background: var(--ds-hover-surface-strong, color-mix(in oklab, var(--ds-accent) 12%, transparent));
+  border-color: var(--ds-accent);
+}
+
+.ds-qs-choice-card strong {
+  font-size: 14px;
+}
+
+.ds-qs-choice-card span {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ds-text-secondary, var(--app-muted));
+}
+
+.ds-qs-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ds-qs-folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px 2px;
+}
+
+.ds-qs-folder-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--app-radius-md, 8px);
+  border: 1px solid var(--ds-border-hairline);
+  background: var(--ds-hover-surface, color-mix(in oklab, var(--app-text) 4%, transparent));
+  cursor: pointer;
+}
+
+.ds-qs-folder-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ds-qs-folder-path {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-qs-folder-sub {
+  font-size: 11.5px;
+  color: var(--ds-text-secondary, var(--app-muted));
+}
+
+.ds-qs-accounts-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ds-border-hairline);
+}
+
+.ds-qs-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--ds-hover-surface, color-mix(in oklab, var(--app-text) 8%, transparent));
+  border: 1px solid var(--ds-border-hairline);
+  color: var(--ds-text-secondary, var(--app-muted));
+}
+
+.ds-qs-pill.is-ok {
+  border-color: color-mix(in oklab, #4caf50 48%, var(--ds-border-hairline));
+  color: #4caf50;
+}
+
+.ds-qs-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--app-radius-lg, 12px);
+  border: 1px solid var(--ds-border-hairline);
+  background: var(--ds-hover-surface, color-mix(in oklab, var(--app-text) 4%, transparent));
+}
+
+.ds-qs-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ds-qs-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ds-qs-preset-chip {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--ds-border-hairline);
+  background: transparent;
+  color: var(--ds-text-primary, var(--app-text));
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--ds-transition-fast, 160ms ease),
+    border-color var(--ds-transition-fast, 160ms ease);
+}
+
+.ds-qs-preset-chip.is-selected {
+  background: var(--ds-accent);
+  border-color: var(--ds-accent);
+  color: var(--ds-on-accent, #fff);
+}
+
+.ds-qs-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--ds-border-hairline);
+}
+
+.ds-qs-foot-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.ds-help-popover {
+  position: fixed;
+  inset: auto;
+  top: 40px;
+  right: 128px;
+  margin: 0;
+  box-sizing: border-box;
+  z-index: 9400;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-radius: var(--app-radius-lg, 12px);
+  border: 1px solid var(--ds-border-hairline);
+  background: color-mix(in oklab, var(--ds-surface-popover, var(--app-panel-bg)) 98%, transparent);
+  box-shadow: var(--ds-shadow-md, 0 12px 28px rgba(0, 0, 0, 0.42));
+}
+
+.ds-help-popover.hidden {
+  display: none;
+}
+
+.ds-help-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  margin: 0;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--app-radius-md, 8px);
+  background: transparent;
+  color: var(--ds-text-primary, var(--app-text));
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--ds-transition-fast, 160ms ease);
+}
+
+.ds-help-item:hover,
+.ds-help-item:focus-visible {
+  background: var(--ds-hover-surface-strong, color-mix(in oklab, var(--ds-accent) 12%, transparent));
+  border-color: color-mix(in oklab, var(--ds-accent) 32%, transparent);
+  outline: none;
+}
+
+.ds-help-item strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ds-help-item span {
+  font-size: 11.5px;
+  color: var(--ds-text-secondary, var(--app-muted));
+}
+
+.ds-quickstart-card {
+  position: fixed;
+  inset: auto 18px 18px auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  z-index: 9100;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.ds-quickstart-card.hidden {
+  display: none;
+}
+
+.ds-qs-pill-toggle {
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--ds-accent) 42%, var(--ds-border-hairline));
+  background: color-mix(in oklab, var(--ds-surface-popover, var(--app-panel-bg)) 96%, var(--ds-accent) 4%);
+  color: var(--ds-text-primary, var(--app-text));
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: var(--ds-shadow-md, 0 8px 20px rgba(0, 0, 0, 0.34));
+  cursor: pointer;
+  transition: background-color var(--ds-transition-fast, 160ms ease);
+}
+
+.ds-qs-pill-toggle:hover {
+  background: var(--ds-hover-surface-strong, color-mix(in oklab, var(--ds-accent) 16%, var(--app-panel-bg)));
+}
+
+.ds-qs-card-body {
+  box-sizing: border-box;
+  width: 300px;
+  padding: 12px 14px;
+  border-radius: var(--app-radius-lg, 12px);
+  border: 1px solid var(--ds-border-hairline);
+  background: color-mix(in oklab, var(--ds-surface-popover, var(--app-panel-bg)) 98%, transparent);
+  box-shadow: var(--ds-shadow-md, 0 12px 28px rgba(0, 0, 0, 0.42));
+}
+
+.ds-qs-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.ds-qs-dismiss {
+  margin: 0;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ds-text-muted, var(--app-muted));
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ds-qs-dismiss:hover {
+  background: var(--ds-hover-surface, color-mix(in oklab, var(--app-text) 8%, transparent));
+  color: var(--ds-text-primary, var(--app-text));
+}
+
+.ds-qs-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ds-qs-check-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  margin: 0;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--app-radius-md, 8px);
+  background: transparent;
+  color: var(--ds-text-primary, var(--app-text));
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--ds-transition-fast, 160ms ease);
+}
+
+.ds-qs-check-btn:hover {
+  background: var(--ds-hover-surface, color-mix(in oklab, var(--app-text) 6%, transparent));
+}
+
+.ds-qs-check-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid var(--ds-border-hairline);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ds-qs-check-btn.is-done {
+  color: var(--ds-text-secondary, var(--app-muted));
+}
+
+.ds-qs-check-btn.is-done .ds-qs-check-mark {
+  background: color-mix(in oklab, #4caf50 22%, transparent);
+  border-color: #4caf50;
+  color: #4caf50;
+}
+
+.ds-qs-card-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ds-border-hairline);
+}
+
+.ds-tour-overlay {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  z-index: var(--ds-z-tour, 9500);
+  background: rgba(0, 0, 0, 0.56);
+}
+
+.ds-tour-overlay.hidden {
+  display: none;
+}
+
+.ds-tour-spotlight {
+  position: fixed;
+  border-radius: 12px;
+  border: 2px solid var(--ds-accent);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  transition: opacity var(--ds-transition-fast, 180ms ease);
+}
+
+.ds-tour-spotlight.is-centered {
+  opacity: 0;
+}
+
+.ds-tour-card {
+  position: fixed;
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  padding: 16px;
+  border-radius: var(--app-radius-lg, 12px);
+  border: 1px solid color-mix(in oklab, var(--ds-accent) 44%, var(--ds-border-hairline));
+  background: color-mix(in oklab, var(--ds-surface-popover, var(--app-panel-bg)) 99%, transparent);
+  color: var(--ds-text-primary, var(--app-text));
+  box-shadow: var(--ds-shadow-md, 0 18px 40px rgba(0, 0, 0, 0.52));
+}
+
+.ds-tour-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.ds-tour-title {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.ds-tour-body {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ds-text-secondary, var(--app-muted));
+}
+
+.ds-tour-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-config-quickfill,
+  .ds-qs-choice-card,
+  .ds-qs-preset-chip,
+  .ds-help-item,
+  .ds-qs-pill-toggle,
+  .ds-qs-check-btn,
+  .ds-tour-spotlight {
+    transition: none !important;
+  }
 }

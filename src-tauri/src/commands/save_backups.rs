@@ -1,12 +1,16 @@
+use std::collections::BTreeSet;
 use std::fs;
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use rand::RngCore;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, State};
+use zip::write::FileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::app_state::AppState;
 use crate::commands::configs::find_config_by_name;
@@ -1246,7 +1250,7 @@ fn execute_single_game_backup_inner(
         "kind": kind,
         "error": if unknown { Value::String("Game saves not found or unrecognized by Ludusavi.".to_string()) } else { Value::Null },
     });
-    if kind == "auto-save" && ok && created_new_slot {
+    if (kind == "auto-save" || kind == "exit") && ok && created_new_slot {
         entry["lastAutoSaveAt"] = json!(ts);
     }
     record_game_backup_status(paths, config_name, entry.clone());
@@ -1264,7 +1268,7 @@ fn execute_single_game_backup_inner(
                     latest_id,
                     custom_label,
                     Some(kind),
-                    if kind == "auto-save" { Some(ts) } else { None },
+                    if kind == "auto-save" || kind == "exit" { Some(ts) } else { None },
                 );
                 if kind == "manual" {
                     archive_manual_checkpoint(paths, config_name, &title, latest_id, when_str, custom_label);
@@ -2910,6 +2914,1373 @@ pub async fn save_backup_delete_slot(
     Ok(result)
 }
 
+// =========================================================================
+// Portable Save Bundle Export / Import & One-Click Ludusavi Setup
+// =========================================================================
+
+const PORTABLE_SAVE_FORMAT: &str = "novium-portable-save";
+const PORTABLE_SAVE_MAX_FILES: usize = 5_000;
+const PORTABLE_SAVE_MAX_SINGLE_BYTES: u64 = 64 * 1024 * 1024;
+const PORTABLE_SAVE_MAX_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+const LUDUSAVI_MAX_DOWNLOAD_BYTES: usize = 64 * 1024 * 1024;
+
+fn is_steam_id64(s: &str) -> bool {
+    let trimmed = s.trim();
+    trimmed.len() == 17
+        && trimmed.starts_with("7656119")
+        && trimmed.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub fn detect_steam_id_in_path(path: &Path) -> Option<String> {
+    for comp in path.components() {
+        if let Component::Normal(os) = comp {
+            let s = os.to_string_lossy();
+            if is_steam_id64(&s) {
+                return Some(s.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn parse_steam_id_from_ini_text(text: &str) -> Option<String> {
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') || line.starts_with('[') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let key_lc = k.trim().to_ascii_lowercase();
+            if matches!(key_lc.as_str(), "account_steamid" | "steamid" | "user_steam_id") {
+                let val = v.trim().trim_matches('"').trim_matches('\'');
+                if is_steam_id64(val) {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn detect_local_steam_id(prefs: &Value, cfg: &Value, live_hint_dir: Option<&Path>) -> Option<String> {
+    if let Some(dir) = live_hint_dir {
+        if let Some(id) = detect_steam_id_in_path(dir) {
+            return Some(id);
+        }
+    }
+    if let Some(sp) = cfg.get("save_path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        let sp_path = Path::new(sp);
+        if let Some(id) = detect_steam_id_in_path(sp_path) {
+            return Some(id);
+        }
+        if let Ok(rd) = fs::read_dir(sp_path) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                        if is_steam_id64(name) {
+                            return Some(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(id) = prefs.get("steamOfficialSteamId").and_then(Value::as_str) {
+        if is_steam_id64(id) {
+            return Some(id.trim().to_string());
+        }
+    }
+    if let Some(appdata) = dirs::config_dir() {
+        let goldberg_id = appdata
+            .join("Goldberg SteamEmu Saves")
+            .join("settings")
+            .join("user_steam_id.txt");
+        if let Ok(raw) = fs::read_to_string(&goldberg_id) {
+            let trimmed = raw.trim();
+            if is_steam_id64(trimmed) {
+                return Some(trimmed.to_string());
+            }
+        }
+        let gse_ini = appdata.join("GSE Saves").join("settings").join("configs.user.ini");
+        if let Ok(raw) = fs::read_to_string(&gse_ini) {
+            if let Some(id) = parse_steam_id_from_ini_text(&raw) {
+                return Some(id);
+            }
+        }
+    }
+    if let Some(exe_str) = cfg.get("executable").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        let mut cur = Path::new(exe_str).parent();
+        for _ in 0..4 {
+            let Some(dir) = cur else { break };
+            let candidate = dir.join("steam_settings").join("configs.user.ini");
+            if let Ok(raw) = fs::read_to_string(&candidate) {
+                if let Some(id) = parse_steam_id_from_ini_text(&raw) {
+                    return Some(id);
+                }
+            }
+            let alt = dir.join("steam_settings").join("settings").join("user_steam_id.txt");
+            if let Ok(raw) = fs::read_to_string(&alt) {
+                let trimmed = raw.trim();
+                if is_steam_id64(trimmed) {
+                    return Some(trimmed.to_string());
+                }
+            }
+            cur = dir.parent();
+        }
+    }
+    None
+}
+
+pub fn is_safe_target_save_dir(dir: &Path) -> Result<(), String> {
+    let raw = dir.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Target save folder cannot be empty.".to_string());
+    }
+    if trimmed.chars().any(|ch| matches!(ch, '\0' | '\r' | '\n' | '\t')) {
+        return Err("Target save folder contains invalid control characters.".to_string());
+    }
+    if trimmed.starts_with("\\\\") || trimmed.starts_with("//") || trimmed.starts_with("/\\") || trimmed.starts_with("\\/") {
+        return Err("Network/UNC paths are not allowed as save targets.".to_string());
+    }
+    for c in dir.components() {
+        match c {
+            Component::ParentDir => return Err("Parent directory traversal (..) is not allowed in target save folder.".to_string()),
+            Component::Prefix(prefix) => {
+                if !matches!(prefix.kind(), Prefix::Disk(_)) {
+                    return Err("Only local drive paths are allowed as save targets.".to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    if !dir.is_absolute() {
+        return Err("Target save folder must be an absolute path.".to_string());
+    }
+    // Reject bare drive roots like C:\ or D:\
+    if dir.parent().is_none() {
+        return Err("Cannot restore saves directly to a drive root.".to_string());
+    }
+    let norm = trimmed.replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
+    let blocked_exact = [
+        "c:\\windows",
+        "c:\\program files",
+        "c:\\program files (x86)",
+        "c:\\users",
+        "c:\\programdata",
+    ];
+    for blocked in blocked_exact {
+        if norm == blocked || (blocked == "c:\\windows" && norm.starts_with("c:\\windows\\")) {
+            return Err(format!("Protected system folder cannot be used as save target: {}", dir.display()));
+        }
+    }
+    Ok(())
+}
+
+pub fn remap_relative_path_steam_id(rel: &Path, from_id: Option<&str>, to_id: Option<&str>) -> (PathBuf, bool) {
+    let (Some(from), Some(to)) = (from_id.map(str::trim), to_id.map(str::trim)) else {
+        return (rel.to_path_buf(), false);
+    };
+    if from.is_empty() || to.is_empty() || from == to || !is_steam_id64(from) || !is_steam_id64(to) {
+        return (rel.to_path_buf(), false);
+    }
+    let mut out = PathBuf::new();
+    let mut changed = false;
+    for comp in rel.components() {
+        if let Component::Normal(os) = comp {
+            if os.to_string_lossy() == from {
+                out.push(to);
+                changed = true;
+                continue;
+            }
+        }
+        out.push(comp.as_os_str());
+    }
+    (out, changed)
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+pub fn detect_account_bound_save_hint(
+    files: &[PathBuf],
+    source_steam_id: Option<&str>,
+    game_title: &str,
+) -> (bool, Option<String>) {
+    let title_lc = game_title.to_ascii_lowercase();
+    let known_bound_titles = [
+        ("elden ring", "Elden Ring binds saves to your SteamID64 inside the .sl2 header."),
+        ("dark souls iii", "Dark Souls III binds saves to your SteamID64 inside the .sl2 file."),
+        ("dark souls ii", "Dark Souls II binds saves to your SteamID64."),
+        ("sekiro", "Sekiro binds saves to your SteamID64 inside S0000.sl2."),
+        ("armored core vi", "Armored Core VI binds saves to your SteamID64."),
+        ("resident evil", "Capcom RE Engine games often sign saves with your SteamID."),
+        ("monster hunter", "Monster Hunter titles commonly bind saves to your SteamID."),
+        ("hogwarts legacy", "Hogwarts Legacy may require a save editor or matching account ID."),
+    ];
+    for (needle, reason) in known_bound_titles {
+        if title_lc.contains(needle) {
+            return (true, Some(reason.to_string()));
+        }
+    }
+
+    for f in files.iter().take(20) {
+        let fname = f.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+        if matches!(fname.as_str(), "er0000.sl2" | "ds30000.sl2" | "s0000.sl2" | "ac60000.sl2" | "data001.bin" | "data00-1.bin") {
+            return (
+                true,
+                Some(format!("Save file '{fname}' uses a format commonly bound to a SteamID/account.")),
+            );
+        }
+        if fname.ends_with(".save") && title_lc.contains("assassin") {
+            return (
+                true,
+                Some("Ubisoft .save files are typically encrypted with the owner's account ID.".to_string()),
+            );
+        }
+    }
+
+    if let Some(sid_str) = source_steam_id.map(str::trim).filter(|s| is_steam_id64(s)) {
+        let ascii_bytes = sid_str.as_bytes();
+        let le_bytes = sid_str.parse::<u64>().ok().map(u64::to_le_bytes);
+        let max_scan = 4 * 1024 * 1024usize;
+        for f in files.iter().take(20) {
+            let Ok(meta) = fs::metadata(f) else { continue };
+            if !meta.is_file() || meta.len() == 0 || meta.len() > 32 * 1024 * 1024 {
+                continue;
+            }
+            let Ok(file) = fs::File::open(f) else { continue };
+            let mut buf = Vec::new();
+            if file.take(max_scan as u64).read_to_end(&mut buf).is_err() {
+                continue;
+            }
+            if find_bytes(&buf, ascii_bytes) {
+                return (
+                    true,
+                    Some("The donor's SteamID64 appears inside the save file contents. The target PC may need matching account_steamid.txt or a save resigner.".to_string()),
+                );
+            }
+            if let Some(ref le) = le_bytes {
+                if find_bytes(&buf, le) {
+                    return (
+                        true,
+                        Some("The donor's SteamID64 (binary u64) appears inside the save file contents. The target PC may need matching account_steamid.txt or a save resigner.".to_string()),
+                    );
+                }
+            }
+        }
+    }
+
+    (false, None)
+}
+
+fn collect_files_excluding_bak(root: &Path, out: &mut Vec<PathBuf>) {
+    if !root.is_dir() || out.len() >= PORTABLE_SAVE_MAX_FILES {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(root) else { return };
+    for entry in rd.flatten() {
+        if out.len() >= PORTABLE_SAVE_MAX_FILES {
+            break;
+        }
+        let p = entry.path();
+        if fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+            continue;
+        }
+        if p.is_dir() {
+            collect_files_excluding_bak(&p, out);
+        } else if p.is_file() {
+            let fname_lc = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+            if fname_lc.ends_with(".novium-pre-restore.bak") {
+                continue;
+            }
+            out.push(p);
+        }
+    }
+}
+
+fn compute_common_root_dir(files: &[PathBuf]) -> Option<PathBuf> {
+    let first = files.first()?;
+    let mut prefix: Vec<Component<'_>> = first.parent()?.components().collect();
+    for f in files.iter().skip(1) {
+        let Some(par) = f.parent() else { return None };
+        let comps: Vec<Component<'_>> = par.components().collect();
+        let mut shared = 0usize;
+        while shared < prefix.len() && shared < comps.len() && prefix[shared] == comps[shared] {
+            shared += 1;
+        }
+        prefix.truncate(shared);
+    }
+    if prefix.is_empty() {
+        return None;
+    }
+    let mut root: PathBuf = prefix.iter().map(|c| c.as_os_str()).collect();
+    // If root itself is a 17-digit SteamID folder, step up one level so the SteamID component
+    // stays inside relative archive paths and can be automatically remapped on import.
+    if root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(is_steam_id64)
+    {
+        if let Some(parent) = root.parent() {
+            if parent.parent().is_some() {
+                root = parent.to_path_buf();
+            }
+        }
+    }
+    Some(root)
+}
+
+fn parse_ludusavi_preview_files(stdout: &str, title: &str) -> Vec<PathBuf> {
+    let Ok(parsed) = serde_json::from_str::<Value>(stdout) else {
+        return Vec::new();
+    };
+    let Some(games) = parsed.get("games").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let game_obj = games
+        .get(title)
+        .or_else(|| {
+            games
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(title))
+                .map(|(_, v)| v)
+        })
+        .or_else(|| if games.len() == 1 { games.values().next() } else { None });
+    let Some(files_map) = game_obj.and_then(|g| g.get("files")).and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for raw_path in files_map.keys() {
+        if out.len() >= PORTABLE_SAVE_MAX_FILES {
+            break;
+        }
+        let p = PathBuf::from(raw_path.replace('/', "\\"));
+        if p.is_file() && !fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+fn parse_ludusavi_mapping_files(title: &str) -> Vec<PathBuf> {
+    let Some(summary) = read_ludusavi_config_summary() else {
+        return Vec::new();
+    };
+    if summary.backup_path.is_empty() || title.is_empty() {
+        return Vec::new();
+    }
+    let map_path = PathBuf::from(&summary.backup_path).join(title).join("mapping.yaml");
+    let Ok(raw) = fs::read_to_string(&map_path) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        if out.len() >= PORTABLE_SAVE_MAX_FILES {
+            break;
+        }
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix('"') {
+            if let Some(end_q) = rest.find("\":") {
+                let p = PathBuf::from(rest[..end_q].replace('/', "\\"));
+                if p.is_file() && !fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn resolve_game_live_save_dirs(
+    exe: Option<&Path>,
+    title: &str,
+    cfg: &Value,
+    custom_dir: Option<&Path>,
+) -> (Option<PathBuf>, Vec<PathBuf>) {
+    if let Some(dir) = custom_dir {
+        if dir.is_dir() {
+            let mut files = Vec::new();
+            collect_files_excluding_bak(dir, &mut files);
+            return (Some(dir.to_path_buf()), files);
+        }
+    }
+
+    if let (Some(ludusavi), false) = (exe, title.trim().is_empty()) {
+        if let Ok(stdout) = run_ludusavi_raw_with_timeout(
+            ludusavi,
+            &["--no-manifest-update", "backup", "--preview", "--api", title],
+            Duration::from_secs(30),
+        ) {
+            let files = parse_ludusavi_preview_files(&stdout, title);
+            if !files.is_empty() {
+                let root = compute_common_root_dir(&files);
+                return (root, files);
+            }
+        }
+    }
+
+    let mapped = parse_ludusavi_mapping_files(title);
+    if !mapped.is_empty() {
+        let root = compute_common_root_dir(&mapped);
+        return (root, mapped);
+    }
+
+    if let Some(sp) = cfg.get("save_path").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        let p = PathBuf::from(sp);
+        if p.is_dir() {
+            let mut files = Vec::new();
+            collect_files_excluding_bak(&p, &mut files);
+            if !files.is_empty() {
+                let root = compute_common_root_dir(&files).unwrap_or(p);
+                return (Some(root), files);
+            }
+            return (Some(p), Vec::new());
+        }
+    }
+
+    (None, Vec::new())
+}
+
+fn copy_bounded_stream<R: Read, W: Write>(
+    reader: R,
+    writer: &mut W,
+    max_single: u64,
+    total_written: &mut u64,
+    max_total: u64,
+) -> Result<u64, String> {
+    let mut limited = reader.take(max_single.saturating_add(1));
+    let mut buf = [0u8; 64 * 1024];
+    let mut file_bytes = 0u64;
+    loop {
+        let n = limited.read(&mut buf).map_err(|e| format!("Read failed: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        file_bytes = file_bytes.saturating_add(n as u64);
+        if file_bytes > max_single {
+            return Err("Archive entry exceeds 64 MB per-file safety limit.".to_string());
+        }
+        *total_written = total_written.saturating_add(n as u64);
+        if *total_written > max_total {
+            return Err("Archive exceeds 512 MB total safety limit.".to_string());
+        }
+        writer.write_all(&buf[..n]).map_err(|e| format!("Write failed: {e}"))?;
+    }
+    Ok(file_bytes)
+}
+
+pub fn create_pre_import_safety_zip(target_dir: &Path, out_zip: &Path) -> Result<usize, String> {
+    if !target_dir.is_dir() {
+        return Ok(0);
+    }
+    let mut files = Vec::new();
+    collect_files_excluding_bak(target_dir, &mut files);
+    if files.is_empty() {
+        return Ok(0);
+    }
+    if let Some(parent) = out_zip.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let f = fs::File::create(out_zip).map_err(|e| e.to_string())?;
+    let mut zip = ZipWriter::new(f);
+    let opts = FileOptions::default().compression_method(CompressionMethod::Deflated);
+    let mut count = 0usize;
+    let mut total_bytes = 0u64;
+    for path in files.into_iter().take(PORTABLE_SAVE_MAX_FILES) {
+        let Ok(rel) = path.strip_prefix(target_dir) else { continue };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str.is_empty() {
+            continue;
+        }
+        let Ok(src) = fs::File::open(&path) else { continue };
+        zip.start_file(&rel_str, opts).map_err(|e| e.to_string())?;
+        let mut sink = Vec::new();
+        copy_bounded_stream(src, &mut sink, PORTABLE_SAVE_MAX_SINGLE_BYTES, &mut total_bytes, PORTABLE_SAVE_MAX_TOTAL_BYTES)?;
+        zip.write_all(&sink).map_err(|e| e.to_string())?;
+        count += 1;
+    }
+    zip.finish().map_err(|e| e.to_string())?;
+    Ok(count)
+}
+
+pub fn export_portable_save_zip_to_path(
+    root_dir: &Path,
+    files: &[PathBuf],
+    out_zip: &Path,
+    game_name: &str,
+    ludusavi_title: &str,
+    app_id: &str,
+    platform: &str,
+    source_steam_id: Option<&str>,
+) -> Result<Value, String> {
+    if files.is_empty() {
+        return Err("No save files found to export.".to_string());
+    }
+    if files.len() > PORTABLE_SAVE_MAX_FILES {
+        return Err(format!("Save folder exceeds {PORTABLE_SAVE_MAX_FILES} file safety limit."));
+    }
+    if let Some(parent) = out_zip.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let (account_bound_hint, account_bound_reason) =
+        detect_account_bound_save_hint(files, source_steam_id, if ludusavi_title.is_empty() { game_name } else { ludusavi_title });
+
+    let file = fs::File::create(out_zip).map_err(|e| e.to_string())?;
+    let mut zip = ZipWriter::new(file);
+    let opts = FileOptions::default().compression_method(CompressionMethod::Deflated);
+
+    let mut rel_files: Vec<String> = Vec::new();
+    let mut total_bytes = 0u64;
+    for path in files {
+        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            continue;
+        }
+        let Ok(rel) = path.strip_prefix(root_dir) else {
+            continue;
+        };
+        if rel.components().any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_))) {
+            continue;
+        }
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str.is_empty() {
+            continue;
+        }
+        let src = fs::File::open(path).map_err(|e| format!("Failed opening {}: {e}", path.display()))?;
+        let zip_entry_name = format!("files/{rel_str}");
+        zip.start_file(&zip_entry_name, opts).map_err(|e| e.to_string())?;
+        let mut buf = Vec::new();
+        copy_bounded_stream(src, &mut buf, PORTABLE_SAVE_MAX_SINGLE_BYTES, &mut total_bytes, PORTABLE_SAVE_MAX_TOTAL_BYTES)?;
+        zip.write_all(&buf).map_err(|e| e.to_string())?;
+        rel_files.push(rel_str);
+    }
+    if rel_files.is_empty() {
+        return Err("No valid save files could be added to the archive.".to_string());
+    }
+
+    let root_folder_name = root_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_string();
+    let manifest = json!({
+        "version": 1,
+        "format": PORTABLE_SAVE_FORMAT,
+        "gameName": game_name,
+        "ludusaviTitle": ludusavi_title,
+        "appId": app_id,
+        "platform": platform,
+        "createdAt": chrono::Utc::now().to_rfc3339(),
+        "sourceSteamId": source_steam_id.unwrap_or(""),
+        "rootFolderName": root_folder_name,
+        "fileCount": rel_files.len(),
+        "totalBytes": total_bytes,
+        "accountBoundHint": account_bound_hint,
+        "accountBoundReason": account_bound_reason,
+        "relativeFiles": rel_files,
+    });
+    zip.start_file("manifest.json", opts).map_err(|e| e.to_string())?;
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    zip.write_all(&manifest_bytes).map_err(|e| e.to_string())?;
+    zip.finish().map_err(|e| e.to_string())?;
+    Ok(manifest)
+}
+
+#[derive(Debug, Clone)]
+struct InspectedPortableSave {
+    manifest: Option<Value>,
+    entries: Vec<(String, PathBuf)>, // (zip entry name, clean relative path inside target dir)
+    total_bytes: u64,
+    detected_steam_id: Option<String>,
+}
+
+fn sanitize_zip_rel_path(raw: &Path) -> Option<PathBuf> {
+    if raw.as_os_str().is_empty() {
+        return None;
+    }
+    let mut clean = PathBuf::new();
+    for c in raw.components() {
+        match c {
+            Component::Normal(s) => clean.push(s),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+fn inspect_portable_save_zip(archive_path: &Path) -> Result<InspectedPortableSave, String> {
+    let f = fs::File::open(archive_path).map_err(|e| format!("Failed opening archive: {e}"))?;
+    let mut archive = ZipArchive::new(f).map_err(|e| format!("Invalid zip archive: {e}"))?;
+    if archive.len() > PORTABLE_SAVE_MAX_FILES + 4 {
+        return Err(format!("Archive has too many entries (max {PORTABLE_SAVE_MAX_FILES})."));
+    }
+
+    let mut manifest: Option<Value> = None;
+    if let Ok(mf) = archive.by_name("manifest.json") {
+        let mut buf = Vec::new();
+        let mut total = 0u64;
+        if copy_bounded_stream(mf, &mut buf, 2 * 1024 * 1024, &mut total, 2 * 1024 * 1024).is_ok() {
+            if let Ok(v) = serde_json::from_slice::<Value>(&buf) {
+                if v.get("format").and_then(Value::as_str) == Some(PORTABLE_SAVE_FORMAT) {
+                    manifest = Some(v);
+                }
+            }
+        }
+    }
+
+    let has_manifest_files_prefix = manifest.is_some();
+    let mut raw_entries: Vec<(String, PathBuf, u64)> = Vec::new();
+    let mut total_bytes = 0u64;
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i).map_err(|e| format!("Zip read error: {e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let zip_name = entry.name().to_string();
+        if has_manifest_files_prefix && zip_name == "manifest.json" {
+            continue;
+        }
+        let Some(enclosed) = entry.enclosed_name().map(Path::to_path_buf) else {
+            return Err(format!("Unsafe path inside archive: {zip_name}"));
+        };
+        let Some(clean_enclosed) = sanitize_zip_rel_path(&enclosed) else {
+            return Err(format!("Unsafe path inside archive: {zip_name}"));
+        };
+        let rel = if has_manifest_files_prefix {
+            let Ok(stripped) = clean_enclosed.strip_prefix("files") else {
+                continue;
+            };
+            let Some(clean_rel) = sanitize_zip_rel_path(stripped) else {
+                continue;
+            };
+            clean_rel
+        } else {
+            clean_enclosed
+        };
+        let size = entry.size();
+        if size > PORTABLE_SAVE_MAX_SINGLE_BYTES {
+            return Err("Archive entry exceeds 64 MB per-file safety limit.".to_string());
+        }
+        total_bytes = total_bytes.saturating_add(size);
+        if total_bytes > PORTABLE_SAVE_MAX_TOTAL_BYTES {
+            return Err("Archive exceeds 512 MB total safety limit.".to_string());
+        }
+        raw_entries.push((zip_name, rel, size));
+    }
+
+    if raw_entries.is_empty() {
+        return Err("Archive contains no save files.".to_string());
+    }
+    if raw_entries.len() > PORTABLE_SAVE_MAX_FILES {
+        return Err(format!("Archive exceeds {PORTABLE_SAVE_MAX_FILES} file safety limit."));
+    }
+
+    // For plain raw zip archives without manifest.json, strip a single shared wrapper folder
+    // UNLESS that wrapper folder is a 17-digit SteamID64 (keep SteamID so remapping works!).
+    let mut entries: Vec<(String, PathBuf)> = if !has_manifest_files_prefix {
+        let top_dirs: BTreeSet<String> = raw_entries
+            .iter()
+            .filter_map(|(_, rel, _)| {
+                let mut comps = rel.components();
+                let first = comps.next()?;
+                if comps.next().is_some() {
+                    Some(first.as_os_str().to_string_lossy().to_string())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let all_have_wrapper = raw_entries.iter().all(|(_, rel, _)| rel.components().count() > 1);
+        if all_have_wrapper && top_dirs.len() == 1 {
+            let sole = top_dirs.iter().next().unwrap();
+            if is_steam_id64(sole) {
+                raw_entries.into_iter().map(|(zn, rel, _)| (zn, rel)).collect()
+            } else {
+                raw_entries
+                    .into_iter()
+                    .filter_map(|(zn, rel, _)| {
+                        let stripped = rel.strip_prefix(sole).ok()?.to_path_buf();
+                        sanitize_zip_rel_path(&stripped).map(|clean| (zn, clean))
+                    })
+                    .collect()
+            }
+        } else {
+            raw_entries.into_iter().map(|(zn, rel, _)| (zn, rel)).collect()
+        }
+    } else {
+        raw_entries.into_iter().map(|(zn, rel, _)| (zn, rel)).collect()
+    };
+
+    entries.sort_by(|a, b| a.1.cmp(&b.1));
+
+    let detected_steam_id = manifest
+        .as_ref()
+        .and_then(|m| m.get("sourceSteamId").and_then(Value::as_str))
+        .filter(|s| is_steam_id64(s))
+        .map(str::to_string)
+        .or_else(|| {
+            entries
+                .iter()
+                .find_map(|(_, rel)| detect_steam_id_in_path(rel))
+        });
+
+    Ok(InspectedPortableSave {
+        manifest,
+        entries,
+        total_bytes,
+        detected_steam_id,
+    })
+}
+
+pub fn extract_portable_save_zip_to_dir(
+    archive_path: &Path,
+    target_dir: &Path,
+    remap_from_steam_id: Option<&str>,
+    remap_to_steam_id: Option<&str>,
+) -> Result<(usize, bool), String> {
+    is_safe_target_save_dir(target_dir)?;
+    let inspected = inspect_portable_save_zip(archive_path)?;
+    fs::create_dir_all(target_dir).map_err(|e| format!("Failed creating target save dir: {e}"))?;
+
+    let f = fs::File::open(archive_path).map_err(|e| format!("Failed opening archive: {e}"))?;
+    let mut archive = ZipArchive::new(f).map_err(|e| format!("Invalid zip archive: {e}"))?;
+
+    let mut extracted = 0usize;
+    let mut remapped_any = false;
+    let mut total_written = 0u64;
+
+    for (zip_name, rel) in inspected.entries {
+        let (final_rel, was_remapped) =
+            remap_relative_path_steam_id(&rel, remap_from_steam_id, remap_to_steam_id);
+        let Some(clean_rel) = sanitize_zip_rel_path(&final_rel) else {
+            return Err(format!("Invalid destination path after remapping: {}", final_rel.display()));
+        };
+        let dst = target_dir.join(&clean_rel);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed creating folder: {e}"))?;
+        }
+        let entry = archive.by_name(&zip_name).map_err(|e| format!("Zip read error: {e}"))?;
+        let mut out_file = fs::File::create(&dst).map_err(|e| format!("Failed writing {}: {e}", dst.display()))?;
+        copy_bounded_stream(
+            entry,
+            &mut out_file,
+            PORTABLE_SAVE_MAX_SINGLE_BYTES,
+            &mut total_written,
+            PORTABLE_SAVE_MAX_TOTAL_BYTES,
+        )?;
+        extracted += 1;
+        if was_remapped {
+            remapped_any = true;
+        }
+    }
+    Ok((extracted, remapped_any))
+}
+
+#[tauri::command]
+pub async fn save_bundle_export(
+    payload: Value,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let config_name = payload
+        .get("configName")
+        .or_else(|| payload.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if config_name.is_empty() {
+        return Ok(json!({ "ok": false, "error": "configName is required" }));
+    }
+    let source_dir_override = payload
+        .get("sourceDir")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+
+    let prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let paths = state.paths.clone();
+    let cfg_name_lookup = config_name.clone();
+
+    let discovered = tokio::task::spawn_blocking(move || -> Result<(Value, String, PathBuf, Vec<PathBuf>, Option<String>), String> {
+        let cfg = find_config_by_name(&paths, &prefs, &cfg_name_lookup)
+            .map_err(|e| format!("Config not found: {e}"))?;
+        let exe = find_ludusavi_exe(&prefs);
+        let title = exe
+            .as_deref()
+            .map(|e| resolve_ludusavi_game_title(e, &cfg, false))
+            .unwrap_or_else(|| cfg_name_lookup.clone());
+        let (root_opt, files) =
+            resolve_game_live_save_dirs(exe.as_deref(), &title, &cfg, source_dir_override.as_deref());
+        let (Some(root_dir), false) = (root_opt, files.is_empty()) else {
+            return Err("__NEEDS_MANUAL_FOLDER__".to_string());
+        };
+        let source_steam_id = files
+            .iter()
+            .find_map(|f| detect_steam_id_in_path(f))
+            .or_else(|| detect_local_steam_id(&prefs, &cfg, Some(&root_dir)));
+        Ok((cfg, title, root_dir, files, source_steam_id))
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let (cfg, title, root_dir, files, source_steam_id) = match discovered {
+        Ok(tuple) => tuple,
+        Err(msg) if msg == "__NEEDS_MANUAL_FOLDER__" => {
+            return Ok(json!({
+                "ok": false,
+                "needsManualFolder": true,
+                "error": "Could not locate live save files automatically. Choose the game's save folder to export.",
+            }));
+        }
+        Err(err) => return Ok(json!({ "ok": false, "error": err })),
+    };
+
+    let slug = safe_checkpoint_slug(&config_name).replace(' ', "-").to_ascii_lowercase();
+    let date_tag = chrono::Local::now().format("%Y-%m-%d_%H-%M");
+    let default_name = format!("{slug}-save-{date_tag}.novium-save.zip");
+    let default_dir = dirs::document_dir().unwrap_or_else(|| PathBuf::from("."));
+
+    let target_opt = tokio::task::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title("Export Portable Save Bundle")
+            .set_directory(default_dir)
+            .set_file_name(default_name)
+            .add_filter("Novium Portable Save", &["zip"])
+            .save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(out_zip) = target_opt else {
+        return Ok(json!({ "ok": false, "canceled": true }));
+    };
+
+    let app_id = cfg
+        .get("appid")
+        .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))
+        .unwrap_or_default();
+    let platform = cfg.get("platform").and_then(Value::as_str).unwrap_or("steam").to_string();
+    let out_zip_for_task = out_zip.clone();
+    let cfg_name_for_task = config_name.clone();
+    let logs_dir = state.paths.logs_dir.clone();
+
+    let manifest_res = tokio::task::spawn_blocking(move || {
+        export_portable_save_zip_to_path(
+            &root_dir,
+            &files,
+            &out_zip_for_task,
+            &cfg_name_for_task,
+            &title,
+            &app_id,
+            &platform,
+            source_steam_id.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    match manifest_res {
+        Ok(manifest) => {
+            crate::commands::system_data::append_app_log(
+                &logs_dir,
+                "INFO",
+                &format!(
+                    "Exported portable save bundle for \"{config_name}\" ({} files) -> {}",
+                    manifest["fileCount"].as_u64().unwrap_or(0),
+                    out_zip.display()
+                ),
+            );
+            Ok(json!({
+                "ok": true,
+                "filePath": out_zip.to_string_lossy().to_string(),
+                "fileCount": manifest["fileCount"],
+                "totalBytes": manifest["totalBytes"],
+                "sourceSteamId": manifest["sourceSteamId"],
+                "accountBoundHint": manifest["accountBoundHint"],
+                "accountBoundReason": manifest["accountBoundReason"],
+            }))
+        }
+        Err(err) => Ok(json!({ "ok": false, "error": err })),
+    }
+}
+
+#[tauri::command]
+pub async fn save_bundle_import_inspect(
+    payload: Value,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let config_name = payload
+        .get("configName")
+        .or_else(|| payload.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if config_name.is_empty() {
+        return Ok(json!({ "ok": false, "error": "configName is required" }));
+    }
+
+    let picked = tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Import Portable Save Bundle")
+            .add_filter("Portable Save Archive", &["zip"])
+            .pick_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let Some(archive_path) = picked else {
+        return Ok(json!({ "ok": false, "canceled": true }));
+    };
+
+    let prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let paths = state.paths.clone();
+    let cfg_name_lookup = config_name.clone();
+    let archive_for_task = archive_path.clone();
+
+    let inspected_res = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let inspected = inspect_portable_save_zip(&archive_for_task)?;
+        let cfg = find_config_by_name(&paths, &prefs, &cfg_name_lookup)
+            .map_err(|e| format!("Config not found: {e}"))?;
+        let exe = find_ludusavi_exe(&prefs);
+        let title = exe
+            .as_deref()
+            .map(|e| resolve_ludusavi_game_title(e, &cfg, true))
+            .unwrap_or_else(|| cfg_name_lookup.clone());
+        let (target_dir_opt, _) = resolve_game_live_save_dirs(exe.as_deref(), &title, &cfg, None);
+        let target_steam_id = detect_local_steam_id(&prefs, &cfg, target_dir_opt.as_deref());
+
+        let target_app_id = cfg
+            .get("appid")
+            .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))
+            .unwrap_or_default();
+        let bundle_app_id = inspected
+            .manifest
+            .as_ref()
+            .and_then(|m| m.get("appId").and_then(Value::as_str))
+            .unwrap_or("")
+            .to_string();
+        let bundle_game_name = inspected
+            .manifest
+            .as_ref()
+            .and_then(|m| m.get("gameName").and_then(Value::as_str))
+            .unwrap_or("")
+            .to_string();
+        let app_id_mismatch = !bundle_app_id.is_empty()
+            && !target_app_id.is_empty()
+            && !bundle_app_id.eq_ignore_ascii_case(&target_app_id);
+
+        let account_bound_warning = inspected
+            .manifest
+            .as_ref()
+            .and_then(|m| {
+                if m.get("accountBoundHint").and_then(Value::as_bool) == Some(true) {
+                    m.get("accountBoundReason").and_then(Value::as_str).map(str::to_string)
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                if inspected.detected_steam_id.is_some()
+                    && target_steam_id.is_some()
+                    && inspected.detected_steam_id != target_steam_id
+                {
+                    Some("This save contains a different SteamID folder. Remapping is enabled automatically; if the game rejects the save, try matching account_steamid.txt (Goldberg/GSE) or a save resigner.".to_string())
+                } else {
+                    None
+                }
+            });
+
+        let sample_files: Vec<String> = inspected
+            .entries
+            .iter()
+            .take(8)
+            .map(|(_, rel)| rel.to_string_lossy().replace('\\', "/"))
+            .collect();
+
+        Ok(json!({
+            "hasManifest": inspected.manifest.is_some(),
+            "gameName": if bundle_game_name.is_empty() { cfg_name_lookup.clone() } else { bundle_game_name },
+            "appId": bundle_app_id,
+            "targetAppId": target_app_id,
+            "appIdMismatch": app_id_mismatch,
+            "fileCount": inspected.entries.len(),
+            "totalBytes": inspected.total_bytes,
+            "sampleFiles": sample_files,
+            "targetDir": target_dir_opt.map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+            "remapSteamIdFrom": inspected.detected_steam_id.unwrap_or_default(),
+            "remapSteamIdTo": target_steam_id.unwrap_or_default(),
+            "accountBoundWarning": account_bound_warning,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut summary = match inspected_res {
+        Ok(v) => v,
+        Err(err) => return Ok(json!({ "ok": false, "error": err })),
+    };
+
+    let mut raw = [0u8; 24];
+    rand::thread_rng().fill_bytes(&mut raw);
+    let token = raw.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    if let Ok(mut guard) = state.pending_save_import_tokens.lock() {
+        guard.insert(token.clone(), archive_path.clone());
+    }
+    if let Some(obj) = summary.as_object_mut() {
+        obj.insert("ok".to_string(), json!(true));
+        obj.insert("token".to_string(), json!(token));
+        obj.insert("filePath".to_string(), json!(archive_path.to_string_lossy().to_string()));
+    }
+    Ok(summary)
+}
+
+#[tauri::command]
+pub async fn save_bundle_import_apply(
+    payload: Value,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let config_name = payload
+        .get("configName")
+        .or_else(|| payload.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let token = payload
+        .get("token")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let target_dir_override = payload
+        .get("targetDirOverride")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let remap_steam_id = payload
+        .get("remapSteamId")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let create_safety_backup = payload
+        .get("createSafetyBackup")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+
+    if config_name.is_empty() {
+        return Ok(json!({ "ok": false, "error": "configName is required" }));
+    }
+    let archive_path = state
+        .pending_save_import_tokens
+        .lock()
+        .ok()
+        .and_then(|mut m| m.remove(&token))
+        .ok_or_else(|| "Invalid or expired save import token. Please pick the save bundle again.".to_string())?;
+
+    let prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let paths = state.paths.clone();
+    let cfg_name_task = config_name.clone();
+
+    let result = tokio::task::spawn_blocking(move || -> Value {
+        let Ok(cfg) = find_config_by_name(&paths, &prefs, &cfg_name_task) else {
+            return json!({ "ok": false, "error": format!("Config not found: {cfg_name_task}") });
+        };
+        let exe = find_ludusavi_exe(&prefs);
+        let title = exe
+            .as_deref()
+            .map(|e| resolve_ludusavi_game_title(e, &cfg, true))
+            .unwrap_or_else(|| cfg_name_task.clone());
+        let (auto_dir, _) = resolve_game_live_save_dirs(exe.as_deref(), &title, &cfg, None);
+        let Some(target_dir) = target_dir_override.or(auto_dir) else {
+            return json!({
+                "ok": false,
+                "error": "No destination save folder detected. Click Change Folder to pick where to extract the save.",
+            });
+        };
+        if let Err(err) = is_safe_target_save_dir(&target_dir) {
+            return json!({ "ok": false, "error": err });
+        }
+
+        let _guard = match SAVE_BACKUP_LOCK.lock() {
+            Ok(g) => g,
+            Err(_) => return json!({ "ok": false, "error": "Backup lock poisoned." }),
+        };
+
+        let mut safety_zip_path: Option<String> = None;
+        if create_safety_backup && target_dir.is_dir() {
+            let slug = safe_checkpoint_slug(&cfg_name_task).replace(' ', "-").to_ascii_lowercase();
+            let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+            let safety_path = paths
+                .write_user_data_dir
+                .join("pre-import-backups")
+                .join(format!("{slug}-{ts}.zip"));
+            match create_pre_import_safety_zip(&target_dir, &safety_path) {
+                Ok(n) if n > 0 => {
+                    safety_zip_path = Some(safety_path.to_string_lossy().to_string());
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    crate::commands::system_data::append_app_log(
+                        &paths.logs_dir,
+                        "WARN",
+                        &format!("Pre-import safety zip skipped for \"{cfg_name_task}\": {err}"),
+                    );
+                }
+            }
+            if let Some(ref ludusavi_exe) = exe {
+                let retention = save_backup_retention(&prefs);
+                let _ = execute_single_game_backup_inner(
+                    ludusavi_exe,
+                    &paths,
+                    &cfg,
+                    false,
+                    retention,
+                    "manual",
+                    Some("Pre-import safety backup"),
+                    false,
+                );
+            }
+        }
+
+        let inspected = match inspect_portable_save_zip(&archive_path) {
+            Ok(v) => v,
+            Err(err) => return json!({ "ok": false, "error": err }),
+        };
+        let target_steam_id = detect_local_steam_id(&prefs, &cfg, Some(&target_dir));
+        let (from_id, to_id) = if remap_steam_id {
+            (inspected.detected_steam_id.as_deref(), target_steam_id.as_deref())
+        } else {
+            (None, None)
+        };
+
+        match extract_portable_save_zip_to_dir(&archive_path, &target_dir, from_id, to_id) {
+            Ok((restored_files, remapped)) => {
+                crate::commands::system_data::append_app_log(
+                    &paths.logs_dir,
+                    "INFO",
+                    &format!(
+                        "Imported portable save for \"{cfg_name_task}\" ({restored_files} files) -> {} (remapped={remapped})",
+                        target_dir.display()
+                    ),
+                );
+                json!({
+                    "ok": true,
+                    "restoredFiles": restored_files,
+                    "targetDir": target_dir.to_string_lossy().to_string(),
+                    "remappedSteamId": remapped,
+                    "safetyBackupPath": safety_zip_path,
+                })
+            }
+            Err(err) => json!({ "ok": false, "error": err }),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if result["ok"].as_bool() == Some(true) {
+        let _ = app.emit(
+            "save-backup:updated",
+            json!({ "source": "portable-import", "configName": config_name }),
+        );
+    }
+    Ok(result)
+}
+
+fn ensure_default_ludusavi_config() -> Result<(), String> {
+    let Some(cfg_dir) = ludusavi_config_dir() else {
+        return Ok(());
+    };
+    let cfg_path = cfg_dir.join("config.yaml");
+    if cfg_path.is_file() {
+        return Ok(());
+    }
+    fs::create_dir_all(&cfg_dir).map_err(|e| e.to_string())?;
+    let backup_dir = dirs::document_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Novium Save Backups");
+    let _ = fs::create_dir_all(&backup_dir);
+    let norm = backup_dir.to_string_lossy().replace('\\', "/");
+    let yaml = format!(
+        "---\nmanifest:\n  enable: true\nroots: []\nbackup:\n  path: \"{norm}\"\n  ignoredGames: []\n  filter:\n    excludeStoreScreenshots: false\n    cloud:\n      exclude: false\nrestore:\n  path: \"{norm}\"\ncustomGames: []\n"
+    );
+    fs::write(&cfg_path, yaml).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn is_allowed_github_download_url(raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(raw) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    matches!(
+        parsed.host_str().map(|h| h.to_ascii_lowercase()).as_deref(),
+        Some("github.com")
+            | Some("objects.githubusercontent.com")
+            | Some("release-assets.githubusercontent.com")
+    )
+}
+
+#[tauri::command]
+pub async fn save_backup_install_ludusavi(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let prefs_now = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    if let Some(existing) = find_ludusavi_exe(&prefs_now) {
+        let _ = ensure_default_ludusavi_config();
+        let path_str = existing.to_string_lossy().to_string();
+        let ver = run_ludusavi_raw_with_timeout(&existing, &["--version"], Duration::from_secs(10))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let _ = app.emit("save-backup:updated", json!({ "source": "ludusavi-ready", "path": path_str }));
+        return Ok(json!({
+            "ok": true,
+            "alreadyInstalled": true,
+            "installed": true,
+            "path": path_str,
+            "version": ver,
+        }));
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .user_agent("Novium")
+        .build()
+        .map_err(|e| format!("Failed creating HTTP client: {e}"))?;
+
+    let release: Value = client
+        .get("https://api.github.com/repos/mtkennerly/ludusavi/releases/latest")
+        .send()
+        .await
+        .map_err(|e| format!("Failed checking latest Ludusavi release: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("GitHub API error: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Invalid GitHub release payload: {e}"))?;
+
+    let download_url = release
+        .get("assets")
+        .and_then(Value::as_array)
+        .and_then(|assets| {
+            assets.iter().find_map(|asset| {
+                let name = asset.get("name").and_then(Value::as_str)?.to_ascii_lowercase();
+                if name.contains("win64") && name.ends_with(".zip") && !name.contains("arm") {
+                    asset.get("browser_download_url").and_then(Value::as_str).map(str::to_string)
+                } else {
+                    None
+                }
+            })
+        })
+        .ok_or_else(|| "Could not find a Windows 64-bit Ludusavi zip asset.".to_string())?;
+
+    if !is_allowed_github_download_url(&download_url) {
+        return Err("Refused download URL outside GitHub release hosts.".to_string());
+    }
+
+    let resp = client
+        .get(&download_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed downloading Ludusavi: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Ludusavi download failed: {e}"))?;
+
+    if resp.content_length().is_some_and(|len| len > LUDUSAVI_MAX_DOWNLOAD_BYTES as u64) {
+        return Err("Ludusavi archive exceeded 64 MB safety limit.".to_string());
+    }
+    let zip_bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed reading Ludusavi download: {e}"))?;
+    if zip_bytes.len() > LUDUSAVI_MAX_DOWNLOAD_BYTES {
+        return Err("Ludusavi archive exceeded 64 MB safety limit.".to_string());
+    }
+
+    let dest_dir = dirs::data_local_dir()
+        .ok_or_else(|| "LocalAppData directory unavailable.".to_string())?
+        .join("Programs")
+        .join("ludusavi");
+    let dest_exe = dest_dir.join("ludusavi.exe");
+    let dest_exe_task = dest_exe.clone();
+    let dest_dir_task = dest_dir.clone();
+
+    let version = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        fs::create_dir_all(&dest_dir_task).map_err(|e| e.to_string())?;
+        let cursor = std::io::Cursor::new(zip_bytes);
+        let mut archive = ZipArchive::new(cursor).map_err(|e| format!("Invalid Ludusavi zip: {e}"))?;
+        let mut found = false;
+        for i in 0..archive.len() {
+            let entry = archive.by_index(i).map_err(|e| e.to_string())?;
+            let is_ludusavi_exe = entry
+                .enclosed_name()
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().eq_ignore_ascii_case("ludusavi.exe")))
+                .unwrap_or(false);
+            if is_ludusavi_exe && !entry.is_dir() {
+                let mut total = 0u64;
+                let mut tmp_file = fs::File::create(&dest_exe_task).map_err(|e| e.to_string())?;
+                copy_bounded_stream(
+                    entry,
+                    &mut tmp_file,
+                    PORTABLE_SAVE_MAX_SINGLE_BYTES,
+                    &mut total,
+                    PORTABLE_SAVE_MAX_SINGLE_BYTES,
+                )?;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return Err("ludusavi.exe not found inside downloaded release archive.".to_string());
+        }
+        let ver_out = run_ludusavi_raw_with_timeout(&dest_exe_task, &["--version"], Duration::from_secs(15))
+            .map_err(|e| format!("Installed ludusavi.exe failed verification: {e}"))?;
+        ensure_default_ludusavi_config()?;
+        Ok(ver_out.trim().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let path_str = dest_exe.to_string_lossy().to_string();
+    if let Ok(_wlock) = state.prefs_write_lock.lock() {
+        if let Ok(mut prefs_guard) = state.prefs.lock() {
+            let _ = crate::commands::prefs::apply_preferences_update(
+                &mut prefs_guard,
+                json!({
+                    "ludusaviPath": path_str,
+                    "autoSaveBackupOnExit": true,
+                }),
+                &state.paths.preferences_write_path,
+            );
+        }
+    }
+    let _ = app.emit("save-backup:updated", json!({ "source": "ludusavi-installed", "path": path_str }));
+
+    Ok(json!({
+        "ok": true,
+        "alreadyInstalled": false,
+        "installed": true,
+        "path": path_str,
+        "version": version,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3294,5 +4665,128 @@ cloud:
         assert!(!target_archive.exists());
         assert!(keep_archive.exists());
         assert!(active.exists());
+    }
+
+    #[test]
+    fn test_detect_and_remap_steam_id_in_path() {
+        let p = Path::new(r"E:\Games\SaveGames\Steam\76561198000000001\slot1.sav");
+        assert_eq!(detect_steam_id_in_path(p).as_deref(), Some("76561198000000001"));
+        assert_eq!(detect_steam_id_in_path(Path::new(r"C:\Games\NoId\save.dat")), None);
+
+        let (remapped, changed) = remap_relative_path_steam_id(
+            Path::new("76561198000000001/1RealTime/save.sav"),
+            Some("76561198000000001"),
+            Some("76561199999999999"),
+        );
+        assert!(changed);
+        assert_eq!(
+            remapped.to_string_lossy().replace('\\', "/"),
+            "76561199999999999/1RealTime/save.sav"
+        );
+
+        let (same, changed_same) = remap_relative_path_steam_id(
+            Path::new("76561198000000001/save.sav"),
+            Some("76561198000000001"),
+            Some("76561198000000001"),
+        );
+        assert!(!changed_same);
+        assert_eq!(same.to_string_lossy().replace('\\', "/"), "76561198000000001/save.sav");
+    }
+
+    #[test]
+    fn test_detect_account_bound_steam_id_ascii_and_le64() {
+        let dir = tempfile::tempdir().unwrap();
+        let sid = "76561198123456789";
+        let sid_u64: u64 = sid.parse().unwrap();
+
+        let ascii_file = dir.path().join("ascii.sav");
+        fs::write(&ascii_file, format!("HDR-{sid}-END")).unwrap();
+        let (bound_a, reason_a) = detect_account_bound_save_hint(&[ascii_file], Some(sid), "Generic Game");
+        assert!(bound_a);
+        assert!(reason_a.is_some());
+
+        let bin_file = dir.path().join("bin.sav");
+        let mut payload = vec![0xAAu8; 32];
+        payload.extend_from_slice(&sid_u64.to_le_bytes());
+        payload.extend_from_slice(&[0xBBu8; 16]);
+        fs::write(&bin_file, payload).unwrap();
+        let (bound_b, reason_b) = detect_account_bound_save_hint(&[bin_file], Some(sid), "Generic Game");
+        assert!(bound_b);
+        assert!(reason_b.is_some());
+
+        let clean_file = dir.path().join("clean.sav");
+        fs::write(&clean_file, b"just harmless save bytes").unwrap();
+        let (bound_c, _) = detect_account_bound_save_hint(&[clean_file], Some(sid), "Indie Game");
+        assert!(!bound_c);
+    }
+
+    #[test]
+    fn test_portable_save_bundle_roundtrip_and_safety_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let donor_root = dir.path().join("donor");
+        let donor_save = donor_root.join("76561198000000001").join("slot0.sav");
+        fs::create_dir_all(donor_save.parent().unwrap()).unwrap();
+        fs::write(&donor_save, b"DONOR_SAVE_DATA").unwrap();
+
+        let bundle_zip = dir.path().join("test.novium-save.zip");
+        let manifest = export_portable_save_zip_to_path(
+            &donor_root,
+            &[donor_save],
+            &bundle_zip,
+            "Test Game",
+            "Test Game",
+            "123456",
+            "steam",
+            Some("76561198000000001"),
+        )
+        .expect("export should succeed");
+        assert_eq!(manifest["fileCount"], 1);
+        assert_eq!(manifest["sourceSteamId"], "76561198000000001");
+
+        let target_root = dir.path().join("target");
+        let existing_target = target_root.join("76561199999999999").join("slot0.sav");
+        fs::create_dir_all(existing_target.parent().unwrap()).unwrap();
+        fs::write(&existing_target, b"OLD_TARGET_SAVE").unwrap();
+
+        let safety_zip = dir.path().join("safety.zip");
+        let saved_count = create_pre_import_safety_zip(&target_root, &safety_zip).unwrap();
+        assert_eq!(saved_count, 1);
+        assert!(safety_zip.is_file());
+
+        let (extracted, remapped) = extract_portable_save_zip_to_dir(
+            &bundle_zip,
+            &target_root,
+            Some("76561198000000001"),
+            Some("76561199999999999"),
+        )
+        .expect("import should succeed");
+        assert_eq!(extracted, 1);
+        assert!(remapped);
+        assert_eq!(fs::read(&existing_target).unwrap(), b"DONOR_SAVE_DATA");
+        assert!(!target_root.join("76561198000000001").exists());
+
+        // Traversal zip must be rejected cleanly
+        let evil_zip = dir.path().join("evil.zip");
+        {
+            let f = fs::File::create(&evil_zip).unwrap();
+            let mut z = ZipWriter::new(f);
+            z.start_file("../escape.txt", FileOptions::default()).unwrap();
+            z.write_all(b"evil").unwrap();
+            z.finish().unwrap();
+        }
+        assert!(extract_portable_save_zip_to_dir(&evil_zip, &target_root, None, None).is_err());
+    }
+
+    #[test]
+    fn test_is_safe_target_save_dir_rejects_system_roots_and_traversal() {
+        assert!(is_safe_target_save_dir(Path::new("")).is_err());
+        assert!(is_safe_target_save_dir(Path::new(r"C:\")).is_err());
+        assert!(is_safe_target_save_dir(Path::new(r"C:\Windows")).is_err());
+        assert!(is_safe_target_save_dir(Path::new(r"C:\Windows\System32")).is_err());
+        assert!(is_safe_target_save_dir(Path::new(r"C:\Program Files")).is_err());
+        assert!(is_safe_target_save_dir(Path::new(r"C:\Games\Foo\..\Bar")).is_err());
+        assert!(is_safe_target_save_dir(Path::new(r"\\server\share\saves")).is_err());
+        assert!(is_safe_target_save_dir(Path::new(r"relative\path")).is_err());
+        assert!(is_safe_target_save_dir(Path::new(r"C:\Users\Alice\AppData\Roaming\MyGame")).is_ok());
     }
 }

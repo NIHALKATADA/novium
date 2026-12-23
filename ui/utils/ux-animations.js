@@ -350,15 +350,37 @@
 
     const tabsContent = document.querySelector(".settings-tabs-content");
     if (tabsContent) {
-      const obs = new MutationObserver(syncHeaderState);
-      obs.observe(tabsContent, {
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["class", "open", "hidden"],
+      const obs = new MutationObserver((records) => {
+        let needsSync = false;
+        for (const record of records) {
+          if (record.type === "childList") {
+            for (const node of record.addedNodes) {
+              if (node.nodeType === 1 && node.parentElement === tabsContent && node.classList.contains("tab-content")) {
+                obs.observe(node, { attributes: true, attributeFilter: ["class"] });
+                needsSync = true;
+              }
+            }
+            if (record.removedNodes.length) needsSync = true;
+          } else if (record.type === "attributes") {
+            needsSync = true;
+          }
+        }
+        if (needsSync) syncHeaderState();
       });
+      obs.observe(tabsContent, {
+        attributes: true,
+        attributeFilter: ["class"],
+        childList: true,
+      });
+      for (const panel of tabsContent.querySelectorAll(":scope > .tab-content")) {
+        obs.observe(panel, { attributes: true, attributeFilter: ["class"] });
+      }
       observers.push(obs);
       tabsContent.addEventListener("toggle", syncHeaderState, { capture: true, signal });
     }
+    window.addEventListener("ds-settings-search-updated", syncHeaderState, { signal });
+    window.addEventListener("ds-settings-layout-changed", syncHeaderState, { signal });
+    window.__dsSyncSettingsHeader = syncHeaderState;
     syncHeaderState();
 
     // Global Settings Search shortcut (/ or Ctrl+K) only when Settings itself is frontmost
@@ -431,6 +453,7 @@
       }
       addRaf(syncPill);
       onSelect(id, animate);
+      window.dispatchEvent(new Event("ds-settings-layout-changed"));
     };
 
     const orderedIds = segments.map((s) => s.id);
@@ -486,8 +509,10 @@
 
   function markFlatPanel(el) {
     if (!el) return;
+    const wasFlat = el.classList.contains("ds-flat-panel");
     el.classList.add("ds-flat-panel");
     el.open = true;
+    if (!wasFlat) window.dispatchEvent(new Event("ds-settings-layout-changed"));
     const summary = el.querySelector(":scope > summary");
     if (summary && el.dataset.dsFlatBound !== "1") {
       el.dataset.dsFlatBound = "1";
@@ -605,7 +630,7 @@
       for (const sel of notifTab.querySelectorAll("select[id*='SanPreset'], select[id*='sanPreset']")) {
         sel.closest(".settings-control")?.classList.add("ds-notif-san-row");
       }
-      for (const sel of notifTab.querySelectorAll("select[id*='Preset']:not([id*='SanPreset']), select[id*='presetDropdown']")) {
+      for (const sel of notifTab.querySelectorAll("select[id*='Preset']:not([id*='SanPreset']):not([id*='sanPreset']), select[id*='presetDropdown']")) {
         sel.closest(".settings-control")?.classList.add("ds-notif-classic-row");
       }
       const sanCheckbox = document.getElementById("settings-useSanPresetCheckbox");
@@ -638,9 +663,13 @@
         ids: ["settings-notificationTogglesControls", "settings-notificationClickActionControls"],
       },
       {
-        id: "core",
-        label: t("settings.notifSeg.core", "Main & Rare"),
-        ids: ["settings-mainNotificationControls", "settings-rareNotificationControls"],
+        id: "studio",
+        label: t("settings.notifSeg.studio", "Style Studio"),
+        ids: [
+          "settings-mainNotificationControls",
+          "settings-rareNotificationControls",
+          ...(studioSection ? ["notificationCustomisationSection"] : []),
+        ],
       },
       {
         id: "milestones",
@@ -656,16 +685,118 @@
         label: t("settings.notifSeg.emulators", "Emulators"),
         ids: emulatorMeta.map(([id]) => id),
       },
-      ...(studioSection
-        ? [
-            {
-              id: "studio",
-              label: t("settings.notifSeg.studio", "Style Studio"),
-              ids: ["notificationCustomisationSection"],
-            },
-          ]
-        : []),
     ];
+
+    const mainCard = document.getElementById("settings-mainNotificationControls");
+    const rareCard = document.getElementById("settings-rareNotificationControls");
+    let studioProfileBar = null;
+    let activeStudioProfile = studioSection ? "designer" : "main";
+    let syncingStudioProfile = false;
+    let previewStateObserverBound = false;
+
+    const getPreviewStateSelect = () =>
+      document.getElementById("notificationCustomisationPreviewState");
+
+    const syncStudioProfile = (syncPreview = false) => {
+      if (studioProfileBar) {
+        for (const pill of studioProfileBar.querySelectorAll(".ds-studio-profile-pill")) {
+          const active = pill.dataset.profile === activeStudioProfile;
+          pill.classList.toggle("is-active", active);
+          pill.setAttribute("aria-pressed", String(active));
+        }
+      }
+      if (studioSection) {
+        const showDesigner = activeStudioProfile === "designer";
+        studioSection.classList.toggle("ds-seg-hidden", !showDesigner);
+        if (showDesigner) {
+          studioSection.open = true;
+          addTimer(() => {
+            studioSection.dispatchEvent(new Event("toggle"));
+            bindPreviewStateSync();
+          }, 25);
+        }
+      }
+      if (mainCard) {
+        const showMain = activeStudioProfile === "main";
+        mainCard.classList.toggle("ds-seg-hidden", !showMain);
+        if (showMain) mainCard.open = true;
+      }
+      if (rareCard) {
+        const showRare = activeStudioProfile === "rare";
+        rareCard.classList.toggle("ds-seg-hidden", !showRare);
+        if (showRare) rareCard.open = true;
+      }
+      if (syncPreview && !syncingStudioProfile && activeStudioProfile !== "designer") {
+        const previewSel = getPreviewStateSelect();
+        if (previewSel) {
+          const nextState = activeStudioProfile === "rare" ? "rare" : "normal";
+          if (
+            (activeStudioProfile === "rare" && previewSel.value !== "rare") ||
+            (activeStudioProfile === "main" && previewSel.value === "rare")
+          ) {
+            syncingStudioProfile = true;
+            previewSel.value = nextState;
+            previewSel.dispatchEvent(new Event("change", { bubbles: true }));
+            syncingStudioProfile = false;
+          }
+        }
+      }
+    };
+
+    const bindPreviewStateSync = () => {
+      if (previewStateObserverBound) return;
+      const previewSel = getPreviewStateSelect();
+      if (!previewSel) return;
+      previewStateObserverBound = true;
+      previewSel.addEventListener(
+        "change",
+        () => {
+          if (syncingStudioProfile || activeStudioProfile === "designer") return;
+          if (previewSel.value === "rare" && activeStudioProfile !== "rare") {
+            activeStudioProfile = "rare";
+            if (seg.getActive() === "studio") syncStudioProfile(false);
+          } else if (previewSel.value === "normal" && activeStudioProfile !== "main") {
+            activeStudioProfile = "main";
+            if (seg.getActive() === "studio") syncStudioProfile(false);
+          }
+        },
+        { signal },
+      );
+    };
+
+    if (mainCard || rareCard || studioSection) {
+      studioProfileBar = document.createElement("div");
+      studioProfileBar.className = "ds-studio-profile-bar ds-seg-hidden";
+      const profileLabel = document.createElement("span");
+      profileLabel.className = "ds-studio-profile-label";
+      profileLabel.textContent = t("settings.studioProfile.label", "Studio View");
+      const pillGroup = document.createElement("div");
+      pillGroup.className = "ds-studio-profile-pills";
+      const profileOptions = [
+        ...(studioSection ? [["designer", t("settings.studioProfile.designer", "Preset Designer")]] : []),
+        ["main", t("settings.studioProfile.main", "Standard Settings")],
+        ["rare", t("settings.studioProfile.rare", "Rare Settings")],
+      ];
+      for (const [profileKey, label] of profileOptions) {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "ds-studio-profile-pill";
+        pill.dataset.profile = profileKey;
+        pill.textContent = label;
+        pill.addEventListener(
+          "click",
+          () => {
+            activeStudioProfile = profileKey;
+            syncStudioProfile(true);
+            bindPreviewStateSync();
+          },
+          { signal },
+        );
+        pillGroup.append(pill);
+      }
+      studioProfileBar.append(profileLabel, pillGroup);
+      (mainCard || rareCard || studioSection).before(studioProfileBar);
+    }
 
     let emuChipRow = null;
     let activeEmuId = emulatorMeta[0][0];
@@ -721,11 +852,35 @@
 
     const applySegState = (segId, animate) => {
       if (emuChipRow) emuChipRow.classList.toggle("ds-seg-hidden", segId !== "emulators");
+      if (studioProfileBar) studioProfileBar.classList.toggle("ds-seg-hidden", segId !== "studio");
       for (const s of segmentDefs) {
         const isCurrent = s.id === segId;
         if (s.id === "emulators") {
           if (isCurrent) syncEmuSelection();
           else emuCards.forEach((c) => c.classList.add("ds-seg-hidden"));
+          continue;
+        }
+        if (s.id === "studio") {
+          if (isCurrent) {
+            syncStudioProfile(false);
+            bindPreviewStateSync();
+            const activeEl =
+              activeStudioProfile === "designer"
+                ? studioSection
+                : activeStudioProfile === "rare"
+                ? rareCard
+                : mainCard;
+            if (activeEl && animate && !prefersReducedMotion()) {
+              activeEl.classList.remove("ds-seg-enter");
+              clearAnimClass(activeEl, "ds-seg-enter", 450);
+              addRaf(() => activeEl.classList.add("ds-seg-enter"));
+            }
+          } else {
+            for (const id of s.ids) {
+              const el = document.getElementById(id);
+              if (el) el.classList.add("ds-seg-hidden");
+            }
+          }
           continue;
         }
         for (const id of s.ids) {
@@ -734,9 +889,6 @@
           el.classList.toggle("ds-seg-hidden", !isCurrent);
           if (isCurrent) {
             el.open = true;
-            if (id === "notificationCustomisationSection") {
-              addTimer(() => el.dispatchEvent(new Event("toggle")), 25);
-            }
             if (animate && !prefersReducedMotion()) {
               el.classList.remove("ds-seg-enter");
               clearAnimClass(el, "ds-seg-enter", 450);
@@ -996,7 +1148,9 @@
     });
 
     const root = document.getElementById("themeCustomisationEditor");
+    let themeStudioRaf = 0;
     const enhanceThemeStudio = () => {
+      themeStudioRaf = 0;
       if (!root) return;
       if (!root.querySelector(".ds-theme-studio-intro") && root.children.length > 0) {
         const intro = document.createElement("p");
@@ -1005,10 +1159,11 @@
         root.prepend(intro);
       }
       // Collapse dense internal CSS token groups ("Controls & states" / corner radii) under one optional disclosure so key colors stay clear
-      for (const h of root.querySelectorAll("legend, h5, h4, .customisation-editor-group-title")) {
-        const txt = String(h.textContent || "").trim().toLowerCase();
-        const grp = h.closest(".customisation-editor-group");
-        if (grp && (txt.includes("controls") || txt.includes("radius") || txt.includes("corner")) && !grp.dataset.dsCollapsible) {
+      for (const grp of root.querySelectorAll(".customisation-editor-group:not([data-dsCollapsible])")) {
+        for (const h of grp.querySelectorAll("legend, h5, h4, .customisation-editor-group-title")) {
+          if (h.closest(".customisation-editor-group") !== grp) continue;
+          const txt = String(h.textContent || "").trim().toLowerCase();
+          if (!(txt.includes("controls") || txt.includes("radius") || txt.includes("corner"))) continue;
           grp.dataset.dsCollapsible = "1";
           const children = [...grp.children].filter((c) => c !== h);
           const d = document.createElement("details");
@@ -1017,12 +1172,16 @@
           s.textContent = `${h.textContent.trim()} (Advanced)`;
           d.append(s, ...children);
           h.replaceWith(d);
+          break;
         }
       }
     };
     if (root) {
       enhanceThemeStudio();
-      const tObs = new MutationObserver(enhanceThemeStudio);
+      const tObs = new MutationObserver(() => {
+        if (themeStudioRaf) return;
+        themeStudioRaf = addRaf(enhanceThemeStudio);
+      });
       tObs.observe(root, { childList: true });
       observers.push(tObs);
     }
@@ -1271,6 +1430,7 @@
 
     const runOpenDefaults = () => {
       for (const fn of resyncOpenHandlers) fn();
+      window.dispatchEvent(new Event("ds-settings-layout-changed"));
     };
 
     let lastActive = tabsContent.querySelector(":scope > .tab-content.active")?.id || "";
@@ -1418,30 +1578,6 @@
     }
   }
 
-  function upgradeToastNotifications() {
-    if (typeof window.showNotification !== "function" || window.showNotification.__dsUpgraded) return;
-    const orig = window.showNotification;
-    const wrapped = function dsShowNotification(message, backgroundColor = "#4CAF50") {
-      orig.call(this, message, backgroundColor);
-      addRaf(() => {
-        const toasts = [...document.body.children].filter(
-          (el) =>
-            el.tagName === "DIV" &&
-            el.style.zIndex === "200002" &&
-            el.style.pointerEvents === "none" &&
-            !el.dataset.dsToast,
-        );
-        for (const el of toasts) {
-          el.dataset.dsToast = "1";
-          el.classList.add("ds-toast-pill");
-          el.style.setProperty("--ds-toast-accent", backgroundColor || "var(--app-accent)");
-        }
-      });
-    };
-    wrapped.__dsUpgraded = true;
-    window.showNotification = wrapped;
-  }
-
   function syncAllRangeTracks(rootEl = document) {
     if (!rootEl) return;
     for (const input of rootEl.querySelectorAll('input[type="range"]')) {
@@ -1454,6 +1590,8 @@
   }
 
   function installRangeSliderPolish() {
+    const rangeRoot = document.getElementById("settingsMenu") || document.getElementById("settingsModal");
+    const rangeScope = rangeRoot || document;
     const syncOne = (input) => {
       if (input?.tagName !== "INPUT" || input.type !== "range") return;
       const min = Number(input.min || 0);
@@ -1463,13 +1601,37 @@
       input.style.setProperty("--ds-range-pct", `${pct.toFixed(2)}%`);
     };
     const onRangeUpdate = (e) => syncOne(e.target);
-    document.addEventListener("input", onRangeUpdate, { signal });
-    document.addEventListener("change", onRangeUpdate, { signal });
-    resyncOpenHandlers.push(() => syncAllRangeTracks(document));
-    addTimer(() => syncAllRangeTracks(document), 120);
-    const rangeRoot = document.getElementById("settingsMenu") || document.getElementById("settingsModal");
+    document.addEventListener("input", onRangeUpdate, { signal, passive: true });
+    document.addEventListener("change", onRangeUpdate, { signal, passive: true });
+    resyncOpenHandlers.push(() => syncAllRangeTracks(rangeScope));
+    addTimer(() => syncAllRangeTracks(rangeScope), 120);
     if (typeof MutationObserver === "function" && rangeRoot) {
-      const rObs = new MutationObserver(() => addRaf(() => syncAllRangeTracks(rangeRoot)));
+      let rangeSyncRaf = 0;
+      const pendingRanges = new Set();
+      const rObs = new MutationObserver((records) => {
+        let added = false;
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType !== 1) continue;
+            if (node.matches?.('input[type="range"]')) {
+              pendingRanges.add(node);
+              added = true;
+            }
+            for (const input of node.querySelectorAll?.('input[type="range"]') || []) {
+              pendingRanges.add(input);
+              added = true;
+            }
+          }
+        }
+        if (!added || rangeSyncRaf) return;
+        rangeSyncRaf = addRaf(() => {
+          rangeSyncRaf = 0;
+          for (const input of pendingRanges) {
+            if (input.isConnected) syncOne(input);
+          }
+          pendingRanges.clear();
+        });
+      });
       rObs.observe(rangeRoot, { childList: true, subtree: true });
       observers.push(rObs);
     }
@@ -1488,7 +1650,7 @@
     installRangeSliderPolish();
     installTabAndSectionMotion();
     installDashboardAndMainMotion();
-    upgradeToastNotifications();
+    window.__dsSyncSettingsHeader?.();
   }
 
   if (document.readyState === "loading") {

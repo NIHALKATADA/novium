@@ -1,6 +1,8 @@
 
       const notificationQueue = [];
-      let isNotificationActive = false;
+      const activeToasts = new Map();
+      const toastCoalesceUntil = new Map();
+      let toastRegion = null;
       let generationProgressState = null;
       // Manual searches have independent state and hide timers so they can
       // share the rail without replacing a schema/import job in progress.
@@ -524,52 +526,245 @@
         );
       }
 
-      function showNotification(message, backgroundColor = "#4CAF50") {
-        notificationQueue.push({ message, backgroundColor });
-        if (!isNotificationActive) {
-          processNextNotification();
-        }
+      const TOAST_MAX_VISIBLE = 3;
+      const TOAST_MAX_QUEUE = 8;
+      const TOAST_COALESCE_MS = 1500;
+      const TOAST_EXIT_MS = 340;
+      const TOAST_TONE_BY_COLOR = new Map([
+        ["#4caf50", "success"],
+        ["#2196f3", "info"],
+        ["#ff9800", "warn"],
+        ["#f44336", "error"],
+      ]);
+      const TOAST_TONE_ICON = { success: "\u2713", info: "i", warn: "!", error: "\u00d7", custom: "\u2022" };
+
+      function normalizeToastColor(value) {
+        const color = String(value || "").trim().toLowerCase();
+        return /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/.test(color) ? color : "";
       }
 
-      function processNextNotification() {
-        if (notificationQueue.length === 0) {
-          isNotificationActive = false;
+      function toastToneForColor(backgroundColor) {
+        return TOAST_TONE_BY_COLOR.get(normalizeToastColor(backgroundColor)) || "custom";
+      }
+
+      function toastDuration(message, tone) {
+        const duration = Math.min(8000, 2800 + String(message || "").length * 40);
+        return tone === "error" ? Math.max(duration, 8000) : duration;
+      }
+
+      function toastKey(message, backgroundColor) {
+        return `${message}\u0000${normalizeToastColor(backgroundColor) || String(backgroundColor || "").trim()}`;
+      }
+
+      function ensureToastRegion() {
+        if (toastRegion?.isConnected) return toastRegion;
+        if (!document.body) return null;
+        toastRegion = document.createElement("div");
+        toastRegion.id = "dsToastRegion";
+        toastRegion.className = "ds-toast-region";
+        toastRegion.setAttribute("role", "region");
+        toastRegion.setAttribute("aria-label", typeof tUi === "function" ? tUi("notifications.regionLabel", "Notifications") : "Notifications");
+        toastRegion.setAttribute("aria-live", "polite");
+        toastRegion.setAttribute("aria-atomic", "false");
+        document.body.appendChild(toastRegion);
+        return toastRegion;
+      }
+
+      function startToastTimer(notif) {
+        const state = notif._toastState;
+        if (!state || state.dismissing || state.paused) return;
+        clearTimeout(state.timer);
+        state.startedAt = performance.now();
+        state.timer = window.setTimeout(() => {
+          state.timer = 0;
+          if (notif.contains(document.activeElement)) {
+            state.remaining = 0;
+            state.paused = true;
+            notif.dataset.paused = "true";
+            return;
+          }
+          dismissToast(notif);
+        }, Math.max(0, state.remaining));
+      }
+
+      function pauseToast(notif) {
+        const state = notif._toastState;
+        if (!state || state.dismissing || state.paused) return;
+        state.remaining = Math.max(0, state.remaining - (performance.now() - state.startedAt));
+        clearTimeout(state.timer);
+        state.timer = 0;
+        state.paused = true;
+        notif.dataset.paused = "true";
+      }
+
+      function resumeToast(notif) {
+        const state = notif._toastState;
+        if (!state || state.dismissing || !state.paused) return;
+        // Keep the timer paused while keyboard focus remains inside the toast.
+        if (notif.contains(document.activeElement)) return;
+        state.paused = false;
+        delete notif.dataset.paused;
+        if (state.remaining <= 0) {
+          dismissToast(notif);
           return;
         }
-
-        isNotificationActive = true;
-        const { message, backgroundColor } = notificationQueue.shift();
-
-        const notif = document.createElement("div");
-        notif.textContent = message;
-        notif.style.position = "fixed";
-        notif.style.top = "100px";
-        notif.style.left = "50%";
-        notif.style.transform = "translateX(-50%)";
-        notif.style.backgroundColor = backgroundColor;
-        notif.style.color = "white";
-        notif.style.padding = "10px 20px";
-        notif.style.borderRadius = "5px";
-        notif.style.boxShadow = "0px 2px 8px rgba(0,0,0,0.3)";
-        // Keep feedback above Settings and other modal layers.
-        notif.style.zIndex = 200002;
-        notif.style.fontWeight = "bold";
-        notif.style.fontFamily = "sans-serif";
-        notif.style.opacity = "0";
-        notif.style.transition = "opacity 0.3s ease";
-        notif.style.pointerEvents = "none";
-        notif.style.userSelect = "none";
-        document.body.appendChild(notif);
-        requestAnimationFrame(() => (notif.style.opacity = "1"));
-
-        setTimeout(() => {
-          notif.style.opacity = "0";
-          setTimeout(() => {
-            notif.remove();
-            processNextNotification();
-          }, 300);
-        }, 4000);
+        startToastTimer(notif);
       }
+
+      function restartToastTimer(notif) {
+        const state = notif._toastState;
+        if (!state || state.dismissing) return;
+        state.remaining = state.duration;
+        if (!state.paused) startToastTimer(notif);
+      }
+
+      function dismissToast(notif) {
+        const state = notif._toastState;
+        if (!state || state.dismissing) return;
+        state.dismissing = true;
+        clearTimeout(state.timer);
+        state.timer = 0;
+        if (state.enterRaf1) { cancelAnimationFrame(state.enterRaf1); state.enterRaf1 = 0; }
+        if (state.enterRaf2) { cancelAnimationFrame(state.enterRaf2); state.enterRaf2 = 0; }
+        notif.classList.remove("is-entering");
+        notif.classList.add("is-leaving");
+        let finished = false;
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          state.abort?.abort();
+          if (notif.isConnected) notif.remove();
+          activeToasts.delete(state.key);
+          drainToastQueue();
+        };
+        const onTransitionEnd = event => {
+          if (event.target === notif && event.propertyName === "opacity") finish();
+        };
+        notif.addEventListener("transitionend", onTransitionEnd, { signal: state.abort?.signal });
+        window.setTimeout(finish, TOAST_EXIT_MS + 40);
+      }
+
+      function renderToast(item) {
+        const region = ensureToastRegion();
+        if (!region) return;
+        const notif = document.createElement("div");
+        notif.className = `ds-toast-pill is-${item.tone}`;
+        notif.dataset.tone = item.tone;
+        notif.setAttribute("role", item.tone === "error" ? "alert" : "status");
+        if (item.tone === "custom") notif.style.setProperty("--ds-toast-accent", item.color || "var(--app-accent)");
+
+        const icon = document.createElement("span");
+        icon.className = "ds-toast-icon";
+        icon.setAttribute("aria-hidden", "true");
+        icon.textContent = TOAST_TONE_ICON[item.tone] || TOAST_TONE_ICON.custom;
+
+        const message = document.createElement("span");
+        message.className = "ds-toast-message";
+        message.textContent = item.message;
+
+        const dismiss = document.createElement("button");
+        dismiss.type = "button";
+        dismiss.className = "ds-toast-dismiss";
+        dismiss.setAttribute("aria-label", typeof tUi === "function" ? tUi("notifications.dismiss", "Dismiss notification") : "Dismiss notification");
+        dismiss.textContent = "\u00d7";
+
+        notif.append(icon, message, dismiss);
+        const duration = toastDuration(item.message, item.tone);
+        const abort = new AbortController();
+        notif.dataset.toastDuration = String(duration);
+        notif._toastState = {
+          key: item.key,
+          duration,
+          remaining: duration,
+          startedAt: 0,
+          timer: 0,
+          enterRaf1: 0,
+          enterRaf2: 0,
+          paused: false,
+          dismissing: false,
+          abort,
+        };
+
+        dismiss.addEventListener("click", () => dismissToast(notif), { signal: abort.signal });
+        notif.addEventListener("pointerenter", () => pauseToast(notif), { signal: abort.signal, passive: true });
+        notif.addEventListener("pointerleave", () => resumeToast(notif), { signal: abort.signal, passive: true });
+        notif.addEventListener("focusin", () => pauseToast(notif), { signal: abort.signal });
+        notif.addEventListener("focusout", event => {
+          if (!notif.contains(event.relatedTarget)) resumeToast(notif);
+        }, { signal: abort.signal });
+        notif.addEventListener("keydown", event => {
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          event.stopPropagation();
+          dismissToast(notif);
+        }, { signal: abort.signal });
+
+        activeToasts.set(item.key, notif);
+        notif.classList.add("is-entering");
+        region.appendChild(notif);
+        notif._toastState.enterRaf1 = requestAnimationFrame(() => {
+          notif._toastState.enterRaf1 = 0;
+          if (!notif.isConnected || notif._toastState.dismissing) return;
+          notif._toastState.enterRaf2 = requestAnimationFrame(() => {
+            notif._toastState.enterRaf2 = 0;
+            if (notif.isConnected && !notif._toastState.dismissing) {
+              notif.classList.remove("is-entering");
+            }
+          });
+        });
+        startToastTimer(notif);
+      }
+
+      function drainToastQueue() {
+        while (activeToasts.size < TOAST_MAX_VISIBLE && notificationQueue.length) {
+          const item = notificationQueue.shift();
+          if (activeToasts.has(item.key)) continue;
+          renderToast(item);
+        }
+      }
+
+      function showNotification(message, backgroundColor = "#4CAF50") {
+        const text = String(message ?? "").trim();
+        if (!text) return;
+        const color = String(backgroundColor || "").trim() || "#4CAF50";
+        const key = toastKey(text, color);
+        const now = performance.now();
+        const active = activeToasts.get(key);
+        if (active) {
+          restartToastTimer(active);
+          return;
+        }
+        if (notificationQueue.some(item => item.key === key)) return;
+        if ((toastCoalesceUntil.get(key) || 0) > now) return;
+        toastCoalesceUntil.set(key, now + TOAST_COALESCE_MS);
+        if (toastCoalesceUntil.size > 32) {
+          for (const [entryKey, until] of toastCoalesceUntil) {
+            if (until <= now) toastCoalesceUntil.delete(entryKey);
+          }
+        }
+
+        notificationQueue.push({ message: text, color, key, tone: toastToneForColor(color) });
+        while (notificationQueue.length > TOAST_MAX_QUEUE) {
+          const dropIndex = notificationQueue.findIndex(item => item.tone !== "error");
+          notificationQueue.splice(dropIndex >= 0 ? dropIndex : 0, 1);
+        }
+        drainToastQueue();
+      }
+
+      window.addEventListener("pagehide", () => {
+        for (const notif of activeToasts.values()) {
+          if (notif._toastState) {
+            clearTimeout(notif._toastState.timer);
+            if (notif._toastState.enterRaf1) cancelAnimationFrame(notif._toastState.enterRaf1);
+            if (notif._toastState.enterRaf2) cancelAnimationFrame(notif._toastState.enterRaf2);
+            notif._toastState.abort?.abort();
+          }
+        }
+        activeToasts.clear();
+        notificationQueue.length = 0;
+        toastRegion?.remove();
+        toastRegion = null;
+      }, { once: true });
 
       const SUPPRESS_MSG_PATTERNS = [
         /Save path is missing/i,
@@ -793,6 +988,7 @@
       }
 
       window.addEventListener("DOMContentLoaded", () => {
+        ensureToastRegion();
         window.api
           ?.getActiveGenerationProgress?.()
           ?.then((payload) => {

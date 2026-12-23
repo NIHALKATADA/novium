@@ -30,7 +30,10 @@
     <div class="ach">
       <div class="icon"><img src="" alt="Icon" /></div>
       <div class="text_wrap">
-        <p class="title"></p>
+        <div class="title-row">
+          <p class="title"></p>
+          <span class="rarity-badge" hidden></span>
+        </div>
         <span class="detail"></span>
       </div>
     </div>
@@ -79,14 +82,55 @@
           }, safeDelay);
         }
 
-        function onPayload(displayName, description, iconPath, scale) {
+        function onPayload(data) {
+          const displayName = data?.displayName;
+          const description = data?.description;
+          const iconPath = data?.iconPath || data?.icon;
+          const scale = data?.scale;
           const ach = document.querySelector(".ach");
           const titleEl = document.querySelector(".title");
           const detailEl = document.querySelector(".detail");
+          const badgeEl = document.querySelector(".rarity-badge");
           const iconEl = document.querySelector(".icon img");
 
           if (displayName != null) titleEl.textContent = displayName;
           if (description != null) detailEl.textContent = description;
+
+          // Rare / Platinum visual state
+          const isPlatinum = data?.isPlatinum === true;
+          const isRare = !isPlatinum && (data?.isRare === true || Boolean(data?.rarityTier));
+          let tier = String(data?.rarityTier || "").trim().toLowerCase();
+          if (isRare && !["gold", "silver", "bronze"].includes(tier)) {
+            const pctNum = Number(data?.rarityPct);
+            if (Number.isFinite(pctNum)) {
+              tier = pctNum <= 1 ? "gold" : pctNum <= 5 ? "silver" : "bronze";
+            } else {
+              tier = "silver";
+            }
+          }
+          ach.classList.remove("is-rare", "is-platinum", "tier-gold", "tier-silver", "tier-bronze");
+          if (isPlatinum) {
+            ach.classList.add("is-platinum");
+            if (badgeEl) {
+              badgeEl.textContent = "PLATINUM";
+              badgeEl.hidden = false;
+            }
+          } else if (isRare) {
+            ach.classList.add("is-rare", `tier-${tier}`);
+            if (badgeEl) {
+              const pct = Number(data?.rarityPct);
+              const showPct = data?.showRarityPercentage !== false;
+              badgeEl.textContent =
+                showPct && Number.isFinite(pct) && pct >= 0
+                  ? `RARE · ${pct.toFixed(1)}%`
+                  : "RARE";
+              badgeEl.hidden = false;
+            }
+          } else if (badgeEl) {
+            badgeEl.textContent = "";
+            badgeEl.hidden = true;
+          }
+
           if (iconPath) {
             const p = String(iconPath);
             const normalized = p.replace(/\\/g, "/");
@@ -125,24 +169,10 @@
         }
 
         // API path
-        window.api?.onNotification?.((data) =>
-          onPayload(
-            data?.displayName,
-            data?.description,
-            data?.iconPath || data?.icon,
-            data?.scale
-          )
-        );
+        window.api?.onNotification?.((data) => onPayload(data));
 
         // Legacy electronAPI path
-        window.electronAPI?.onNotification?.((data) =>
-          onPayload(
-            data?.displayName,
-            data?.description,
-            data?.icon || data?.iconPath,
-            data?.scale
-          )
-        );
+        window.electronAPI?.onNotification?.((data) => onPayload(data));
       });
     </script>
   </body>

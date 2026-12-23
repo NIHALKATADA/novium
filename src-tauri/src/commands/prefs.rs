@@ -144,6 +144,10 @@ pub fn default_preferences() -> Value {
         ("steamApiKey", json!("")),
         ("steamOfficialSteamId", json!("")),
         ("epicOfficialAccountId", json!("")),
+        ("quickSetupCompleted", json!(false)),
+        ("quickStartDismissed", json!(false)),
+        ("quickStartCompletedSteps", json!({})),
+        ("tutorialCompleted", json!(false)),
     ];
     for (k, v) in entries {
         map.insert((*k).to_string(), v.clone());

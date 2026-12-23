@@ -810,23 +810,31 @@
         grid.__hoverSyncBound = true;
 
         let raf = 0;
+        let rafCard = null;
         let lastCard = null;
         const search = document.getElementById("dashboardSearchInput");
 
         const activateFromHover = (card) => {
+          raf = 0;
+          rafCard = null;
           if (window.__dashboardInputMode === "navigation") return;
           if (!card || (card === lastCard && card.classList.contains("active"))) return;
           lastCard = card;
 
           const name = card.getAttribute("data-name") || "";
-          window.setActiveCard?.(name, card);
-
-          try {
-            grid.querySelectorAll(".dash-card").forEach((c) =>
-              c.querySelector(".dash-play")?.classList.remove("force-show"),
-            );
-            card.querySelector(".dash-play")?.classList.add("force-show");
-          } catch {}
+          if (typeof window.setActiveCard === "function") {
+            window.setActiveCard(name, card);
+            try {
+              card.querySelector(".dash-play")?.classList.add("force-show");
+            } catch {}
+          } else {
+            try {
+              grid.querySelectorAll(".dash-card").forEach((c) =>
+                c.querySelector(".dash-play")?.classList.remove("force-show"),
+              );
+              card.querySelector(".dash-play")?.classList.add("force-show");
+            } catch {}
+          }
 
           const searchFocused = document.activeElement === search;
           const shouldFocus =
@@ -851,11 +859,21 @@
 
           const card = e.target.closest(".dash-card");
           if (!card || !grid.contains(card)) return;
+          if (raf && rafCard === card) return;
+          if (card === lastCard && card.classList.contains("active")) {
+            if (raf) {
+              cancelAnimationFrame(raf);
+              raf = 0;
+              rafCard = null;
+            }
+            return;
+          }
 
           cancelAnimationFrame(raf);
+          rafCard = card;
           raf = requestAnimationFrame(() => activateFromHover(card));
         };
-        grid.addEventListener("pointerover", syncHoveredCard);
+        grid.addEventListener("pointerover", syncHoveredCard, { passive: true });
         grid.addEventListener("pointermove", syncHoveredCard, { passive: true });
       }
 

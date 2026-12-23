@@ -34,6 +34,10 @@
         <span id="appTitle" class="titlebar-title">Novium</span>
       </div>
       <div class="titlebar-controls">
+        <button id="helpCenterBtn" type="button" class="titlebar-button" aria-label="Help &amp; Quick Start" title="Help &amp; Quick Start" aria-haspopup="menu" aria-expanded="false">
+          <i class="fas fa-question-circle" aria-hidden="true"></i>
+          <span class="titlebar-fallback" aria-hidden="true">?</span>
+        </button>
         <button id="settingsBtn" type="button" class="titlebar-button" aria-label="Settings">
           <i class="fas fa-cog" aria-hidden="true"></i>
           <span class="titlebar-fallback" aria-hidden="true">⚙</span>
@@ -5415,6 +5419,17 @@
                       Config Form
                     </h2>
 
+                    <div id="configQuickFillBar" class="ds-config-quickfill">
+                      <label for="configQuickFillInput">Quick Fill (Steam URL or drop .exe)</label>
+                      <input
+                        type="text"
+                        id="configQuickFillInput"
+                        placeholder="Paste Steam Store / SteamDB URL or drop a game .exe here…"
+                        autocomplete="off"
+                      />
+                      <span id="configQuickFillHint" class="hint ds-config-quickfill-hint" role="status" aria-live="polite"></span>
+                    </div>
+
                     <div
                       id="new-config-form"
                       style="
@@ -7177,6 +7192,194 @@
       <div id="mainSaveCheckpointsHost" class="dashboard-details-saves"></div>
     </dialog>
 
+    <dialog
+      id="saveImportPreviewDialog"
+      class="ds-saves-dialog ds-save-import-dialog"
+      closedby="any"
+      aria-labelledby="saveImportPreviewTitle"
+    >
+      <div class="ds-saves-dialog-header">
+        <h2 id="saveImportPreviewTitle" class="ds-saves-dialog-title">
+          Import Portable Save
+        </h2>
+        <button
+          id="saveImportCloseBtn"
+          class="ds-saves-dialog-close"
+          type="button"
+        >
+          Close
+        </button>
+      </div>
+      <div class="ds-save-import-body">
+        <div id="saveImportSummary" class="ds-save-import-summary"></div>
+        <div id="saveImportWarningBox" class="ds-save-import-warning" role="alert" hidden></div>
+        <div class="ds-save-import-field">
+          <span class="ds-save-import-label">Destination save folder</span>
+          <div class="ds-save-import-dest-row">
+            <code id="saveImportTargetDir" class="ds-save-import-path">Detecting…</code>
+            <button id="saveImportChangeDirBtn" type="button" class="dashboard-save-mini-btn">
+              Change Folder…
+            </button>
+          </div>
+        </div>
+        <label id="saveImportRemapRow" class="ds-save-import-check" hidden>
+          <input id="saveImportRemapCheckbox" type="checkbox" checked />
+          <span id="saveImportRemapLabel">Remap SteamID folder automatically</span>
+        </label>
+        <label class="ds-save-import-check">
+          <input id="saveImportSafetyBackupCheckbox" type="checkbox" checked />
+          <span>Create safety backup of existing target saves before overwriting</span>
+        </label>
+        <div class="ds-save-import-foot">
+          <button id="saveImportCancelBtn" type="button" class="dashboard-save-mini-btn">
+            Cancel
+          </button>
+          <button id="saveImportConfirmBtn" type="button" class="dashboard-checkpoint-btn">
+            Import Save
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog
+      id="noviumQuickSetupDialog"
+      class="ds-quick-setup-dialog"
+      closedby="any"
+      aria-labelledby="quickSetupTitle"
+    >
+      <div class="ds-quick-setup-head">
+        <div>
+          <h2 id="quickSetupTitle" class="ds-quick-setup-title">Quick Setup</h2>
+          <p class="ds-quick-setup-sub">Get Novium ready in under a minute — every step is optional.</p>
+        </div>
+        <button id="quickSetupCloseBtn" type="button" class="ds-saves-dialog-close" aria-label="Close Quick Setup">
+          Close
+        </button>
+      </div>
+      <ol id="quickSetupStepper" class="ds-qs-stepper" aria-label="Setup steps">
+        <li class="ds-qs-step is-active" data-step="1"><span>1</span> Start</li>
+        <li class="ds-qs-step" data-step="2"><span>2</span> Library</li>
+        <li class="ds-qs-step" data-step="3"><span>3</span> Saves &amp; Style</li>
+      </ol>
+      <div class="ds-qs-body">
+        <section id="quickSetupStep1" class="ds-qs-panel" data-step-panel="1">
+          <div class="ds-qs-choice-grid">
+            <button id="quickSetupNewDeviceBtn" type="button" class="ds-qs-choice-card is-primary">
+              <strong>Set Up This PC (Fast)</strong>
+              <span>Auto-detect Steam, Epic, and emulator game folders in seconds without scanning entire drives.</span>
+            </button>
+            <button id="quickSetupRestoreBtn" type="button" class="ds-qs-choice-card">
+              <strong>Restore Profile Backup</strong>
+              <span>Import an existing .achbackup archive with your themes, configs, and preferences.</span>
+            </button>
+          </div>
+          <p id="quickSetupStep1Status" class="hint" role="status" aria-live="polite"></p>
+        </section>
+
+        <section id="quickSetupStep2" class="ds-qs-panel" data-step-panel="2" hidden>
+          <div class="ds-qs-toolbar">
+            <button id="quickSetupAddFolderBtn" type="button" class="dashboard-save-mini-btn">Add Folder…</button>
+            <button id="quickSetupDeepScanBtn" type="button" class="dashboard-save-mini-btn">Deep Scan Drives</button>
+            <span id="quickSetupFolderStatus" class="hint" role="status" aria-live="polite"></span>
+          </div>
+          <div id="quickSetupFolderList" class="ds-qs-folder-list" role="list" aria-label="Detected game folders"></div>
+          <div class="ds-qs-accounts-row">
+            <span id="quickSetupSteamStatus" class="ds-qs-pill">Steam: Checking…</span>
+            <span id="quickSetupEpicStatus" class="ds-qs-pill">Epic: Not connected</span>
+            <button id="quickSetupOpenAccountsBtn" type="button" class="dashboard-save-mini-btn">Open Accounts in Settings</button>
+          </div>
+        </section>
+
+        <section id="quickSetupStep3" class="ds-qs-panel" data-step-panel="3" hidden>
+          <div class="ds-qs-section">
+            <div class="ds-qs-section-head">
+              <strong>Save Backups (Ludusavi)</strong>
+              <span id="quickSetupLudusaviStatus" class="ds-qs-pill">Checking…</span>
+            </div>
+            <div class="ds-qs-toolbar">
+              <button id="quickSetupInstallLudusaviBtn" type="button" class="dashboard-checkpoint-btn">Auto-Install Ludusavi</button>
+              <button id="quickSetupBrowseLudusaviBtn" type="button" class="dashboard-save-mini-btn">Browse ludusavi.exe…</button>
+            </div>
+            <label class="ds-save-import-check">
+              <input id="quickSetupAutoBackupCheckbox" type="checkbox" checked />
+              <span>Automatically back up game saves when exiting a game</span>
+            </label>
+          </div>
+          <div class="ds-qs-section">
+            <div class="ds-qs-section-head">
+              <strong>Notification Style</strong>
+              <button id="quickSetupTestPopupBtn" type="button" class="dashboard-save-mini-btn">Test Popup</button>
+            </div>
+            <div id="quickSetupPresetChips" class="ds-qs-preset-chips" role="radiogroup" aria-label="Notification preset">
+              <button type="button" class="ds-qs-preset-chip is-selected" data-preset="Clean" role="radio" aria-checked="true">Clean</button>
+              <button type="button" class="ds-qs-preset-chip" data-preset="Steam" role="radio" aria-checked="false">Steam</button>
+              <button type="button" class="ds-qs-preset-chip" data-preset="PlayStation 5" role="radio" aria-checked="false">PlayStation 5</button>
+              <button type="button" class="ds-qs-preset-chip" data-preset="Xbox" role="radio" aria-checked="false">Xbox</button>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div class="ds-qs-foot">
+        <button id="quickSetupBackBtn" type="button" class="dashboard-save-mini-btn" hidden>Back</button>
+        <button id="quickSetupSkipBtn" type="button" class="dashboard-save-mini-btn">Skip Setup</button>
+        <div class="ds-qs-foot-right">
+          <button id="quickSetupNextBtn" type="button" class="dashboard-checkpoint-btn">Next</button>
+          <button id="quickSetupFinishBtn" type="button" class="dashboard-checkpoint-btn" hidden>Finish &amp; Open Library</button>
+        </div>
+      </div>
+    </dialog>
+
+    <div id="noviumHelpPopover" class="ds-help-popover hidden" popover="manual" role="menu" aria-label="Help and Quick Start">
+      <button id="helpActionTour" type="button" class="ds-help-item" role="menuitem">
+        <strong>Start 45s Interactive Tour</strong>
+        <span>5 quick callouts around the main workspace</span>
+      </button>
+      <button id="helpActionChecklist" type="button" class="ds-help-item" role="menuitem">
+        <strong>Quick Start Checklist</strong>
+        <span>Track setup progress and test features</span>
+      </button>
+      <button id="helpActionQuickSetup" type="button" class="ds-help-item" role="menuitem">
+        <strong>Quick Setup Wizard</strong>
+        <span>Fast folder scan, Ludusavi install &amp; style</span>
+      </button>
+      <button id="helpActionTransferSave" type="button" class="ds-help-item" role="menuitem">
+        <strong>Transfer / Import a Game Save</strong>
+        <span>Export or import portable cross-PC save bundles</span>
+      </button>
+    </div>
+
+    <aside id="noviumQuickStartCard" class="ds-quickstart-card hidden" popover="manual" aria-label="Quick Start Checklist">
+      <button id="quickStartTogglePill" type="button" class="ds-qs-pill-toggle" aria-expanded="false" aria-controls="quickStartBody">
+        <span id="quickStartProgressText">Quick Start · 0/4</span>
+      </button>
+      <div id="quickStartBody" class="ds-qs-card-body" hidden>
+        <div class="ds-qs-card-head">
+          <strong>Quick Start</strong>
+          <button id="quickStartDismissBtn" type="button" class="ds-qs-dismiss" aria-label="Dismiss Quick Start checklist">&times;</button>
+        </div>
+        <ul id="quickStartList" class="ds-qs-checklist"></ul>
+        <div class="ds-qs-card-foot">
+          <button id="quickStartTourBtn" type="button" class="dashboard-save-mini-btn">Take 45s Tour</button>
+        </div>
+      </div>
+    </aside>
+
+    <div id="noviumTourOverlay" class="ds-tour-overlay hidden" popover="manual" role="dialog" aria-modal="true" aria-labelledby="noviumTourTitle">
+      <div id="noviumTourSpotlight" class="ds-tour-spotlight" aria-hidden="true"></div>
+      <div id="noviumTourCard" class="ds-tour-card">
+        <div class="ds-tour-head">
+          <span id="noviumTourStepCounter" class="ds-qs-pill">1 / 5</span>
+          <button id="noviumTourSkipBtn" type="button" class="ds-qs-dismiss" aria-label="Skip tour">Skip</button>
+        </div>
+        <h3 id="noviumTourTitle" class="ds-tour-title"></h3>
+        <p id="noviumTourBody" class="ds-tour-body"></p>
+        <div class="ds-tour-foot">
+          <button id="noviumTourBackBtn" type="button" class="dashboard-save-mini-btn">Back</button>
+          <button id="noviumTourNextBtn" type="button" class="dashboard-checkpoint-btn">Next</button>
+        </div>
+      </div>
+    </div>
+
     <script defer src="utils/i18n-ui.js"></script>
     <script defer src="utils/library-stats.js"></script>
     <script defer src="utils/notification-placement.js"></script>
@@ -7221,6 +7424,7 @@
     <script defer src="utils/app/18-dashboard.js"></script>
     <script defer src="utils/app/19-dashboard-layout.js"></script>
     <script defer src="utils/app/20-global-navigation.js"></script>
+    <script defer src="utils/onboarding-tutorial.js"></script>
     <script defer src="utils/static-event-bindings.js"></script>
     <script defer src="utils/game-artwork-controls.js"></script>
   </body>

@@ -700,40 +700,64 @@
         );
 
         if (mainPresetDropdown && settingsPresetDropdown) {
+          const selectMatchingOption = (select, wanted) => {
+            if (!select || wanted == null || wanted === "") return false;
+            const target = String(wanted);
+            const targetLower = target.toLowerCase();
+            const match =
+              Array.from(select.options).find((opt) => opt.value === target) ||
+              Array.from(select.options).find(
+                (opt) => opt.value.toLowerCase() === targetLower,
+              );
+            if (!match) return false;
+            select.value = match.value;
+            return true;
+          };
           settingsPresetDropdown.innerHTML = mainPresetDropdown.innerHTML;
           const selectedPreset = prefs.preset || mainPresetDropdown.value;
-          if (
-            selectedPreset &&
-            Array.from(settingsPresetDropdown.options).some(
-              (option) => option.value === selectedPreset,
-            )
-          ) {
-            settingsPresetDropdown.value = selectedPreset;
-          }
+          selectMatchingOption(settingsPresetDropdown, selectedPreset);
           const rarePresetDropdown = document.getElementById(
             "settings-rarePresetDropdown",
           );
           if (rarePresetDropdown) {
             rarePresetDropdown.innerHTML = mainPresetDropdown.innerHTML;
-            rarePresetDropdown.value =
-              prefs.rarePreset || rarePresetDropdown.value || "default";
+            if (
+              !selectMatchingOption(
+                rarePresetDropdown,
+                prefs.rarePreset || rarePresetDropdown.value || "default",
+              )
+            ) {
+              selectMatchingOption(rarePresetDropdown, "default");
+            }
           }
           const platinumPresetDropdown = document.getElementById(
             "settings-platinumPresetDropdown",
           );
           if (platinumPresetDropdown) {
             platinumPresetDropdown.innerHTML = mainPresetDropdown.innerHTML;
-            platinumPresetDropdown.value =
-              prefs.platinumPreset || platinumPresetDropdown.value || "default";
+            if (
+              !selectMatchingOption(
+                platinumPresetDropdown,
+                prefs.platinumPreset || platinumPresetDropdown.value || "default",
+              )
+            ) {
+              selectMatchingOption(platinumPresetDropdown, "default");
+            }
           }
           for (const setting of EMULATOR_NOTIFICATION_SETTINGS) {
             const presetDropdown = document.getElementById(setting.presetId);
             if (!presetDropdown) continue;
             presetDropdown.innerHTML = mainPresetDropdown.innerHTML;
-            presetDropdown.value =
-              prefs[getEmulatorPrefKey(setting, "Preset")] ||
-              presetDropdown.value ||
-              "default";
+            if (
+              !selectMatchingOption(
+                presetDropdown,
+                prefs[getEmulatorPrefKey(setting, "Preset")] ||
+                  presetDropdown.value ||
+                  "default",
+              )
+            ) {
+              selectMatchingOption(presetDropdown, "default");
+            }
           }
           refreshNativeWindowsNotificationControls();
         }

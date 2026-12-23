@@ -36,6 +36,7 @@ pub struct AppState {
     pub exe_search_cancel: AtomicBool,
     pub generation_progress: Mutex<Option<Value>>,
     pub pending_restore_tokens: Mutex<HashMap<String, std::path::PathBuf>>,
+    pub pending_save_import_tokens: Mutex<HashMap<String, std::path::PathBuf>>,
     pub ach_table_view_state: Mutex<Value>,
 }
 
@@ -57,6 +58,7 @@ impl AppState {
             exe_search_cancel: AtomicBool::new(false),
             generation_progress: Mutex::new(None),
             pending_restore_tokens: Mutex::new(HashMap::new()),
+            pending_save_import_tokens: Mutex::new(HashMap::new()),
             ach_table_view_state: Mutex::new(Value::Null),
         }
     }

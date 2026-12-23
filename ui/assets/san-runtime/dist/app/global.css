@@ -336,7 +336,6 @@ input[type="password"] {
         rotate var(--transition),
         background-color var(--transition),
         box-shadow var(--transition);
-    will-change: contents;
 }
 
 .menubtn:hover {

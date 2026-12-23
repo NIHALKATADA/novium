@@ -583,15 +583,112 @@
             "ui.config.createNewBtn",
             "Create New Config",
           );
-          localStorage.setItem("configSavedMessage", result.message);
-          localStorage.setItem(
-            "configSavedSuccess",
-            result.success ? "true" : "false",
-          );
-
-          window.location.reload();
+          if (typeof window.api?.loadConfigs === "function") {
+            const modal = document.getElementById("configModal");
+            if (modal) {
+              modal.classList.add("hidden");
+              modal.setAttribute("aria-hidden", "true");
+              modal.inert = true;
+            }
+            document.body.classList.remove("modal-open");
+            resetConfigForm();
+            try {
+              const cfgs = await window.api.loadConfigs();
+              const normalized = typeof normalizeConfigList === "function" ? normalizeConfigList(cfgs) : cfgs;
+              if (typeof renderConfigs === "function") renderConfigs(normalized);
+              if (typeof reloadConfigsDropdown === "function") await reloadConfigsDropdown(true);
+              if (window.__dashboardOpen && typeof buildDashboard === "function") {
+                await buildDashboard();
+              } else {
+                window.__dashboardNeedsRebuild = true;
+              }
+            } catch {
+              window.__dashboardNeedsRebuild = true;
+            }
+            window.dispatchEvent(new CustomEvent("novium:quickstart-progress", { detail: { step: "games" } }));
+          } else {
+            localStorage.setItem("configSavedMessage", result.message);
+            localStorage.setItem(
+              "configSavedSuccess",
+              result.success ? "true" : "false",
+            );
+            window.location.reload();
+          }
         }
       });
+
+      // ---- Quick Fill (Steam Store / SteamDB URL or .exe path / drag-and-drop) ----
+      (function initConfigQuickFill() {
+        const input = document.getElementById("configQuickFillInput");
+        const bar = document.getElementById("configQuickFillBar");
+        const hint = document.getElementById("configQuickFillHint");
+        const modal = document.getElementById("configModal");
+        if (!input || !bar) return;
+        const qfAc = new AbortController();
+        window.addEventListener("pagehide", () => qfAc.abort(), { once: true });
+
+        const applyQuickFillText = (raw) => {
+          const text = String(raw || "").trim().replace(/^["']|["']$/g, "");
+          if (!text) return;
+          const steamMatch = text.match(/(?:store\.steampowered\.com|steamdb\.info)\/app\/(\d+)(?:\/([^/?#]+))?/i);
+          if (steamMatch) {
+            const appidEl = document.getElementById("appid");
+            const nameEl = document.getElementById("configName");
+            if (appidEl) appidEl.value = steamMatch[1];
+            const slug = steamMatch[2] ? decodeURIComponent(steamMatch[2]).replace(/[_-]+/g, " ").trim() : "";
+            if (slug && nameEl && !nameEl.value.trim()) {
+              nameEl.value = slug;
+            }
+            if (hint) hint.textContent = `Filled AppID ${steamMatch[1]}${slug ? ` and name "${slug}"` : ""} from Steam URL.`;
+            return;
+          }
+          if (/\.exe$/i.test(text) && (text.includes("\\") || text.includes("/"))) {
+            const exeEl = document.getElementById("executablePath");
+            const procEl = document.getElementById("processName");
+            const nameEl = document.getElementById("configName");
+            const findBtn = document.getElementById("findExecutableBtn");
+            const norm = text.replace(/\//g, "\\");
+            const parts = norm.split("\\").filter(Boolean);
+            const exeName = parts[parts.length - 1] || "";
+            const parentFolder = parts.length >= 2 ? parts[parts.length - 2] : "";
+            if (exeEl) {
+              exeEl.value = norm;
+              exeEl.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+            if (findBtn) findBtn.disabled = true;
+            if (procEl && !procEl.value.trim() && exeName) procEl.value = exeName;
+            if (nameEl && !nameEl.value.trim() && parentFolder) nameEl.value = parentFolder;
+            if (hint) hint.textContent = `Filled executable "${exeName}"${parentFolder ? ` (${parentFolder})` : ""}.`;
+          }
+        };
+
+        input.addEventListener("input", () => applyQuickFillText(input.value), { signal: qfAc.signal });
+        input.addEventListener("paste", (evt) => {
+          const pasted = evt.clipboardData?.getData("text/plain");
+          if (pasted) setTimeout(() => applyQuickFillText(pasted), 0);
+        }, { signal: qfAc.signal });
+
+        const dropTargets = [bar, modal].filter(Boolean);
+        for (const target of dropTargets) {
+          target.addEventListener("dragover", (evt) => {
+            evt.preventDefault();
+            bar.classList.add("is-drag-over");
+          }, { signal: qfAc.signal });
+          target.addEventListener("dragleave", () => {
+            bar.classList.remove("is-drag-over");
+          }, { signal: qfAc.signal });
+          target.addEventListener("drop", (evt) => {
+            evt.preventDefault();
+            bar.classList.remove("is-drag-over");
+            const file = evt.dataTransfer?.files?.[0];
+            const droppedPath = file?.path || evt.dataTransfer?.getData("text/plain") || "";
+            if (droppedPath) {
+              input.value = droppedPath;
+              applyQuickFillText(droppedPath);
+            }
+          }, { signal: qfAc.signal });
+        }
+      })();
 
       const regenSchemaBtn = document.getElementById("regenSchemaBtn");
       if (regenSchemaBtn) {

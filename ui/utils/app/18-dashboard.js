@@ -3463,10 +3463,11 @@
           setActiveCard(el.getAttribute("data-name") || "");
           el.focus({ preventScroll: true });
           el.scrollIntoView({ block: "nearest", inline: "nearest" });
-          cards.forEach((c) =>
-            c.querySelector(".dash-play")?.classList.remove("force-show"),
-          );
-          el.querySelector(".dash-play")?.classList.add("force-show");
+          const play = el.querySelector(".dash-play");
+          for (const control of gridEl.querySelectorAll(".dash-play.force-show")) {
+            if (control !== play) control.classList.remove("force-show");
+          }
+          play?.classList.add("force-show");
         }
 
         function moveFocus(delta) {
@@ -4094,16 +4095,21 @@
         });
 
         function setActiveCard(name, preferredCard = null) {
-          const cards = [...document.querySelectorAll("#dashboardBody .dash-card")];
-          const matches = cards.filter(card => card.dataset.name === name);
+          const matches = name == null ? [] : [...document.querySelectorAll(
+            `#dashboardBody .dash-card[data-name="${window.CSS?.escape ? CSS.escape(String(name)) : String(name).replace(/["\\]/g, "\\$&")}"]`,
+          )];
           const visible = card => window.DashboardNavigation?.visible(card) ?? !!card?.getClientRects().length;
           const focused = document.activeElement?.closest(".dash-card");
           const target = matches.includes(preferredCard) && visible(preferredCard) ? preferredCard
             : matches.includes(focused) && visible(focused) ? focused
             : matches.find(card => card.classList.contains("active") && visible(card)) || matches.find(visible);
-          for (const card of cards) {
-            card.classList.toggle("active", card === target);
-            if (card !== target) card.querySelector(".dash-play")?.classList.remove("force-show");
+          for (const card of document.querySelectorAll("#dashboardBody .dash-card.active")) {
+            if (card !== target) card.classList.remove("active");
+          }
+          if (target && !target.classList.contains("active")) target.classList.add("active");
+          const targetPlay = target?.querySelector(".dash-play") || null;
+          for (const control of document.querySelectorAll("#dashboardBody .dash-play.force-show")) {
+            if (control !== targetPlay) control.classList.remove("force-show");
           }
         }
 
@@ -6470,8 +6476,7 @@
 
               const img = document.createElement("img");
               img.className = "dash-thumb";
-              img.loading =
-                dashboardCardLayout === "landscape" ? "eager" : "lazy";
+              img.loading = "lazy";
               img.decoding = "async";
               img.alt = cardData.displayName;
               const portraitImgSrc = cardData.img;
@@ -9246,6 +9251,12 @@
             bootOnboardingPromptActive = false;
             return;
           }
+          if (typeof window.NoviumOnboarding?.maybeRunFirstSetup === "function") {
+            const handled = await window.NoviumOnboarding.maybeRunFirstSetup(state);
+            bootOnboardingPromptDone = true;
+            bootOnboardingPromptActive = false;
+            if (handled) return;
+          }
           await promptProfileRestoreOnboarding();
           if (bootOnboardingPromptDone) {
             bootOnboardingPromptActive = false;
@@ -9395,6 +9406,11 @@
             window.api?.bootOverlayHidden?.();
           } catch {}
           maybeStartBootOnboarding();
+          try {
+            window.requestAnimationFrame(() => {
+              window.NoviumOnboarding?.initAfterDashboardReady?.();
+            });
+          } catch {}
           Promise.resolve(window.__maybeOpenStartupDashboard?.())
             .catch(() => {})
             .finally(() => {

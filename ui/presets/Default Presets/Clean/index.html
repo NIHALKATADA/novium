@@ -31,7 +31,10 @@
       <div class="ach-inner">
         <div class="icon"><img src="" alt="Icon" /></div>
         <div class="text_wrap">
-          <p class="title"><span class="title-inner"></span></p>
+          <div class="title-row">
+            <p class="title"><span class="title-inner"></span></p>
+            <span class="rarity-badge" hidden></span>
+          </div>
           <span class="detail"></span>
         </div>
       </div>
@@ -59,10 +62,12 @@
             const wh = window.outerHeight || window.innerHeight || 0;
             const centerX = wx + ww / 2;
             const centerY = wy + wh / 2;
+            const waX = Number(wa.x) || 0;
+            const waY = Number(wa.y) || 0;
             const waWidth = wa.width || window.screen?.availWidth || 1920;
             const waHeight = wa.height || window.screen?.availHeight || 1080;
-            const midX = waWidth / 2;
-            const midY = waHeight / 2;
+            const midX = waX + waWidth / 2;
+            const midY = waY + waHeight / 2;
             const nearCenterX =
               Math.abs(centerX - midX) <= Math.max(24, ww * 0.05);
             const h = nearCenterX
@@ -75,6 +80,22 @@
           } catch (e) {
             return { h: "right", v: "bottom" };
           }
+        }
+
+        function parseExplicitPlacement(posString) {
+          const raw = String(posString || "").trim().toLowerCase();
+          if (!raw) return null;
+          const tokens = raw.replace(/[^a-z]+/g, " ").trim().split(/\s+/).filter(Boolean);
+          if (!tokens.length) return null;
+          const hasLeft = tokens.includes("left") || tokens.includes("l");
+          const hasRight = tokens.includes("right") || tokens.includes("r");
+          const hasTop = tokens.includes("top") || tokens.includes("t");
+          const hasBottom = tokens.includes("bottom") || tokens.includes("b");
+          const hasCenter = tokens.includes("center") || tokens.includes("middle") || tokens.includes("c");
+          if (!(hasLeft || hasRight || hasTop || hasBottom || hasCenter)) return null;
+          const h = hasLeft && !hasRight ? "left" : hasRight && !hasLeft ? "right" : "center";
+          const v = hasTop && !hasBottom ? "top" : "bottom";
+          return { h, v };
         }
 
         function setDirectionByPosition(ach, posString) {
@@ -91,18 +112,13 @@
           const hasRight = tokens.includes("right") || tokens.includes("r");
           const hasTop = tokens.includes("top") || tokens.includes("t");
           const hasBottom = tokens.includes("bottom") || tokens.includes("b");
-          const hasCenter =
-            tokens.includes("center") ||
-            tokens.includes("middle") ||
-            tokens.includes("c");
 
           const atLeft = hasLeft && !hasRight;
           const atRight = hasRight && !hasLeft;
           const atCenter = !atLeft && !atRight; // default center when ambiguous
           const fromTop = hasTop && !hasBottom;
-          const fromBottom = !fromTop; // default bottom when ambiguous
 
-          ach.className = "ach";
+          ach.classList.remove("from-top", "from-bottom", "at-left", "at-right", "at-center");
           ach.classList.add(fromTop ? "from-top" : "from-bottom");
           ach.classList.add(
             atLeft ? "at-left" : atRight ? "at-right" : "at-center"
@@ -128,40 +144,42 @@
         }
 
         function startAnimation(ach, inner, placement, totalMs) {
-          // Only slide for left/right; no vertical animation
           inner.style.animation = "none";
           ach.style.animation = "none";
           inner.classList.remove("active", "side-left", "side-right");
 
           const scale = Math.max(0.1, totalMs / baseTotal);
-          const IN_DUR = Math.max(120, Math.round(300 * scale));
-          const OUT_DUR = Math.max(120, Math.round(300 * scale));
+          const IN_DUR = Math.max(600, Math.round(1050 * scale));
+          const OUT_DUR = Math.max(380, Math.round(620 * scale));
           const outDelayMs = Math.max(0, Number(totalMs) - OUT_DUR);
+          const IN_EASE = "cubic-bezier(0.25, 0.55, 0.35, 1)";
+          const OUT_EASE = "cubic-bezier(0.4, 0, 0.2, 1)";
 
           // Horizontal (left/right) on side placements
           if (placement?.h === "left" || placement?.h === "right") {
-            void inner.offsetWidth; // reflow
-            inner.style.opacity = "1";
+            ach.style.opacity = "1";
+            inner.style.opacity = "0";
+            void inner.offsetWidth; // commit off-screen initial state before starting keyframes
             if (placement.h === "right") {
-              inner.style.animation = `ps5eSlideInRight ${IN_DUR}ms ease-out forwards, ps5eSlideOutRight ${OUT_DUR}ms ease-in ${outDelayMs}ms forwards`;
+              inner.style.animation = `ps5eSlideInRight ${IN_DUR}ms ${IN_EASE} both, ps5eSlideOutRight ${OUT_DUR}ms ${OUT_EASE} ${outDelayMs}ms forwards`;
             } else {
-              inner.style.animation = `ps5eSlideInLeft ${IN_DUR}ms ease-out forwards, ps5eSlideOutLeft ${OUT_DUR}ms ease-in ${outDelayMs}ms forwards`;
+              inner.style.animation = `ps5eSlideInLeft ${IN_DUR}ms ${IN_EASE} both, ps5eSlideOutLeft ${OUT_DUR}ms ${OUT_EASE} ${outDelayMs}ms forwards`;
             }
           } else {
             // Vertical for center placements (top/bottom)
-            void ach.offsetWidth; // reflow
-            ach.style.opacity = "1";
-            inner.style.opacity = "1"; // ensure content is visible (inner default is opacity:0)
+            ach.style.opacity = "0";
+            inner.style.opacity = "1";
+            void ach.offsetWidth; // commit off-screen initial state before starting keyframes
             if (placement?.v === "top") {
-              ach.style.animation = `ps5eSlideInTop ${IN_DUR}ms ease-out forwards, ps5eSlideOutTop ${OUT_DUR}ms ease-in ${outDelayMs}ms forwards`;
+              ach.style.animation = `ps5eSlideInTop ${IN_DUR}ms ${IN_EASE} both, ps5eSlideOutTop ${OUT_DUR}ms ${OUT_EASE} ${outDelayMs}ms forwards`;
             } else {
-              ach.style.animation = `ps5eSlideInBottom ${IN_DUR}ms ease-out forwards, ps5eSlideOutBottom ${OUT_DUR}ms ease-in ${outDelayMs}ms forwards`;
+              ach.style.animation = `ps5eSlideInBottom ${IN_DUR}ms ${IN_EASE} both, ps5eSlideOutBottom ${OUT_DUR}ms ${OUT_EASE} ${outDelayMs}ms forwards`;
             }
           }
 
           // Close slightly after the out animation completes for visibility
           const closeAfter = outDelayMs + OUT_DUR + Math.round(80 * scale);
-          notifyScreenshotReady(IN_DUR + Math.round(60 * scale));
+          notifyScreenshotReady(IN_DUR + Math.round(80 * scale));
           setTimeout(() => {
             window.api?.closeNotificationWindow?.();
           }, closeAfter);
@@ -173,12 +191,60 @@
           const titleEl = document.querySelector(".title");
           const titleInnerEl = document.querySelector(".title-inner");
           const detailEl = document.querySelector(".detail");
+          const badgeEl = document.querySelector(".rarity-badge");
           const iconEl = document.querySelector(".icon img");
 
           // Content
           if (payload?.displayName) titleInnerEl.textContent = payload.displayName;
           if (payload?.description) detailEl.textContent = payload.description;
-          if (payload?.iconPath) iconEl.src = `file:///${payload.iconPath}`;
+
+          // Rare / Platinum visual state
+          const isPlatinum = payload?.isPlatinum === true;
+          const isRare = !isPlatinum && (payload?.isRare === true || Boolean(payload?.rarityTier));
+          let tier = String(payload?.rarityTier || "").trim().toLowerCase();
+          if (isRare && !["gold", "silver", "bronze"].includes(tier)) {
+            const pctNum = Number(payload?.rarityPct);
+            if (Number.isFinite(pctNum)) {
+              tier = pctNum <= 1 ? "gold" : pctNum <= 5 ? "silver" : "bronze";
+            } else {
+              tier = "silver";
+            }
+          }
+          const tierClasses = ["is-rare", "is-platinum", "tier-gold", "tier-silver", "tier-bronze"];
+          ach.classList.remove(...tierClasses);
+          inner.classList.remove(...tierClasses);
+          if (isPlatinum) {
+            ach.classList.add("is-platinum");
+            inner.classList.add("is-platinum");
+            if (badgeEl) {
+              badgeEl.textContent = "PLATINUM";
+              badgeEl.hidden = false;
+            }
+          } else if (isRare) {
+            ach.classList.add("is-rare", `tier-${tier}`);
+            inner.classList.add("is-rare", `tier-${tier}`);
+            if (badgeEl) {
+              const pct = Number(payload?.rarityPct);
+              const showPct = payload?.showRarityPercentage !== false;
+              badgeEl.textContent =
+                showPct && Number.isFinite(pct) && pct >= 0
+                  ? `RARE · ${pct.toFixed(1)}%`
+                  : "RARE";
+              badgeEl.hidden = false;
+            }
+          } else if (badgeEl) {
+            badgeEl.textContent = "";
+            badgeEl.hidden = true;
+          }
+          if (payload?.iconPath) {
+            iconEl.src = `file:///${payload.iconPath}`;
+            if (typeof iconEl.decode === "function") {
+              await Promise.race([
+                iconEl.decode().catch(() => {}),
+                new Promise((r) => setTimeout(r, 140)),
+              ]);
+            }
+          }
 
           // Scale (outer only)
           const scale = Math.max(0.01, Number(payload?.scale || 1));
@@ -192,16 +258,14 @@
             payload?.corner ??
             ""
           ).toString();
-          // Still set classes for vertical offsets, but slide dir will be computed from actual window position
           setDirectionByPosition(ach, posValue);
 
-          // Compute slide direction based on actual window placement (both axes)
-          const placement = await computeDirFromWindowPosition();
+          // Prefer explicit position tokens; fall back to window geometry only if ambiguous.
+          const placement = parseExplicitPlacement(posValue) || (await computeDirFromWindowPosition());
 
           // Animate next frame to ensure classes applied
           const total = Math.max(0, Number(metaDur?.content || baseTotal));
           requestAnimationFrame(() => {
-            // extra tick ensures styles settled before animating
             void inner.offsetWidth;
             requestAnimationFrame(() =>
               startAnimation(ach, inner, placement, total)

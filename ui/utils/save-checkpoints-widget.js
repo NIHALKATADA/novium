@@ -180,6 +180,187 @@ window.SaveCheckpointsWidget = (() => {
 
     const cloudProvider = cached?.cloudProvider === "epic" || cached?.cloudProvider === "steam" ? cached.cloudProvider : "";
     const actionsRow = element("div", "dashboard-saves-cloud-row");
+
+    if (typeof window.api?.exportSaveBundle === "function") {
+      const exportBtn = button(
+        text("saveBackup.exportBundle", "Export Save"),
+        async () => {
+          if (exportBtn.disabled) return;
+          exportBtn.disabled = true;
+          exportBtn.setAttribute("aria-busy", "true");
+          try {
+            let res = await window.api.exportSaveBundle({ configName });
+            if (res?.needsManualFolder) {
+              const pickManual = window.showAppConfirm
+                ? Boolean(await window.showAppConfirm({
+                    title: text("saveBackup.pickExportFolderTitle", "Locate save folder"),
+                    message: res.error || "Could not locate save files automatically. Pick the game's save folder to export?",
+                    okText: text("common.browse", "Choose Folder"),
+                    cancelText: text("appConfirmCancelBtn", "Cancel"),
+                  }))
+                : true;
+              if (pickManual) {
+                const chosenDir = await window.api?.selectFolder?.();
+                if (chosenDir) {
+                  res = await window.api.exportSaveBundle({ configName, sourceDir: chosenDir });
+                }
+              }
+            }
+            if (res?.ok) {
+              const count = Number(res.fileCount || 0);
+              window.showNotification?.(
+                `Exported ${count} save file${count === 1 ? "" : "s"} to portable bundle.`,
+                "#4CAF50",
+              );
+              if (res.accountBoundHint && res.accountBoundReason) {
+                window.showNotification?.(res.accountBoundReason, "#ff9800");
+              }
+            } else if (!res?.canceled && !res?.needsManualFolder) {
+              window.showNotification?.(res?.error || "Save export failed.", "#ff9800");
+            }
+          } catch (err) {
+            window.showNotification?.(err?.message || "Save export failed.", "#ff9800");
+          } finally {
+            exportBtn.disabled = false;
+            exportBtn.removeAttribute("aria-busy");
+          }
+        },
+        "dashboard-save-mini-btn",
+        signal,
+      );
+      actionsRow.append(exportBtn);
+    }
+
+    if (typeof window.api?.inspectSaveBundleImport === "function") {
+      const importBtn = button(
+        text("saveBackup.importBundle", "Import Save"),
+        async () => {
+          if (importBtn.disabled) return;
+          importBtn.disabled = true;
+          importBtn.setAttribute("aria-busy", "true");
+          try {
+            const info = await window.api.inspectSaveBundleImport({ configName });
+            if (!info?.ok) {
+              if (!info?.canceled) {
+                window.showNotification?.(info?.error || "Could not read save archive.", "#ff9800");
+              }
+              return;
+            }
+            const dlg = document.getElementById("saveImportPreviewDialog");
+            if (!dlg || typeof window.api?.applySaveBundleImport !== "function") {
+              window.showNotification?.("Save import preview dialog unavailable.", "#ff9800");
+              return;
+            }
+            const summaryEl = document.getElementById("saveImportSummary");
+            const warnEl = document.getElementById("saveImportWarningBox");
+            const targetDirEl = document.getElementById("saveImportTargetDir");
+            const changeDirBtn = document.getElementById("saveImportChangeDirBtn");
+            const remapRow = document.getElementById("saveImportRemapRow");
+            const remapCb = document.getElementById("saveImportRemapCheckbox");
+            const remapLabel = document.getElementById("saveImportRemapLabel");
+            const safetyCb = document.getElementById("saveImportSafetyBackupCheckbox");
+            const cancelBtn = document.getElementById("saveImportCancelBtn");
+            const closeBtn = document.getElementById("saveImportCloseBtn");
+            const confirmBtn = document.getElementById("saveImportConfirmBtn");
+
+            let chosenTargetDir = String(info.targetDir || "");
+            const sizeKb = Math.max(1, Math.round(Number(info.totalBytes || 0) / 1024));
+            if (summaryEl) {
+              summaryEl.replaceChildren(
+                element("strong", "", `${info.gameName || configName}`),
+                element("span", "", `${Number(info.fileCount || 0)} file${Number(info.fileCount || 0) === 1 ? "" : "s"} · ${sizeKb} KB${info.hasManifest ? " · Novium portable bundle" : " · Raw zip archive"}`),
+              );
+            }
+            const warnings = [];
+            if (info.appIdMismatch) {
+              warnings.push(`AppID mismatch: bundle is for ${info.appId}, current game is ${info.targetAppId}.`);
+            }
+            if (info.accountBoundWarning) {
+              warnings.push(String(info.accountBoundWarning));
+            }
+            if (warnEl) {
+              warnEl.hidden = warnings.length === 0;
+              warnEl.textContent = warnings.join(" ");
+            }
+            if (targetDirEl) {
+              targetDirEl.textContent = chosenTargetDir || "No folder detected — click Change Folder…";
+              targetDirEl.title = chosenTargetDir || "";
+            }
+            const hasRemap = Boolean(
+              info.remapSteamIdFrom && info.remapSteamIdTo && info.remapSteamIdFrom !== info.remapSteamIdTo,
+            );
+            if (remapRow) remapRow.hidden = !hasRemap;
+            if (remapCb) remapCb.checked = hasRemap;
+            if (remapLabel && hasRemap) {
+              remapLabel.textContent = `Remap SteamID folder ${info.remapSteamIdFrom} → ${info.remapSteamIdTo}`;
+            }
+            if (safetyCb) safetyCb.checked = true;
+
+            const dlgAc = new AbortController();
+            const closeDlg = () => {
+              dlgAc.abort();
+              if (dlg.open) dlg.close();
+            };
+            changeDirBtn?.addEventListener("click", async () => {
+              const pickedDir = await window.api?.selectFolder?.(chosenTargetDir || undefined);
+              if (pickedDir) {
+                chosenTargetDir = pickedDir;
+                if (targetDirEl) {
+                  targetDirEl.textContent = chosenTargetDir;
+                  targetDirEl.title = chosenTargetDir;
+                }
+              }
+            }, { signal: dlgAc.signal });
+            cancelBtn?.addEventListener("click", closeDlg, { signal: dlgAc.signal });
+            closeBtn?.addEventListener("click", closeDlg, { signal: dlgAc.signal });
+            dlg.addEventListener("close", () => dlgAc.abort(), { once: true, signal: dlgAc.signal });
+            confirmBtn?.addEventListener("click", async () => {
+              if (!chosenTargetDir) {
+                window.showNotification?.("Please choose a destination save folder first.", "#ff9800");
+                return;
+              }
+              confirmBtn.disabled = true;
+              confirmBtn.textContent = "Importing…";
+              try {
+                const applyRes = await window.api.applySaveBundleImport({
+                  configName,
+                  token: info.token,
+                  targetDirOverride: chosenTargetDir,
+                  remapSteamId: hasRemap ? Boolean(remapCb?.checked) : false,
+                  createSafetyBackup: Boolean(safetyCb?.checked),
+                });
+                closeDlg();
+                if (applyRes?.ok) {
+                  const cnt = Number(applyRes.restoredFiles || 0);
+                  const remapNote = applyRes.remappedSteamId ? " (SteamID remapped)" : "";
+                  window.showNotification?.(
+                    `Imported ${cnt} save file${cnt === 1 ? "" : "s"}${remapNote}.`,
+                    "#4CAF50",
+                  );
+                  window.dispatchEvent(new CustomEvent("novium:quickstart-progress", { detail: { step: "saveBackups" } }));
+                  saveCache.delete(configName);
+                  onReload?.(true);
+                } else {
+                  window.showNotification?.(applyRes?.error || "Save import failed.", "#ff9800");
+                }
+              } finally {
+                confirmBtn.disabled = false;
+                confirmBtn.textContent = "Import Save";
+              }
+            }, { signal: dlgAc.signal });
+            if (!dlg.open) dlg.showModal();
+          } catch (err) {
+            window.showNotification?.(err?.message || "Save import failed.", "#ff9800");
+          } finally {
+            importBtn.disabled = false;
+            importBtn.removeAttribute("aria-busy");
+          }
+        },
+        "dashboard-save-mini-btn",
+        signal,
+      );
+      actionsRow.append(importBtn);
+    }
     if (cloudProvider) {
       const providerLabel = cloudProvider === "epic" ? "Epic" : "Steam";
       const pullBtn = button(
@@ -350,6 +531,39 @@ window.SaveCheckpointsWidget = (() => {
     if (!cached && loadingConfig === configName) {
       targetEl.append(element("p", "hint", text("saveBackup.loadingSlots", "Loading rollback slots…")));
       return;
+    }
+    if (cached && cached.installed === false && typeof window.api?.installLudusavi === "function") {
+      const banner = element("div", "ds-ludusavi-setup-banner");
+      banner.append(element("span", "", text("saveBackup.ludusaviMissing", "Automatic exit backups require Ludusavi.")));
+      const setupBtn = button(
+        text("saveBackup.installLudusavi", "Set Up Ludusavi"),
+        async () => {
+          if (setupBtn.disabled) return;
+          setupBtn.disabled = true;
+          setupBtn.textContent = "Installing…";
+          try {
+            const res = await window.api.installLudusavi();
+            if (res?.ok) {
+              window.showNotification?.("Ludusavi installed! Exit backups are enabled.", "#4CAF50");
+              window.dispatchEvent(new CustomEvent("novium:quickstart-progress", { detail: { step: "saveBackups" } }));
+              saveCache.delete(configName);
+              onReload?.(true);
+            } else {
+              setupBtn.disabled = false;
+              setupBtn.textContent = text("saveBackup.installLudusavi", "Set Up Ludusavi");
+              window.showNotification?.(res?.error || "Ludusavi install failed.", "#ff9800");
+            }
+          } catch (err) {
+            setupBtn.disabled = false;
+            setupBtn.textContent = text("saveBackup.installLudusavi", "Set Up Ludusavi");
+            window.showNotification?.(err?.message || "Ludusavi install failed.", "#ff9800");
+          }
+        },
+        "dashboard-checkpoint-btn",
+        signal,
+      );
+      banner.append(setupBtn);
+      targetEl.append(banner);
     }
     if (!slots.length) {
       targetEl.append(element("p", "hint", text("saveBackup.noSlots", "No backup slots yet. Exit saves rotate up to your slot limit (5-200, default 50); manual checkpoints stay protected.")));

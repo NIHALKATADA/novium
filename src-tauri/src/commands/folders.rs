@@ -323,7 +323,17 @@ fn discover_unofficial_games_in_folder(
     explicit_root: bool,
     out: &mut Vec<DiscoveredGame>,
 ) {
-    if depth > 9 {
+    discover_unofficial_games_with_max_depth(dir, depth, 9, explicit_root, out);
+}
+
+fn discover_unofficial_games_with_max_depth(
+    dir: &Path,
+    depth: usize,
+    max_depth: usize,
+    explicit_root: bool,
+    out: &mut Vec<DiscoveredGame>,
+) {
+    if depth > max_depth {
         return;
     }
     let dir_name_lc = dir
@@ -440,7 +450,7 @@ fn discover_unofficial_games_in_folder(
     }
 
     for sub in subdirs {
-        discover_unofficial_games_in_folder(&sub, depth + 1, explicit_root, out);
+        discover_unofficial_games_with_max_depth(&sub, depth + 1, max_depth, explicit_root, out);
     }
 }
 
@@ -1543,6 +1553,396 @@ pub async fn generate_auto_configs(
     }))
 }
 
+pub fn parse_steam_library_vdf_paths(vdf_text: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for raw_line in vdf_text.lines() {
+        let trimmed = raw_line.trim();
+        let Some(rest) = trimmed.strip_prefix("\"path\"") else {
+            continue;
+        };
+        let rest = rest.trim();
+        let Some(inner) = rest.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+            continue;
+        };
+        let unescaped = inner.replace("\\\\", "\\").trim().to_string();
+        if unescaped.is_empty() {
+            continue;
+        }
+        let key = normalize_path_key(&unescaped);
+        if seen.insert(key) {
+            out.push(PathBuf::from(unescaped));
+        }
+    }
+    out
+}
+
+pub fn collect_fast_discovery_roots(prefs: &Value) -> Vec<(PathBuf, bool)> {
+    let blocked: HashSet<String> = read_string_list(prefs, "blockedWatchedFolders")
+        .into_iter()
+        .map(|s| normalize_path_key(&s))
+        .collect();
+
+    let mut roots: Vec<(PathBuf, bool)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for item in build_watched_folders_payload(prefs) {
+        if item["enabled"].as_bool() == Some(true) && item["blocked"].as_bool() != Some(true) {
+            if let Some(p) = item["path"].as_str() {
+                let k = normalize_path_key(p);
+                if !k.is_empty() && seen.insert(k) {
+                    roots.push((PathBuf::from(p), true));
+                }
+            }
+        }
+    }
+
+    let mut default_paths: Vec<PathBuf> = vec![
+        PathBuf::from(r"C:\Users\Public\Documents\Steam\RUNE"),
+        PathBuf::from(r"C:\Users\Public\Documents\Steam\CODEX"),
+        PathBuf::from(r"C:\Users\Public\Documents\EMPRESS"),
+        PathBuf::from(r"C:\Users\Public\Documents\OnlineFix"),
+        PathBuf::from(r"C:\Users\Public\Documents\Goldberg SteamEmu Saves"),
+        PathBuf::from(r"C:\Games"),
+    ];
+    if let Some(appdata) = dirs::config_dir() {
+        default_paths.push(appdata.join("GSE Saves"));
+        default_paths.push(appdata.join("Goldberg SteamEmu Saves"));
+    }
+    if let Some(local_appdata) = dirs::data_local_dir() {
+        default_paths.push(local_appdata.join("SKIDROW"));
+    }
+
+    // Parse Steam libraryfolders.vdf instead of recursively crawling every drive letter.
+    let vdf_candidates = [
+        PathBuf::from(r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf"),
+        PathBuf::from(r"C:\Program Files\Steam\steamapps\libraryfolders.vdf"),
+    ];
+    for vdf in vdf_candidates {
+        if let Ok(text) = fs::read_to_string(&vdf) {
+            for lib_path in parse_steam_library_vdf_paths(&text) {
+                default_paths.push(lib_path);
+            }
+        }
+    }
+
+    // Check only well-known top-level game folders on D:\-Z:\ (never full bare drive roots).
+    let well_known_subfolders = ["Games", "SteamLibrary", "Epic Games", "GOG Games"];
+    for letter in b'D'..=b'Z' {
+        let drive = PathBuf::from(format!("{}:\\", letter as char));
+        if !drive.is_dir() {
+            continue;
+        }
+        for sub in well_known_subfolders {
+            let cand = drive.join(sub);
+            if cand.is_dir() {
+                default_paths.push(cand);
+            }
+        }
+    }
+
+    for p in default_paths {
+        if !p.is_dir() {
+            continue;
+        }
+        let k = normalize_path_key(&p.to_string_lossy());
+        if !k.is_empty() && !blocked.contains(&k) && seen.insert(k) {
+            roots.push((p, false));
+        }
+    }
+
+    roots
+}
+
+fn count_existing_configs(paths: &AppPaths) -> usize {
+    let mut names = HashSet::new();
+    for dir in [&paths.write_configs_dir, &paths.configs_dir] {
+        let Ok(rd) = fs::read_dir(dir) else { continue };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                    names.insert(stem.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    names.len()
+}
+
+fn has_local_steam_loginusers() -> bool {
+    [
+        r"C:\Program Files (x86)\Steam\config\loginusers.vdf",
+        r"C:\Program Files\Steam\config\loginusers.vdf",
+    ]
+    .iter()
+    .any(|p| Path::new(p).is_file())
+}
+
+#[tauri::command]
+pub fn boot_onboarding_state(state: State<'_, AppState>) -> Value {
+    let prefs = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let existing_count = count_existing_configs(&state.paths);
+    let completed = prefs
+        .get("quickSetupCompleted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let required = !completed && existing_count == 0;
+    let ludusavi_installed = crate::commands::save_backups::find_ludusavi_exe(&prefs).is_some();
+    let steam_account_detected = !prefs
+        .get("steamOfficialSteamId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .is_empty()
+        || has_local_steam_loginusers();
+    let epic_connected = !prefs
+        .get("epicOfficialAccountId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .is_empty();
+    let quick_start_dismissed = prefs
+        .get("quickStartDismissed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let quick_start_completed_steps = prefs
+        .get("quickStartCompletedSteps")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let tutorial_completed = prefs
+        .get("tutorialCompleted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    json!({
+        "ok": true,
+        "required": required,
+        "completed": completed,
+        "existingConfigCount": existing_count,
+        "ludusaviInstalled": ludusavi_installed,
+        "steamAccountDetected": steam_account_detected,
+        "epicConnected": epic_connected,
+        "quickStartDismissed": quick_start_dismissed,
+        "quickStartCompletedSteps": quick_start_completed_steps,
+        "tutorialCompleted": tutorial_completed,
+    })
+}
+
+fn collect_signals_for_games(games: &[DiscoveredGame]) -> Vec<String> {
+    let mut signals: HashSet<&'static str> = HashSet::new();
+    for g in games {
+        if g.schema_dir.is_some() {
+            signals.insert("achievements-json");
+        } else if g.save_dir.join("achievements.ini").is_file() {
+            signals.insert("achievements-ini");
+        } else if g.save_dir.join("user_stats.ini").is_file() {
+            signals.insert("user-stats-ini");
+        } else {
+            signals.insert("steam-settings");
+        }
+    }
+    let mut out: Vec<String> = signals.into_iter().map(str::to_string).collect();
+    out.sort();
+    out
+}
+
+#[tauri::command]
+pub async fn boot_onboarding_discover(
+    payload: Option<Value>,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let deep_scan = payload
+        .as_ref()
+        .and_then(|v| v.get("deepScan"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let prefs_now = state.prefs.lock().map(|g| g.clone()).unwrap_or_else(|_| json!({}));
+    let blocked: HashSet<String> = read_string_list(&prefs_now, "blockedWatchedFolders")
+        .into_iter()
+        .map(|s| normalize_path_key(&s))
+        .collect();
+
+    let candidates = tokio::task::spawn_blocking(move || -> Vec<Value> {
+        let roots = if deep_scan {
+            collect_auto_discovery_roots(&prefs_now)
+        } else {
+            collect_fast_discovery_roots(&prefs_now)
+        };
+        let max_depth = if deep_scan { 9 } else { 4 };
+        let mut results = Vec::new();
+        for (root, explicit) in roots {
+            let path_str = root.to_string_lossy().to_string();
+            let path_lc = path_str.to_ascii_lowercase();
+            let is_blocked = blocked.contains(&normalize_path_key(&path_str));
+            let is_steam_lib = is_official_steam_tree(&root)
+                || path_lc.contains("steamlibrary")
+                || path_lc.ends_with("\\steam");
+            if !deep_scan && !explicit && is_steam_lib {
+                results.push(json!({
+                    "path": path_str,
+                    "recommended": true,
+                    "blocked": is_blocked,
+                    "signals": ["steam-library"],
+                    "gameCount": 0,
+                }));
+                continue;
+            }
+            let mut found = Vec::new();
+            discover_unofficial_games_with_max_depth(&root, 0, max_depth, explicit, &mut found);
+            let game_count = found.len();
+            if game_count == 0 && !explicit && !is_steam_lib {
+                continue;
+            }
+            let signals = collect_signals_for_games(&found);
+            let recommended = game_count > 0 || explicit;
+            results.push(json!({
+                "path": path_str,
+                "recommended": recommended,
+                "blocked": is_blocked,
+                "signals": signals,
+                "gameCount": game_count,
+            }));
+        }
+        results
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(json!({
+        "ok": true,
+        "deepScan": deep_scan,
+        "candidates": candidates,
+    }))
+}
+
+#[tauri::command]
+pub async fn boot_onboarding_apply(
+    payload: Value,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let selected_paths: Vec<String> = payload
+        .get("selectedPaths")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && Path::new(s).is_dir())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let preset_opt = payload
+        .get("preset")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let auto_backup_opt = payload.get("autoSaveBackupOnExit").and_then(Value::as_bool);
+
+    let prefs_after = {
+        let _wlock = state.prefs_write_lock.lock().map_err(|_| "prefs write lock poisoned".to_string())?;
+        let mut prefs_guard = state.prefs.lock().map_err(|_| "prefs lock poisoned".to_string())?;
+
+        let mut watched = read_string_list(&prefs_guard, "watchedFolders");
+        let mut seen: HashSet<String> = watched.iter().map(|s| normalize_path_key(s)).collect();
+        for p in &selected_paths {
+            let k = normalize_path_key(p);
+            if !k.is_empty() && seen.insert(k) {
+                watched.push(p.clone());
+            }
+        }
+        let mut patch = json!({
+            "watchedFolders": watched,
+            "quickSetupCompleted": true,
+        });
+        if let Some(preset) = preset_opt {
+            patch["preset"] = json!(preset);
+        }
+        if let Some(auto_backup) = auto_backup_opt {
+            patch["autoSaveBackupOnExit"] = json!(auto_backup);
+        }
+        let _ = crate::commands::prefs::apply_preferences_update(
+            &mut prefs_guard,
+            patch,
+            &state.paths.preferences_write_path,
+        )?;
+        prefs_guard.clone()
+    };
+
+    let paths = state.paths.clone();
+    let prefs_for_scan = prefs_after.clone();
+    let roots_tagged: Vec<(PathBuf, bool)> = selected_paths
+        .iter()
+        .map(|s| (PathBuf::from(s), true))
+        .collect();
+
+    let (created, skipped, seeded_names) = if roots_tagged.is_empty() {
+        (0usize, 0usize, Vec::new())
+    } else {
+        tokio::task::spawn_blocking(move || {
+            scan_and_seed_folder_configs(&paths, &prefs_for_scan, &roots_tagged)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    };
+
+    if created > 0 {
+        let _ = app.emit(
+            "configs:changed",
+            json!({ "source": "quick-setup", "created": created }),
+        );
+    }
+
+    // Background enrichment: hydrate Steam schemas + dashboard summaries without stalling the UI.
+    let bg_enriching = !seeded_names.is_empty();
+    if bg_enriching {
+        let bg_paths = state.paths.clone();
+        let bg_prefs = prefs_after.clone();
+        let bg_app = app.clone();
+        tokio::spawn(async move {
+            let updated = ensure_steam_schemas_for_configs(
+                &bg_paths,
+                &bg_prefs,
+                Some(&seeded_names),
+            )
+            .await;
+            let mut touched = seeded_names;
+            for s in updated {
+                if !touched.iter().any(|x| x.eq_ignore_ascii_case(&s)) {
+                    touched.push(s);
+                }
+            }
+            let _ = crate::commands::dashboard::refresh_summary_entries_on_disk(&bg_paths, &bg_prefs, &touched);
+            let _ = bg_app.emit(
+                "configs:changed",
+                json!({ "source": "quick-setup-enriched", "count": touched.len() }),
+            );
+        });
+    }
+
+    Ok(json!({
+        "ok": true,
+        "created": created,
+        "skipped": skipped,
+        "backgroundEnriching": bg_enriching,
+    }))
+}
+
+#[tauri::command]
+pub fn boot_onboarding_skip(state: State<'_, AppState>) -> Result<Value, String> {
+    let _wlock = state.prefs_write_lock.lock().map_err(|_| "prefs write lock poisoned".to_string())?;
+    let mut prefs_guard = state.prefs.lock().map_err(|_| "prefs lock poisoned".to_string())?;
+    let _ = crate::commands::prefs::apply_preferences_update(
+        &mut prefs_guard,
+        json!({ "quickSetupCompleted": true }),
+        &state.paths.preferences_write_path,
+    )?;
+    Ok(json!({ "ok": true }))
+}
+
 #[tauri::command]
 pub fn generation_progress_get_active(state: State<'_, AppState>) -> Value {
     state
@@ -1646,5 +2046,41 @@ mod tests {
 
         let epic = "https://cdn1.epicgames.com/item/foo/icon.png";
         assert_eq!(super::steam_icon_candidate_urls(epic), vec![epic.to_string()]);
+    }
+
+    #[test]
+    fn test_parse_steam_library_vdf_paths() {
+        let sample = r#"
+"libraryfolders"
+{
+    "0"
+    {
+        "path"		"C:\\Program Files (x86)\\Steam"
+        "label"		""
+    }
+    "1"
+    {
+        "path"		"D:\\SteamLibrary"
+    }
+    "2"
+    {
+        "path"		"d:\\steamlibrary"
+    }
+}
+"#;
+        let parsed = parse_steam_library_vdf_paths(sample);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0], PathBuf::from(r"C:\Program Files (x86)\Steam"));
+        assert_eq!(parsed[1], PathBuf::from(r"D:\SteamLibrary"));
+    }
+
+    #[test]
+    fn test_collect_fast_discovery_roots_skips_bare_drive_roots() {
+        let roots = collect_fast_discovery_roots(&json!({}));
+        for (p, _) in roots {
+            let s = p.to_string_lossy();
+            let is_bare_drive = s.len() <= 3 && s.ends_with(":\\");
+            assert!(!is_bare_drive, "fast discovery should never include bare drive root: {s}");
+        }
     }
 }

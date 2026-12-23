@@ -377,13 +377,19 @@
         const presetSelect = document.getElementById(
           "settings-rarePresetDropdown",
         );
-        if (
-          presetSelect &&
-          Array.from(presetSelect.options).some(
-            (option) => option.value === rarePreset,
-          )
-        ) {
-          presetSelect.value = rarePreset;
+        if (presetSelect) {
+          const wanted = String(rarePreset);
+          const wantedLower = wanted.toLowerCase();
+          const matchedOption =
+            Array.from(presetSelect.options).find(
+              (option) => option.value === wanted,
+            ) ||
+            Array.from(presetSelect.options).find(
+              (option) => option.value.toLowerCase() === wantedLower,
+            );
+          if (matchedOption) {
+            presetSelect.value = matchedOption.value;
+          }
         }
 
         const soundSelect = document.getElementById("settings-rareSoundSelect");

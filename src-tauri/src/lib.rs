@@ -250,6 +250,10 @@ pub fn run() {
             commands::folders::folders_rescan,
             commands::folders::generate_auto_configs,
             commands::folders::generation_progress_get_active,
+            commands::folders::boot_onboarding_state,
+            commands::folders::boot_onboarding_discover,
+            commands::folders::boot_onboarding_apply,
+            commands::folders::boot_onboarding_skip,
             commands::media::playtime_get_totals,
             commands::media::playtime_last_played,
             commands::presets::load_native_preset_draft,
@@ -377,6 +381,10 @@ pub fn run() {
             commands::save_backups::save_backup_rename_slot,
             commands::save_backups::save_backup_delete_slot,
             commands::save_backups::save_backup_set_cloud_filter,
+            commands::save_backups::save_bundle_export,
+            commands::save_backups::save_bundle_import_inspect,
+            commands::save_backups::save_bundle_import_apply,
+            commands::save_backups::save_backup_install_ludusavi,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

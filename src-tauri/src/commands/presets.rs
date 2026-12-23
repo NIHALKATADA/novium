@@ -1491,6 +1491,22 @@ fn resolve_request_media_url(raw: &str) -> Option<String> {
     None
 }
 
+fn derive_rarity_tier(is_rare: bool, explicit_tier: Option<&str>, rarity_pct: Option<f64>) -> String {
+    if let Some(t) = explicit_tier.map(str::trim).filter(|s| !s.is_empty()) {
+        return t.to_ascii_lowercase();
+    }
+    if !is_rare {
+        return String::new();
+    }
+    // Matches ui/utils/trophy-mode.js non-trophy rare tiers (gold <= 1%, silver <= 5%, bronze > 5%).
+    match rarity_pct.filter(|p| p.is_finite()) {
+        Some(p) if p <= 1.0 => "gold".to_string(),
+        Some(p) if p <= 5.0 => "silver".to_string(),
+        Some(_) => "bronze".to_string(),
+        None => "silver".to_string(),
+    }
+}
+
 pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
     let preview_mode = request.get("preview").and_then(Value::as_bool).unwrap_or(true);
     let sample_state = request
@@ -1542,9 +1558,26 @@ pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
         .filter(|s| !s.is_empty())
         .unwrap_or("ACHIEVEMENTS_PREVIEW")
         .to_string();
+    let rarity_pct = request
+        .get("rarityPct")
+        .filter(|v| v.is_number() || v.is_null())
+        .cloned()
+        .unwrap_or_else(|| if is_rare { json!(4.2) } else { Value::Null });
+    let rarity_pct_f64 = rarity_pct.as_f64().filter(|p| p.is_finite());
+    let rarity_tier = derive_rarity_tier(
+        is_rare,
+        request.get("rarityTier").and_then(Value::as_str),
+        rarity_pct_f64,
+    );
+    let show_rarity_pct = request
+        .get("showRarityPercentage")
+        .and_then(Value::as_bool)
+        .unwrap_or(is_rare);
     let display_name = explicit_display_name.unwrap_or_else(|| {
         if is_platinum {
             "100% Completed".to_string()
+        } else if is_rare {
+            "Rare Achievement Unlocked".to_string()
         } else {
             "Test Achievement Notification".to_string()
         }
@@ -1552,26 +1585,16 @@ pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
     let description = explicit_description.unwrap_or_else(|| {
         if is_platinum {
             "You've unlocked all achievements!".to_string()
+        } else if is_rare {
+            if let Some(p) = rarity_pct_f64 {
+                format!("Only {:.1}% of players unlocked this rare achievement.", p)
+            } else {
+                "Only 4.2% of players unlocked this rare achievement.".to_string()
+            }
         } else {
             "This is a test achievement notification for this app.".to_string()
         }
     });
-    let rarity_pct = request
-        .get("rarityPct")
-        .filter(|v| v.is_number() || v.is_null())
-        .cloned()
-        .unwrap_or_else(|| if is_rare { json!(4.2) } else { Value::Null });
-    let rarity_tier = request
-        .get("rarityTier")
-        .and_then(Value::as_str)
-        .map(ToString::to_string)
-        .unwrap_or_else(|| {
-            if is_rare {
-                "silver".to_string()
-            } else {
-                String::new()
-            }
-        });
 
     let san_id = request
         .get("sanPreset")
@@ -1651,6 +1674,7 @@ pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
                 "isRare": is_rare,
                 "rarityPct": rarity_pct,
                 "rarityTier": rarity_tier,
+                "showRarityPercentage": show_rarity_pct,
                 "preset": "default",
                 "position": request.get("position").and_then(Value::as_str).unwrap_or("center-bottom"),
                 "scale": request.get("scale").and_then(Value::as_f64).unwrap_or(1.0),
@@ -1720,6 +1744,7 @@ pub fn prepare_preset_bundle_from(paths: &AppPaths, request: &Value) -> Value {
             "isRare": is_rare,
             "rarityPct": rarity_pct,
             "rarityTier": rarity_tier,
+            "showRarityPercentage": show_rarity_pct,
             "preset": lookup_name,
             "position": request.get("position").and_then(Value::as_str).unwrap_or("center-bottom"),
             "scale": request.get("scale").and_then(Value::as_f64).unwrap_or(1.0),
@@ -1935,5 +1960,46 @@ mod tests {
         let paths = test_paths(tmp.path());
         let (html, _dims) = load_san_preset_markup(&paths, "../../../secret");
         assert!(html.contains("outerwrapper"));
+    }
+
+    #[test]
+    fn test_prepare_preset_bundle_rare_and_platinum_copy_and_flags() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = test_paths(tmp.path());
+
+        let normal = prepare_preset_bundle_from(
+            &paths,
+            &json!({ "preset": "Clean", "sampleState": "normal", "preview": true }),
+        );
+        assert_eq!(normal["ok"], true);
+        assert_eq!(normal["payload"]["isRare"], false);
+        assert_eq!(normal["payload"]["displayName"], "Test Achievement Notification");
+        assert_eq!(normal["payload"]["showRarityPercentage"], false);
+
+        let rare = prepare_preset_bundle_from(
+            &paths,
+            &json!({ "preset": "Clean", "sampleState": "rare", "preview": true }),
+        );
+        assert_eq!(rare["ok"], true);
+        assert_eq!(rare["payload"]["isRare"], true);
+        assert_eq!(rare["payload"]["displayName"], "Rare Achievement Unlocked");
+        assert_eq!(rare["payload"]["rarityPct"], 4.2);
+        assert_eq!(rare["payload"]["rarityTier"], "silver");
+        assert_eq!(rare["payload"]["showRarityPercentage"], true);
+        assert_ne!(rare["payload"]["displayName"], normal["payload"]["displayName"]);
+
+        assert_eq!(derive_rarity_tier(true, None, Some(0.8)), "gold");
+        assert_eq!(derive_rarity_tier(true, None, Some(4.2)), "silver");
+        assert_eq!(derive_rarity_tier(true, None, Some(8.5)), "bronze");
+        assert_eq!(derive_rarity_tier(true, Some("GOLD"), Some(8.5)), "gold");
+        assert_eq!(derive_rarity_tier(false, None, Some(0.5)), "");
+
+        let platinum = prepare_preset_bundle_from(
+            &paths,
+            &json!({ "preset": "Clean", "sampleState": "platinum", "preview": true }),
+        );
+        assert_eq!(platinum["ok"], true);
+        assert_eq!(platinum["payload"]["isPlatinum"], true);
+        assert_eq!(platinum["payload"]["displayName"], "100% Completed");
     }
 }

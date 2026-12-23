@@ -659,23 +659,29 @@
           target.setAttribute("gs", points);
           target.setAttribute("unit", unit);
         }
-        setVar(
-          "--glow",
-          customisation.glow
-            ? `drop-shadow(${(safeNumber(customisation.glowx, 0) * scale) / 10}px ${(safeNumber(customisation.glowy, 0) * scale) / 10}px var(--glowsize) var(--glowcolor))`
-            : "none",
-        );
+        const glowFilter = customisation.glow
+          ? `drop-shadow(${(safeNumber(customisation.glowx, 0) * scale) / 10}px ${(safeNumber(customisation.glowy, 0) * scale) / 10}px var(--glowsize) var(--glowcolor))`
+          : "none";
+        setVar("--glow", glowFilter);
         setVar("--glowsize", `${(safeNumber(customisation.glowsize, 50) / 100) * 0.6}rem`);
         setVar(
           "--glowcolor",
           getSanTierValue(customisation, "glowrarity", "glowcolor", customisation.glowcolor || "#8a2be2", percent.tier),
         );
+        const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
+        const glowAnimated = Boolean(
+          customisation.glow &&
+          customisation.glowanim &&
+          customisation.glowanim !== "off" &&
+          !reduceMotion,
+        );
         setVar(
           "--glowanim",
-          customisation.glow && customisation.glowanim && customisation.glowanim !== "off"
+          glowAnimated
             ? `${customisation.glowanim} calc(var(--transition) * var(--glowspeed)) linear infinite`
             : "none",
         );
+        setVar("--glow-static", glowAnimated ? "none" : glowFilter);
         setVar("--glowspeed", safeNumber(customisation.glowspeed, 50));
         setVar("--blur", `${(safeNumber(customisation.blur, 0) * scale) / 50}px`);
         setVar(

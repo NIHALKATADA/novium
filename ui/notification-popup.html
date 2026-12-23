@@ -43,11 +43,13 @@
         const durationMs = Math.min(65000, Math.max(1500, Number(data.payload?.durationMs) || 6000));
         const cleanupController = new AbortController();
         let failsafe = null;
+        let settleTimer = null;
         let activeRafId = 0;
 
         window.addEventListener("pagehide", () => {
           cleanupController.abort();
           if (failsafe) clearTimeout(failsafe);
+          if (settleTimer) clearTimeout(settleTimer);
           if (activeRafId) cancelAnimationFrame(activeRafId);
         }, { once: true });
 
@@ -100,11 +102,17 @@
           async () => {
             await revealPromise;
             await waitFrameAssets();
-            await waitFrames(3);
+            await waitFrames(2);
             if (typeof invoke === "function") {
               await invoke("reveal_notification_popup", {}).catch(() => {});
             }
-            await waitFrames(1);
+            await new Promise((resolve) => {
+              settleTimer = setTimeout(() => {
+                settleTimer = null;
+                resolve();
+              }, 70);
+            });
+            await waitFrames(2);
 
             failsafe = setTimeout(() => {
               if (typeof invoke === "function") void invoke("close_notification_popup", {});

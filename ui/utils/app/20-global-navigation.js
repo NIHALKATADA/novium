@@ -635,6 +635,16 @@
         }
 
         function getActiveOverlaySafe() {
+          const tourOverlay = byId("noviumTourOverlay");
+          if (tourOverlay && !tourOverlay.classList.contains("hidden")) {
+            return "tour";
+          }
+          if (byId("noviumQuickSetupDialog")?.open) {
+            return "quick-setup";
+          }
+          if (byId("saveImportPreviewDialog")?.open) {
+            return "save-import";
+          }
           const confirmModal = byId("appConfirmModal");
           if (confirmModal && !confirmModal.classList.contains("hidden")) {
             return "confirm";

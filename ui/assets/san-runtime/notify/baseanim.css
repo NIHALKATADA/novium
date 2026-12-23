@@ -3,6 +3,7 @@
 }
 
 body[paused] .wrapper#outerwrapper,
+body[paused] .wrapper#outerwrapper::before,
 body[paused] .wrapper#achcont,
 body[paused] .wrapper#achcont div,
 body[paused] .wrapper#achcont div::before,
@@ -12,6 +13,7 @@ body[paused] #achicon,
 body[paused] #logo,
 body[paused] .wrapper#ssdisplay,
 body[paused] .wrapper#ssdisplay::before,
+body[ss] .wrapper#outerwrapper::before,
 body[ss] .wrapper#achcont,
 body[ss] .wrapper#achcont div,
 body[ss] .wrapper#achcont div::before,

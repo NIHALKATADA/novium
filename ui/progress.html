@@ -9,16 +9,22 @@
     <title>Progress Notification</title>
     <style>
       :root {
-        --transition-in: 280ms;
-        --transition-out: 240ms;
+        --transition-in: 950ms;
+        --transition-out: 560ms;
         --displaytime: 5000ms;
         --user-scale: 1;
         --profile-scale: 0.95;
         --effective-scale: 0.95;
-        --exit-scale: 0.855;
+        --exit-scale: 0.95;
         --roundness: 8px;
-        --slide-in: 30px;
-        --slide-out: -26px;
+        --slide-x: calc(-100% - 24px);
+        --slide-y: 0px;
+        --bounce-x: 10px;
+        --bounce-y: 0px;
+        --settle-x: -2px;
+        --settle-y: 0px;
+        --antic-x: 5px;
+        --antic-y: 0px;
         --progress-max-width: 350px;
         --progress-bar-color: lime;
         --progress-gap: 15px;
@@ -60,43 +66,38 @@
         border-radius: var(--roundness);
         padding: var(--progress-padding-y) var(--progress-padding-x);
         color: white;
-        transform: scale(0) translateY(var(--slide-in));
+        transform: translate(var(--slide-x), var(--slide-y)) scale(var(--effective-scale));
         transform-origin: center center;
+        will-change: transform, opacity;
         opacity: 0;
       }
 
       .progress-notification.is-active {
         animation:
-          ach-in var(--transition-in) ease-out forwards,
+          ach-in var(--transition-in) cubic-bezier(0.25, 0.55, 0.35, 1) both,
           ach-hold
-            calc(var(--displaytime) - var(--transition-in) - var(--transition-out))
-            ease forwards var(--transition-in),
-          ach-out var(--transition-out) ease-in forwards
-            calc(var(--displaytime) - var(--transition-out));
+            max(0ms, calc(var(--displaytime) - var(--transition-in) - var(--transition-out)))
+            linear forwards var(--transition-in),
+          ach-out var(--transition-out) cubic-bezier(0.4, 0, 0.2, 1) forwards
+            max(0ms, calc(var(--displaytime) - var(--transition-out)));
       }
 
       .progress-notification.is-short {
-        --transition-in: 220ms;
-        --transition-out: 200ms;
+        --transition-in: 880ms;
+        --transition-out: 520ms;
         --profile-scale: 0.97;
-        --slide-in: 20px;
-        --slide-out: -16px;
       }
 
       .progress-notification.is-medium {
-        --transition-in: 280ms;
-        --transition-out: 240ms;
+        --transition-in: 950ms;
+        --transition-out: 560ms;
         --profile-scale: 0.95;
-        --slide-in: 28px;
-        --slide-out: -24px;
       }
 
       .progress-notification.is-long {
-        --transition-in: 340ms;
-        --transition-out: 280ms;
+        --transition-in: 1020ms;
+        --transition-out: 600ms;
         --profile-scale: 0.93;
-        --slide-in: 36px;
-        --slide-out: -30px;
       }
 
       .progress-notification.is-complete {
@@ -105,22 +106,52 @@
       }
 
       @keyframes ach-in {
-        to {
-          transform: scale(var(--effective-scale)) translateY(0);
+        0% {
+          transform: translate(var(--slide-x), var(--slide-y)) scale(var(--effective-scale));
+          opacity: 0;
+          animation-timing-function: cubic-bezier(0.25, 0.55, 0.35, 1);
+        }
+        14% {
+          opacity: 1;
+        }
+        70% {
+          opacity: 1;
+          transform: translate(var(--bounce-x), var(--bounce-y)) scale(var(--effective-scale));
+          animation-timing-function: ease-in-out;
+        }
+        86% {
+          opacity: 1;
+          transform: translate(var(--settle-x), var(--settle-y)) scale(var(--effective-scale));
+          animation-timing-function: ease-out;
+        }
+        100% {
+          transform: translate(0, 0) scale(var(--effective-scale));
           opacity: 1;
         }
       }
 
       @keyframes ach-hold {
+        from,
         to {
           opacity: 1;
-          transform: scale(var(--effective-scale)) translateY(0);
+          transform: translate(0, 0) scale(var(--effective-scale));
         }
       }
 
       @keyframes ach-out {
-        to {
-          transform: scale(var(--exit-scale)) translateY(var(--slide-out));
+        0% {
+          transform: translate(0, 0) scale(var(--effective-scale));
+          opacity: 1;
+        }
+        20% {
+          opacity: 1;
+          transform: translate(var(--antic-x), var(--antic-y)) scale(var(--effective-scale));
+        }
+        80% {
+          opacity: 1;
+        }
+        100% {
+          transform: translate(var(--slide-x), var(--slide-y)) scale(var(--effective-scale));
           opacity: 0;
         }
       }
@@ -342,10 +373,48 @@
             totalDurationMs = Number.isFinite(requestedDuration) && requestedDuration > 0
               ? requestedDuration : defaultDurationMs;
             docEl.style.setProperty("--displaytime", `${totalDurationMs}ms`);
+            const posRaw = String(data.position || "bottom-left").trim().toLowerCase();
+            if (posRaw.includes("left") && !posRaw.includes("right")) {
+              docEl.style.setProperty("--slide-x", "calc(-100% - 24px)");
+              docEl.style.setProperty("--slide-y", "0px");
+              docEl.style.setProperty("--bounce-x", "10px");
+              docEl.style.setProperty("--bounce-y", "0px");
+              docEl.style.setProperty("--settle-x", "-2px");
+              docEl.style.setProperty("--settle-y", "0px");
+              docEl.style.setProperty("--antic-x", "5px");
+              docEl.style.setProperty("--antic-y", "0px");
+            } else if (posRaw.includes("right") && !posRaw.includes("left")) {
+              docEl.style.setProperty("--slide-x", "calc(100% + 24px)");
+              docEl.style.setProperty("--slide-y", "0px");
+              docEl.style.setProperty("--bounce-x", "-10px");
+              docEl.style.setProperty("--bounce-y", "0px");
+              docEl.style.setProperty("--settle-x", "2px");
+              docEl.style.setProperty("--settle-y", "0px");
+              docEl.style.setProperty("--antic-x", "-5px");
+              docEl.style.setProperty("--antic-y", "0px");
+            } else if (posRaw.includes("top")) {
+              docEl.style.setProperty("--slide-x", "0px");
+              docEl.style.setProperty("--slide-y", "calc(-100% - 24px)");
+              docEl.style.setProperty("--bounce-x", "0px");
+              docEl.style.setProperty("--bounce-y", "10px");
+              docEl.style.setProperty("--settle-x", "0px");
+              docEl.style.setProperty("--settle-y", "-2px");
+              docEl.style.setProperty("--antic-x", "0px");
+              docEl.style.setProperty("--antic-y", "5px");
+            } else {
+              docEl.style.setProperty("--slide-x", "0px");
+              docEl.style.setProperty("--slide-y", "calc(100% + 24px)");
+              docEl.style.setProperty("--bounce-x", "0px");
+              docEl.style.setProperty("--bounce-y", "-10px");
+              docEl.style.setProperty("--settle-x", "0px");
+              docEl.style.setProperty("--settle-y", "2px");
+              docEl.style.setProperty("--antic-x", "0px");
+              docEl.style.setProperty("--antic-y", "-5px");
+            }
             // Short durations still need room for both entry and exit transitions.
-            const transitionRatio = Math.min(1, totalDurationMs / 520);
-            docEl.style.setProperty("--transition-in", `${280 * transitionRatio}ms`);
-            docEl.style.setProperty("--transition-out", `${240 * transitionRatio}ms`);
+            const transitionRatio = Math.min(1, totalDurationMs / 1900);
+            docEl.style.setProperty("--transition-in", `${Math.round(950 * transitionRatio)}ms`);
+            docEl.style.setProperty("--transition-out", `${Math.round(560 * transitionRatio)}ms`);
             const cur = Number(data.progress ?? 0);
             const max = Number(data.max_progress ?? 0);
             const rawScale = Number(data.scale ?? 1);

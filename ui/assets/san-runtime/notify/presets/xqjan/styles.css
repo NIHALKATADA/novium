@@ -21,7 +21,6 @@
         popin calc(var(--transition) * 2) forwards,
         expand calc(var(--transition) * 2) calc(var(--transition) * 10) forwards,
         var(--finish);
-    will-change: contents;
     overflow: visible;
 }
 

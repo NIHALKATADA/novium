@@ -45,6 +45,7 @@
           disclosure.open = getCachedPreferences().settingsCompactMode === false || wasOpen;
         }
         settingsSearchDisclosureStates.clear();
+        window.dispatchEvent(new Event("ds-settings-search-updated"));
       }
 
       function openSettingsSearchDisclosure(section) {
@@ -127,6 +128,7 @@
           );
         }
         settingsSearchNoResults.classList.toggle("hidden", totalMatches > 0);
+        window.dispatchEvent(new Event("ds-settings-search-updated"));
       }
 
       settingsSearchInput?.addEventListener("input", (event) => {
@@ -242,6 +244,100 @@
           : `${base}${Math.round((amount / 100) * 255)
               .toString(16)
               .padStart(2, "0")}`;
+      }
+
+      /* ---- Phase 3: OKLCH palette presets + WCAG contrast ---- */
+      function oklchToHex(L, C, H) {
+        const hr = (Number(H) * Math.PI) / 180;
+        const a = Number(C) * Math.cos(hr);
+        const b = Number(C) * Math.sin(hr);
+        const l_ = Number(L) + 0.3963377774 * a + 0.2158037573 * b;
+        const m_ = Number(L) - 0.1055613458 * a - 0.0638541728 * b;
+        const s_ = Number(L) - 0.0894841775 * a - 1.291485548 * b;
+        const l = l_ * l_ * l_;
+        const m = m_ * m_ * m_;
+        const s = s_ * s_ * s_;
+        const toLinear = [
+          4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+          -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+          -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+        ];
+        const channel = (v) => {
+          const c = Math.min(1, Math.max(0, v));
+          const g =
+            c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+          return Math.round(Math.min(255, Math.max(0, g * 255)))
+            .toString(16)
+            .padStart(2, "0");
+        };
+        return `#${toLinear.map(channel).join("")}`;
+      }
+      const THEME_PALETTE_PRESETS = [
+        {
+          id: "classic",
+          name: "Classic",
+          tokens: { "app-accent": [0.7, 0.15, 312], "app-accent-2": [0.84, 0.12, 190], "app-pink": [0.74, 0.16, 350] },
+        },
+        {
+          id: "ocean",
+          name: "Ocean",
+          tokens: { "app-accent": [0.62, 0.13, 262], "app-accent-2": [0.78, 0.12, 215], "app-pink": [0.72, 0.14, 330] },
+        },
+        {
+          id: "emerald",
+          name: "Emerald",
+          tokens: { "app-accent": [0.68, 0.13, 165], "app-accent-2": [0.76, 0.12, 200], "app-pink": [0.72, 0.13, 355] },
+        },
+        {
+          id: "sunset",
+          name: "Sunset",
+          tokens: { "app-accent": [0.7, 0.13, 55], "app-accent-2": [0.76, 0.13, 22], "app-pink": [0.7, 0.15, 12] },
+        },
+        {
+          id: "cyber",
+          name: "Cyber",
+          tokens: { "app-accent": [0.72, 0.14, 235], "app-accent-2": [0.82, 0.12, 175], "app-pink": [0.74, 0.15, 315] },
+        },
+        {
+          id: "mono",
+          name: "Mono",
+          tokens: { "app-accent": [0.55, 0.005, 0], "app-accent-2": [0.72, 0.005, 0], "app-pink": [0.62, 0.005, 0] },
+        },
+      ];
+      const THEME_CONTRAST_PAIRS = [
+        ["app-text", "app-bg", "Body text on background"],
+        ["app-muted", "app-bg", "Muted text on background"],
+        ["app-text", "app-card-bg", "Body text on cards"],
+        ["app-accent", "app-bg", "Accent on background"],
+        ["app-on-accent", "app-accent", "Text on accent"],
+      ];
+      function parseColorChannels(value, fallback = "#000000") {
+        const parsed = parseCustomisationColor(value, fallback);
+        if (!parsed.valid) return { r: 0, g: 0, b: 0, a: 255 };
+        const hex = parsed.color.replace("#", "");
+        return {
+          r: parseInt(hex.slice(0, 2), 16),
+          g: parseInt(hex.slice(2, 4), 16),
+          b: parseInt(hex.slice(4, 6), 16),
+          a: Math.round((parsed.alpha / 100) * 255),
+        };
+      }
+      function compositeChannel(fg, bg, alpha) {
+        return fg * alpha + bg * (1 - alpha);
+      }
+      function luminanceOf(value, backdrop) {
+        const c = parseColorChannels(value);
+        const alpha = c.a / 255;
+        const r = compositeChannel(c.r, backdrop.r, alpha) / 255;
+        const g = compositeChannel(c.g, backdrop.g, alpha) / 255;
+        const b = compositeChannel(c.b, backdrop.b, alpha) / 255;
+        const lin = (v) =>
+          v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      }
+      function contrastRatioOf(a, b) {
+        const [hi, lo] = a >= b ? [a, b] : [b, a];
+        return (hi + 0.05) / (lo + 0.05);
       }
 
       function makeEditorButton(label, className = "") {
@@ -376,6 +472,54 @@
         );
         const controls = document.createElement("div");
         controls.className = "theme-editor-controls";
+        const buildPalettePresetChips = () => {
+          const fieldset = document.createElement("fieldset");
+          fieldset.className = "customisation-editor-group palette-presets-group";
+          const legend = document.createElement("legend");
+          bindThemeText(legend, "group.palettePresets", "Accent presets (OKLCH)");
+          fieldset.appendChild(legend);
+          const grid = document.createElement("div");
+          grid.className = "theme-palette-presets";
+          for (const preset of THEME_PALETTE_PRESETS) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "theme-palette-preset";
+            chip.dataset.presetId = preset.id;
+            const swatch = document.createElement("span");
+            swatch.className = "theme-palette-preset-swatch";
+            for (const token of ["app-accent", "app-accent-2", "app-pink"]) {
+              const [L, C, H] = preset.tokens[token];
+              const dot = document.createElement("i");
+              dot.style.background = oklchToHex(L, C, H);
+              swatch.appendChild(dot);
+            }
+            const label = document.createElement("span");
+            label.className = "theme-palette-preset-name";
+            bindThemeText(label, `palette.${preset.id}`, preset.name);
+            chip.append(swatch, label);
+            chip.addEventListener("click", () => {
+              for (const [token, oklchTriplet] of Object.entries(preset.tokens)) {
+                const hex = oklchToHex(oklchTriplet[0], oklchTriplet[1], oklchTriplet[2]);
+                draftTokens[token] = hex;
+                const editor = colorEditors.get(token);
+                if (editor) {
+                  editor.picker.value = hex;
+                  editor.alpha.value = "100";
+                  editor.alpha.disabled = false;
+                  editor.alphaOutput.value = "100%";
+                  editor.swatch.style.background = hex;
+                  editor.swatch.title = hex;
+                }
+              }
+              preview.classList.add("is-live");
+              applyPreview();
+            });
+            grid.appendChild(chip);
+          }
+          fieldset.appendChild(grid);
+          return fieldset;
+        };
+        controls.appendChild(buildPalettePresetChips());
         const preview = document.createElement("div");
         preview.className = "theme-editor-preview";
         preview.innerHTML = `
@@ -632,6 +776,7 @@
           }
           preview.dataset.baseTheme = previewBaseId;
           preview.classList.toggle("is-glass", Boolean(previewEffects.glass));
+          refreshThemeContrast?.();
         };
 
         for (const group of groups) {
@@ -734,6 +879,85 @@
         }
         controls.appendChild(radiusGroup);
 
+        /* Phase 3: live WCAG contrast panel */
+        const contrastGroup = document.createElement("fieldset");
+        contrastGroup.className = "customisation-editor-group theme-contrast-group";
+        const contrastLegend = document.createElement("legend");
+        bindThemeText(contrastLegend, "group.contrast", "Contrast (WCAG)");
+        contrastGroup.appendChild(contrastLegend);
+        const contrastGrid = document.createElement("div");
+        contrastGrid.className = "theme-contrast-grid";
+        contrastGroup.appendChild(contrastGrid);
+        let resolvedDefaults = {};
+        const contrastRows = [];
+        for (const [fgToken, bgToken, label] of THEME_CONTRAST_PAIRS) {
+          const row = document.createElement("div");
+          row.className = "theme-contrast-row";
+          const swatches = document.createElement("span");
+          swatches.className = "theme-contrast-swatches";
+          const fgSwatch = document.createElement("i");
+          const bgSwatch = document.createElement("i");
+          swatches.append(fgSwatch, bgSwatch);
+          const nameEl = document.createElement("span");
+          nameEl.className = "theme-contrast-label";
+          bindThemeText(nameEl, `contrast.${fgToken}.${bgToken}`, label);
+          const ratioEl = document.createElement("strong");
+          ratioEl.className = "theme-contrast-ratio";
+          const badge = document.createElement("span");
+          badge.className = "theme-contrast-badge";
+          badge.setAttribute("role", "status");
+          row.append(swatches, nameEl, ratioEl, badge);
+          contrastGrid.appendChild(row);
+          contrastRows.push({ fgToken, bgToken, label, fgSwatch, bgSwatch, ratioEl, badge, nameEl });
+        }
+        function refreshThemeContrast() {
+          const fallbackFor = (token) => {
+            if (token === "app-on-accent") return "#ffffff";
+            return "#000000";
+          };
+          for (const row of contrastRows) {
+            let fgRaw =
+              draftTokens[row.fgToken] ||
+              resolvedDefaults[row.fgToken] ||
+              fallbackFor(row.fgToken);
+            const bgRaw =
+              draftTokens[row.bgToken] ||
+              resolvedDefaults[row.bgToken] ||
+              fallbackFor(row.bgToken);
+            const bgChannels = parseColorChannels(bgRaw, "#000000");
+            const parsedFg = parseCustomisationColor(fgRaw, "");
+            const parsedBg = parseCustomisationColor(bgRaw, "#000000");
+            row.fgSwatch.style.background = parsedFg.valid ? fgRaw : "#808080";
+            row.bgSwatch.style.background = parsedBg.valid ? bgRaw : "#1a1a1a";
+            if (!parsedFg.valid || !parsedBg.valid || !bgChannels) {
+              row.ratioEl.textContent = "—";
+              row.badge.textContent = "";
+              row.badge.className = "theme-contrast-badge theme-contrast-na";
+              row.badge.setAttribute("aria-label", "");
+              continue;
+            }
+            // When a theme omits `app-on-accent` (Dracula/Dark/OLED etc.) derive
+            // the readable ink from the accent's own luminance instead of a flat
+            // white fallback, so "Text on accent" reports a truthful ratio.
+            if (row.fgToken === "app-on-accent" && !draftTokens["app-on-accent"] && !resolvedDefaults["app-on-accent"]) {
+              const accentLum = luminanceOf(bgRaw, bgChannels);
+              fgRaw = accentLum >= 0.5 ? "#111111" : "#ffffff";
+            }
+            const lFg = luminanceOf(fgRaw, bgChannels);
+            const lBg = luminanceOf(bgRaw, bgChannels);
+            const ratio = contrastRatioOf(lFg, lBg);
+            row.ratioEl.textContent = `${ratio.toFixed(2)}:1`;
+            const state = ratio >= 4.5 ? "pass" : ratio >= 3 ? "warn" : "fail";
+            const badgeText = ratio >= 4.5 ? "AA" : ratio >= 3 ? "Large/UI" : "Fail";
+            row.badge.textContent = badgeText;
+            row.badge.className = `theme-contrast-badge theme-contrast-${state}`;
+            row.badge.setAttribute("aria-label", `${row.nameEl?.textContent || row.label}: ${ratio.toFixed(2)}:1 (${state})`);
+          }
+        }
+        contrastGroup.refreshThemeContrast = refreshThemeContrast;
+        controls.appendChild(contrastGroup);
+        void refreshThemeContrast();
+
         const loadTheme = async () => {
           const revision = ++loadRevision;
           themeLoading = true;
@@ -743,6 +967,7 @@
           const baseId = baseTheme.base || baseTheme.id || "dracula";
           const defaults = await getBaseStyleValues(baseId);
           if (revision !== loadRevision) return;
+          resolvedDefaults = defaults;
           draftTokens = {
             ...(baseTheme.tokens || {}),
             ...(theme.tokens || {}),

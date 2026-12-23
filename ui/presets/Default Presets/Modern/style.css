@@ -107,9 +107,51 @@
 
 /* Keyframes animations */
 @keyframes achievement-show {
-  0% { opacity: 1; transform: translateY(0); }
-  85% { opacity: 1; transform: translateY(0); }
-  100% { opacity: 0; transform: translateY(-30px); }
+  0% {
+    opacity: 0;
+    transform: translateY(calc(100% + 24px));
+    animation-timing-function: cubic-bezier(0.25, 0.55, 0.35, 1);
+  }
+  4% {
+    opacity: 1;
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(-10px);
+    animation-timing-function: ease-in-out;
+  }
+  18.5% {
+    opacity: 1;
+    transform: translateY(2px);
+    animation-timing-function: ease-out;
+  }
+  21% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  86% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  89% {
+    opacity: 1;
+    transform: translateY(-6px);
+  }
+  97% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(calc(100% + 24px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .achievement.active {
+    animation-duration: 0.01ms !important;
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @keyframes progress-animation {

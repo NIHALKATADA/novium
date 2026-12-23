@@ -797,7 +797,8 @@
         profileRestore: null,
       };
     },
-    getBootOnboardingState: () => Promise.resolve({ required: false, completed: true }),
+    getBootOnboardingState: () =>
+      safeInvoke("boot_onboarding_state", {}, { ok: false, required: false, completed: true }),
     bootRevealMainWindow: () => safeInvoke("boot_reveal_main_window", {}, true),
     getDisplayWorkArea: () =>
       safeInvoke(
@@ -1326,6 +1327,14 @@
       safeInvoke("save_backup_cloud_sync", { payload: payload ?? {} }, { ok: false }),
     openSaveBackupFolder: () =>
       safeInvoke("save_backup_open_folder", {}, { ok: false }),
+    exportSaveBundle: (payload = {}) =>
+      safeInvoke("save_bundle_export", { payload: payload ?? {} }, { ok: false }),
+    inspectSaveBundleImport: (payload = {}) =>
+      safeInvoke("save_bundle_import_inspect", { payload: payload ?? {} }, { ok: false, canceled: true }),
+    applySaveBundleImport: (payload = {}) =>
+      safeInvoke("save_bundle_import_apply", { payload: payload ?? {} }, { ok: false }),
+    installLudusavi: () =>
+      safeInvoke("save_backup_install_ludusavi", {}, { ok: false }),
     getChangelogs: (payload = {}) =>
       safeInvoke("settings_changelogs_list", { payload: payload ?? {} }, { ok: false, releases: [] }),
     listLogSources: () =>
@@ -1337,9 +1346,12 @@
     openLogsFolder: () =>
       safeInvoke("settings_logs_open_folder", {}, { ok: false }),
     bootOverlayHidden: () => {},
-    discoverBootOnboardingFolders: () => Promise.resolve([]),
-    applyBootOnboardingSelection: () => Promise.resolve({ success: true }),
-    skipBootOnboarding: () => Promise.resolve({ success: true }),
+    discoverBootOnboardingFolders: (payload = {}) =>
+      safeInvoke("boot_onboarding_discover", { payload: payload ?? {} }, { ok: false, candidates: [] }),
+    applyBootOnboardingSelection: (payload = {}) =>
+      safeInvoke("boot_onboarding_apply", { payload: payload ?? {} }, { ok: false }),
+    skipBootOnboarding: () =>
+      safeInvoke("boot_onboarding_skip", {}, { ok: false }),
     getSteamDbCover: (payload) =>
       safeInvoke("covers_steamdb", { payload: payload ?? {} }, null),
     getSteamProductAssetUrls: (payload) =>

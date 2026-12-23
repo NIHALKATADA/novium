@@ -6,7 +6,17 @@
     <title>Playtime Notification</title>
     <style>
       :root {
-        --transition: 200ms;
+        --transition: 1050ms;
+        --transition-in: 1050ms;
+        --transition-out: 620ms;
+        --slide-in-x: 0px;
+        --slide-in-y: calc(100% + 28px);
+        --bounce-x: 0px;
+        --bounce-y: -12px;
+        --settle-x: 0px;
+        --settle-y: 3px;
+        --antic-x: 0px;
+        --antic-y: -6px;
         --displaytime: 6s;
         --scale: 1;
         --roundness: 16px;
@@ -25,13 +35,18 @@
 
       body {
         margin: 0;
-        padding: 0;
+        padding: 10px;
+        box-sizing: border-box;
         background: transparent;
         font-family: "Segoe UI", system-ui, sans-serif;
         overflow: hidden;
         display: flex;
-        align-items: flex-start;
+        align-items: flex-end;
         justify-content: center;
+      }
+
+      body.align-top {
+        align-items: flex-start;
       }
 
       .playtime-container {
@@ -40,8 +55,9 @@
         overflow: hidden;
         background: rgba(20, 22, 28, 0.92);
         color: #fff;
-        transform: scale(0) translateY(30px);
+        transform: translate(var(--slide-in-x), var(--slide-in-y));
         transform-origin: center center;
+        will-change: transform, opacity;
         opacity: 0;
       }
 
@@ -85,37 +101,68 @@
       }
 
       @keyframes play-in {
-        to {
-          transform: scale(1) translateY(0);
+        0% {
+          transform: translate(var(--slide-in-x), var(--slide-in-y));
+          opacity: 0;
+          animation-timing-function: cubic-bezier(0.25, 0.55, 0.35, 1);
+        }
+        14% {
+          opacity: 1;
+        }
+        70% {
+          opacity: 1;
+          transform: translate(var(--bounce-x), var(--bounce-y));
+          animation-timing-function: ease-in-out;
+        }
+        86% {
+          opacity: 1;
+          transform: translate(var(--settle-x), var(--settle-y));
+          animation-timing-function: ease-out;
+        }
+        100% {
+          transform: translate(0, 0);
           opacity: 1;
         }
       }
 
       @keyframes play-hold {
+        from,
         to {
-          transform: scale(1) translateY(0);
+          transform: translate(0, 0);
           opacity: 1;
         }
       }
 
       @keyframes play-out {
-        to {
-          transform: scale(0.85) translateY(18px);
+        0% {
+          transform: translate(0, 0);
+          opacity: 1;
+        }
+        20% {
+          opacity: 1;
+          transform: translate(var(--antic-x), var(--antic-y));
+        }
+        80% {
+          opacity: 1;
+        }
+        100% {
+          transform: translate(var(--slide-in-x), var(--slide-in-y));
           opacity: 0;
         }
       }
 
       .playtime-in {
         animation:
-          play-in var(--transition) ease-out forwards,
-          play-hold calc(var(--displaytime) - var(--transition) * 2) linear
-            forwards var(--transition),
-          play-out var(--transition) ease-in forwards
-            calc(var(--displaytime) - var(--transition));
+          play-in var(--transition-in) cubic-bezier(0.25, 0.55, 0.35, 1) both,
+          play-hold
+            max(0ms, calc(var(--displaytime) - var(--transition-in) - var(--transition-out)))
+            linear forwards var(--transition-in),
+          play-out var(--transition-out) cubic-bezier(0.4, 0, 0.2, 1) forwards
+            max(0ms, calc(var(--displaytime) - var(--transition-out)));
       }
 
       .playtime-out {
-        animation: play-out var(--transition) ease-in forwards;
+        animation: play-out var(--transition-out) cubic-bezier(0.4, 0, 0.2, 1) forwards;
       }
 
       @media (prefers-reduced-motion: reduce) {
@@ -123,6 +170,8 @@
         .playtime-out {
           animation-duration: 0.01ms !important;
           animation-iteration-count: 1 !important;
+          transform: translate(0, 0);
+          opacity: 1;
         }
       }
     </style>
@@ -153,13 +202,17 @@
         const header = document.getElementById("header-img");
 
         let holdTimer = null;
+        let closeTimer = null;
         let closed = false;
         let colorToken = 0;
 
         let colorFrame = 0;
+        let startFrame = 0;
         window.addEventListener("pagehide", () => {
           cancelAnimationFrame(colorFrame);
+          cancelAnimationFrame(startFrame);
           clearTimeout(holdTimer);
+          clearTimeout(closeTimer);
         }, { once: true });
         function resetBannerColor() {
           document.documentElement.style.setProperty(
@@ -412,7 +465,7 @@
           if (ev.animationName === "play-out") closeOnce();
         });
 
-        ipcRenderer?.on("show-playtime", (data) => {
+        ipcRenderer?.on("show-playtime", async (data) => {
           const d = data || {};
           title.textContent = d.displayName || "Unknown Game";
           desc.textContent = d.description || "Session started";
@@ -421,16 +474,78 @@
           if (d.scale)
             document.documentElement.style.setProperty("--scale", d.scale);
 
+          const posRaw = String(d.position || "center-bottom").trim().toLowerCase();
+          const isTop = posRaw.includes("top");
+          const isLeft = posRaw.includes("left");
+          const isRight = posRaw.includes("right");
+          document.body.classList.toggle("align-top", isTop);
+          if (isLeft && !isRight) {
+            document.documentElement.style.setProperty("--slide-in-x", "-115%");
+            document.documentElement.style.setProperty("--slide-in-y", "0px");
+            document.documentElement.style.setProperty("--bounce-x", "12px");
+            document.documentElement.style.setProperty("--bounce-y", "0px");
+            document.documentElement.style.setProperty("--settle-x", "-3px");
+            document.documentElement.style.setProperty("--settle-y", "0px");
+            document.documentElement.style.setProperty("--antic-x", "6px");
+            document.documentElement.style.setProperty("--antic-y", "0px");
+          } else if (isRight && !isLeft) {
+            document.documentElement.style.setProperty("--slide-in-x", "115%");
+            document.documentElement.style.setProperty("--slide-in-y", "0px");
+            document.documentElement.style.setProperty("--bounce-x", "-12px");
+            document.documentElement.style.setProperty("--bounce-y", "0px");
+            document.documentElement.style.setProperty("--settle-x", "3px");
+            document.documentElement.style.setProperty("--settle-y", "0px");
+            document.documentElement.style.setProperty("--antic-x", "-6px");
+            document.documentElement.style.setProperty("--antic-y", "0px");
+          } else if (isTop) {
+            document.documentElement.style.setProperty("--slide-in-x", "0px");
+            document.documentElement.style.setProperty("--slide-in-y", "calc(-100% - 28px)");
+            document.documentElement.style.setProperty("--bounce-x", "0px");
+            document.documentElement.style.setProperty("--bounce-y", "12px");
+            document.documentElement.style.setProperty("--settle-x", "0px");
+            document.documentElement.style.setProperty("--settle-y", "-3px");
+            document.documentElement.style.setProperty("--antic-x", "0px");
+            document.documentElement.style.setProperty("--antic-y", "6px");
+          } else {
+            document.documentElement.style.setProperty("--slide-in-x", "0px");
+            document.documentElement.style.setProperty("--slide-in-y", "calc(100% + 28px)");
+            document.documentElement.style.setProperty("--bounce-x", "0px");
+            document.documentElement.style.setProperty("--bounce-y", "-12px");
+            document.documentElement.style.setProperty("--settle-x", "0px");
+            document.documentElement.style.setProperty("--settle-y", "3px");
+            document.documentElement.style.setProperty("--antic-x", "0px");
+            document.documentElement.style.setProperty("--antic-y", "-6px");
+          }
+
           const requestedDuration = Number(d.durationMs);
           const durationMs = Number.isFinite(requestedDuration) && requestedDuration > 0 ? requestedDuration : 6000;
+          const ratio = Math.min(1, durationMs / 2000);
+          const inMs = Math.round(1050 * ratio);
+          const outMs = Math.round(620 * ratio);
           document.documentElement.style.setProperty("--displaytime", `${durationMs}ms`);
-          document.documentElement.style.setProperty("--transition", `${Math.min(200, durationMs / 2)}ms`);
+          document.documentElement.style.setProperty("--transition-in", `${inMs}ms`);
+          document.documentElement.style.setProperty("--transition-out", `${outMs}ms`);
+          document.documentElement.style.setProperty("--transition", `${outMs}ms`);
           closed = false;
           if (holdTimer) {
             clearTimeout(holdTimer);
             holdTimer = null;
           }
-          restart("playtime-in");
+          if (closeTimer) {
+            clearTimeout(closeTimer);
+            closeTimer = null;
+          }
+          if (d.headerUrl && typeof header.decode === "function") {
+            await Promise.race([
+              header.decode().catch(() => {}),
+              new Promise((r) => setTimeout(r, 140)),
+            ]);
+          }
+          cancelAnimationFrame(startFrame);
+          startFrame = requestAnimationFrame(() => {
+            startFrame = 0;
+            restart("playtime-in");
+          });
           holdTimer = setTimeout(() => {
             restart("playtime-out");
           }, msDisplayTime());
@@ -444,9 +559,10 @@
           void box.offsetWidth;
           box.classList.add("playtime-out");
           const styles = getComputedStyle(document.documentElement);
-          const rawTransition = styles.getPropertyValue("--transition").trim();
-          const transitionMs = (parseFloat(rawTransition) || 0.3) * (rawTransition.endsWith("ms") ? 1 : 1000);
-          setTimeout(
+          const rawTransition = styles.getPropertyValue("--transition-out").trim();
+          const transitionMs = (parseFloat(rawTransition) || 0.38) * (rawTransition.endsWith("ms") ? 1 : 1000);
+          if (closeTimer) clearTimeout(closeTimer);
+          closeTimer = setTimeout(
             () => ipcRenderer.send("close-playtime-window"),
             transitionMs,
           );

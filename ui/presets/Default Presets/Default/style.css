@@ -70,15 +70,40 @@ html {
   text-align: center;
 }
 
+.ach .title-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .ach .title {
   font-size: 1.2em;
-  width: 100%;
+  flex: 0 1 auto;
+  min-width: 0;
   margin: 0;
   padding: 0;
   font-weight: bold;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: clip;
+  text-overflow: ellipsis;
+}
+
+.ach .rarity-badge {
+  flex: 0 0 auto;
+  font-size: 0.6em;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.ach .rarity-badge[hidden] {
+  display: none;
 }
 
 .ach .detail {
@@ -175,12 +200,14 @@ html {
     bottom: 1em;
     width: 400px;
     margin-left: 0;
+    border-radius: 10px;
     transform: translate(-50%, 0) scale(var(--scale, 1));
   }
   100% {
     bottom: 1em;
     width: 400px;
     margin-left: 0;
+    border-radius: 10px;
     transform: translate(-50%, 0) scale(var(--scale, 1));
   }
 }
@@ -334,4 +361,62 @@ html {
   display: inline-block;
   will-change: transform;
   padding-right: 24px;
+}
+
+/* Rare & Platinum distinct visual treatments */
+.ach.is-rare,
+.ach.is-platinum {
+  --rare-accent: #d8e6ff;
+  --rare-accent-2: #8cb4ff;
+  --rare-border: rgba(196, 219, 255, 0.72);
+  --rare-glow: rgba(140, 180, 255, 0.4);
+  background: linear-gradient(
+    135deg,
+    #10121a 0%,
+    #0a0c12 58%,
+    color-mix(in srgb, var(--rare-accent-2) 26%, #0a0c12) 100%
+  );
+  border: 1.5px solid var(--rare-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 16px var(--rare-glow);
+}
+
+.ach.is-rare.tier-gold {
+  --rare-accent: #ffd86b;
+  --rare-accent-2: #f59e0b;
+  --rare-border: rgba(255, 216, 107, 0.78);
+  --rare-glow: rgba(251, 191, 36, 0.46);
+}
+
+.ach.is-rare.tier-bronze {
+  --rare-accent: #f3b582;
+  --rare-accent-2: #cd7f32;
+  --rare-border: rgba(243, 181, 130, 0.68);
+  --rare-glow: rgba(205, 127, 50, 0.4);
+}
+
+.ach.is-platinum {
+  --rare-accent: #e0f7ff;
+  --rare-accent-2: #67e8f9;
+  --rare-border: rgba(165, 243, 252, 0.84);
+  --rare-glow: rgba(56, 189, 248, 0.48);
+}
+
+.ach.is-rare .icon img,
+.ach.is-platinum .icon img {
+  box-shadow: 0 0 0 2px var(--rare-border), 0 0 14px var(--rare-glow);
+}
+
+.ach.is-rare .title,
+.ach.is-platinum .title {
+  color: var(--rare-accent);
+  font-size: 1.02em;
+}
+
+.ach.is-rare .rarity-badge,
+.ach.is-platinum .rarity-badge {
+  color: #0c0f16;
+  background: linear-gradient(135deg, var(--rare-accent), var(--rare-accent-2));
+  box-shadow: 0 0 10px var(--rare-glow);
+  font-size: 9.5px;
+  padding: 2px 6px;
 }

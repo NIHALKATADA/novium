@@ -2946,6 +2946,9 @@
             const result = await window.api?.startLivePresetPreview?.({
               ...(kind === "san" ? { sanPreset: prepared.id } : { preset: prepared.name }),
               sampleState: previewState.value,
+              isRare: previewState.value === "rare",
+              isPlatinum: previewState.value === "platinum",
+              showRarityPercentage: previewState.value === "rare",
               headerPath: previewHeaderPath,
               gameIconPath: previewGameIconPath,
               previewIdentity: identity,
@@ -3198,12 +3201,20 @@
           const testKind = activeKind;
           const testState = previewState.value;
           const trophyModeEnabled = getCachedPreferences()?.trophyModeEnabled === true;
-          const testPosition = testState === "platinum"
-            ? document.getElementById("settings-platinumPositionDropdown")?.value || "center-bottom"
-            : document.getElementById("settings-positionDropdown")?.value || "bottom-right";
-          const testSound = testState === "platinum"
-            ? document.getElementById("settings-platinumSoundSelect")?.value || "mute"
-            : "mute";
+          const testPosition =
+            testState === "platinum"
+              ? document.getElementById("settings-platinumPositionDropdown")?.value || "center-bottom"
+              : testState === "rare"
+              ? document.getElementById("settings-rarePositionDropdown")?.value ||
+                document.getElementById("settings-positionDropdown")?.value ||
+                "center-bottom"
+              : document.getElementById("settings-positionDropdown")?.value || "center-bottom";
+          const testSound =
+            testState === "platinum"
+              ? document.getElementById("settings-platinumSoundSelect")?.value || "mute"
+              : testState === "rare"
+              ? document.getElementById("settings-rareSoundSelect")?.value || "mute"
+              : "mute";
           showStatus("preparingTest", "Preparing the real notification…");
           let result;
           try {
@@ -3234,6 +3245,8 @@
             sanPreset: testKind === "san" ? result.id : "",
             testPreset: true,
             usePresetLayout: true,
+            isRare: testState === "rare",
+            isPlatinum: testState === "platinum",
             rarityPct:
               testState === "rare" ? (trophyModeEnabled ? 35 : 4.2) : null,
             rarityTier: testState === "rare" ? "silver" : "",
@@ -3245,6 +3258,8 @@
           };
           if (testState === "platinum") {
             window.api?.showTestPlatinumNotification?.(testOptions);
+          } else if (testState === "rare") {
+            window.api?.showTestRareNotification?.(testOptions);
           } else {
             window.api?.showTestNotification?.(testOptions);
           }

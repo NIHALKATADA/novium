@@ -134,7 +134,6 @@ body[bgonly] .shadow {
 .wrapper#xpwrapper::before {
     backface-visibility: hidden;
     transform: perspective(0) translateZ(0);
-    will-change: contents;
 }
 
 @keyframes scaleup {

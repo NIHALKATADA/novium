@@ -573,6 +573,7 @@ fn dispatch_popup_now(app: &AppHandle, state: &AppState, kind: &str, request: &V
                 "max_progress": max_prog,
                 "scale": scale,
                 "durationMs": duration_ms,
+                "position": position,
                 "icon": icon_url,
                 "config_path": request.get("config_path").and_then(Value::as_str).unwrap_or(""),
             }
@@ -608,6 +609,7 @@ fn dispatch_popup_now(app: &AppHandle, state: &AppState, kind: &str, request: &V
                 "headerUrl": header_url,
                 "scale": scale,
                 "durationMs": duration_ms,
+                "position": position,
             }
         });
     } else {
@@ -658,12 +660,25 @@ fn dispatch_popup_now(app: &AppHandle, state: &AppState, kind: &str, request: &V
             scale
         };
 
+        let show_rarity_pct = request
+            .get("showRarityPercentage")
+            .and_then(Value::as_bool)
+            .or_else(|| prefs.get("showNotificationRarityPercentage").and_then(Value::as_bool))
+            .unwrap_or(true);
+
         let mut bundle_req = request.clone();
         if let Some(obj) = bundle_req.as_object_mut() {
             obj.insert("preview".to_string(), json!(false));
             obj.insert("sampleState".to_string(), json!(sample_state));
             obj.insert("preset".to_string(), json!(preset_name));
             obj.insert("position".to_string(), json!(position));
+            obj.insert("showRarityPercentage".to_string(), json!(show_rarity_pct));
+            if kind_norm == "rare" && !obj.contains_key("isRare") {
+                obj.insert("isRare".to_string(), json!(true));
+            }
+            if kind_norm == "platinum" && !obj.contains_key("isPlatinum") {
+                obj.insert("isPlatinum".to_string(), json!(true));
+            }
             obj.insert(
                 "scale".to_string(),
                 json!(if san_preset.is_some() { effective_scale } else { 1.0 }),
@@ -708,12 +723,11 @@ fn dispatch_popup_now(app: &AppHandle, state: &AppState, kind: &str, request: &V
             if request.get("captureUnlock").and_then(Value::as_bool) == Some(true) {
                 obj.insert("captureUnlock".to_string(), json!(true));
             }
-            if kind_norm == "rare" && request.get("displayName").and_then(Value::as_str).is_none_or(|s| s.trim().is_empty()) {
-                obj.insert("displayName".to_string(), json!("Silver Rare Test"));
-                obj.insert(
-                    "description".to_string(),
-                    json!("This is a test rare achievement notification."),
-                );
+            if !obj.contains_key("showRarityPercentage") {
+                obj.insert("showRarityPercentage".to_string(), json!(show_rarity_pct));
+            }
+            if kind_norm == "rare" {
+                obj.insert("isRare".to_string(), json!(true));
             } else if kind_norm == "platinum"
                 && request.get("displayName").and_then(Value::as_str).is_none_or(|s| s.trim().is_empty())
             {
@@ -1028,5 +1042,10 @@ mod tests {
         let rpcs3 = profile_pref_keys("emulator", "rpcs3");
         assert_eq!(rpcs3.offset_key, "rpcs3");
         assert_eq!(rpcs3.pos_key, "rpcs3Position");
+        // center-bottom with zero edge margin sits flush on work-area bottom edge.
+        assert_eq!(
+            compute_popup_position(0.0, 0.0, 1536.0, 816.0, 500.0, 125.0, "center-bottom", 0.0, 0.0, 0.0),
+            (518.0, 691.0)
+        );
     }
 }

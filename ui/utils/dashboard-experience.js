@@ -14,11 +14,17 @@
   const cancelFollow = () => { clearTimeout(followTimer); followTimer = 0; };
   const artworkCache = new Map();
   const imageVersions = new WeakMap();
+  const previewControls = new WeakMap();
   const settingsControls = new Map(), pending = new Set(), drafts = new Set();
   const text = (key, fallback) => window.i18nUi?.getString(key, fallback) || fallback;
   const element = (tag, className, value) => { const e = document.createElement(tag); if (className) e.className = className; if (value != null) e.textContent = value; return e; };
   const button = (value, action, cls = "") => { const e = element("button", cls, value); e.type = "button"; e.addEventListener("click", action, { signal: memAc.signal }); return e; };
-  const cardFor = name => [...grid.querySelectorAll(".dash-card")].find(card => card.dataset.name === name);
+  const cardFor = name => {
+    if (name == null) return null;
+    const raw = String(name);
+    const escaped = window.CSS?.escape ? CSS.escape(raw) : raw.replace(/["\\]/g, "\\$&");
+    return grid.querySelector(`.dash-card[data-name="${escaped}"]`);
+  };
   function openConfig(name) {
     const select = document.getElementById("configList");
     if (!select || ![...select.options].some(option => option.value === name && !option.disabled)) return;
@@ -41,7 +47,7 @@
         if (state.artwork) { artworkCache.set(state.name, state.artwork); void updateBackground(state.artwork.hero, state.artwork.header); }
         else void updateBackground(null);
         if (state.artwork && state.name === mainBackgroundName) void updateMainBackground();
-      } else { cancelFollow(); previewTarget(cardFor(document.activeElement?.closest?.(".dash-card")?.dataset.name || state.name)); }
+      } else { cancelFollow(); hoverCard = null; pointerPosition = null; previewTarget(cardFor(document.activeElement?.closest?.(".dash-card")?.dataset.name || state.name)); }
       refreshHints();
     },
   });
@@ -180,6 +186,8 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
   let lastSearchMatchKey = "";
   let searchInputTimer = 0;
   let searchRafId = 0;
+  let searchBlurTimer = 0;
+  let searchComposing = false;
 
   function invalidateSearchCache() {
     cachedSearchRows = null;
@@ -297,7 +305,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       searchRafId = requestAnimationFrame(() => {
         if (!searchPopover.hidden) renderSearchPopover();
       });
-    }, 32);
+    }, 60);
   }
   function positionSearchPopover() {
     if (searchPopover.hidden || !searchBarEl) return;
@@ -321,6 +329,8 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
   }, { signal: memAc.signal });
   function openSearchOverlay() {
     if (!window.__dashboardOpen || !searchBarEl) return;
+    clearTimeout(searchBlurTimer);
+    searchBlurTimer = 0;
     invalidateSearchCache();
     panel.classList.add("is-search-spotlight");
     searchBarEl.classList.add("is-spotlight");
@@ -340,8 +350,12 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     });
   }
   function closeSearchOverlay() {
+    clearTimeout(searchBlurTimer);
+    searchBlurTimer = 0;
     clearTimeout(searchInputTimer);
     cancelAnimationFrame(searchRafId);
+    searchRafId = 0;
+    searchComposing = false;
     panel.classList.remove("is-search-spotlight");
     searchBarEl?.classList.remove("is-spotlight");
     searchBackdrop.hidden = true;
@@ -353,11 +367,19 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     searchInputEl?.removeAttribute("aria-activedescendant");
   }
   searchInputEl?.addEventListener("focus", openSearchOverlay, { signal: memAc.signal });
-  searchInputEl?.addEventListener("input", () => {
+  searchInputEl?.addEventListener("compositionstart", () => { searchComposing = true; }, { signal: memAc.signal });
+  searchInputEl?.addEventListener("compositionend", () => {
+    searchComposing = false;
+    if (!searchPopover.hidden) scheduleSearchPopoverRender();
+  }, { signal: memAc.signal });
+  searchInputEl?.addEventListener("input", (event) => {
+    if (event.isComposing || searchComposing) return;
     if (!searchPopover.hidden) scheduleSearchPopoverRender();
   }, { signal: memAc.signal });
   searchInputEl?.addEventListener("blur", () => {
-    setTimeout(() => {
+    clearTimeout(searchBlurTimer);
+    searchBlurTimer = setTimeout(() => {
+      searchBlurTimer = 0;
       const active = document.activeElement;
       if (!searchBarEl?.contains(active) && !searchPopover.contains(active)) closeSearchOverlay();
     }, 120);
@@ -365,7 +387,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
   searchBackdrop.addEventListener("mousedown", () => {
     closeSearchOverlay();
     searchInputEl?.blur();
-  }, { signal: memAc.signal });
+  }, { signal: memAc.signal, passive: true });
   window.addEventListener("keydown", event => {
     if (!window.__dashboardOpen || document.documentElement.classList.contains("settings-open") || panel.closest("[inert]")) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
@@ -775,13 +797,41 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     cancelFollow();
     await details.open(name, page, captures, false, options);
   }
-  function ensurePersistentPreview() {
+  function decoratePreviewControl(card) {
+    const enabled = !!preferences.dashboardPreviewEnabled;
+    let entry = previewControls.get(card);
+    let control = entry?.el;
+    if (control && !card.contains(control)) {
+      previewControls.delete(card);
+      entry = undefined;
+      control = null;
+    }
+    if (!control) {
+      control = card.querySelector(".dash-preview");
+      entry = undefined;
+    }
+    if (!control) {
+      if (!enabled) return;
+      control = button("ⓘ", () => {}, "dash-preview");
+      card.append(control);
+    }
+    const hidden = !enabled;
+    if (control.hidden !== hidden) control.hidden = hidden;
+    const label = text("dashboard.ui.preview", "Game preview");
+    if (control.title !== label) control.title = label;
+    if (control.ariaLabel !== label) control.ariaLabel = label;
+    if (!entry || entry.el !== control || entry.enabled !== enabled || entry.label !== label) {
+      previewControls.set(card, { el: control, enabled, label });
+    }
+  }
+  function ensurePersistentPreview(cards = [...grid.querySelectorAll(".dash-card")]) {
     if (!preferences.dashboardPreviewEnabled || !preferences.dashboardPreviewAlwaysVisible || details.isOpen() || !canFollow()) return;
-    const available = [...grid.querySelectorAll(".dash-card")].filter(card => !card.hidden && card.style.display !== "none");
+    const available = new Set();
+    for (const card of cards) if (!card.hidden && card.style.display !== "none") available.add(card.dataset.name);
     const focused = document.activeElement?.closest(".dash-card");
     const candidates = [focused, cardFor(lastPreviewName), cardFor(document.getElementById("configList")?.value),
-      ...body.querySelectorAll(".dash-card.active"), ...available];
-    const card = candidates.find(card => card?.isConnected && available.some(source => source.dataset.name === card.dataset.name));
+      ...body.querySelectorAll(".dash-card.active"), ...cards];
+    const card = candidates.find(card => card?.isConnected && available.has(card.dataset.name));
     if (card) void preview(card.dataset.name, false, false, { keepFocus: true });
   }
   function previewFromShortcut() {
@@ -810,19 +860,9 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
   let shelvesRevision = 0;
   function decorate() {
     const cards = [...grid.querySelectorAll(".dash-card")];
-    for (const card of cards) {
-      let control = card.querySelector(".dash-preview");
-      if (preferences.dashboardPreviewEnabled && !control) {
-        control = button("ⓘ", () => {}, "dash-preview");
-        card.append(control);
-      }
-      if (control) {
-        control.hidden = !preferences.dashboardPreviewEnabled;
-        control.title = control.ariaLabel = text("dashboard.ui.preview", "Game preview");
-      }
-    }
-    syncShelfControls();
-    ensurePersistentPreview();
+    for (const card of cards) decoratePreviewControl(card);
+    syncShelfControls(cards);
+    ensurePersistentPreview(cards);
     if (sectionsEnabled() && window.__dashboardOpen) void renderShelves(cards).catch(error => {
       delete shelfHost.dataset.signature; console.warn("dashboard:sections-failed", error);
     });
@@ -831,11 +871,20 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     if (panel.classList.contains("has-game-page")) return;
     const sectionFormat = preferences.dashboardSectionFormat || "grid";
     shelfHost.dataset.sectionFormat = sectionFormat;
-    const signature = JSON.stringify([panel.dataset.cardLayout, sectionFormat, viewSelection(), preferences.dashboardCollapsedSections, spec.sectionNumbers.map(([key])=>preferences[key]), cards.map(card => {
+    const selection = viewSelection();
+    const rows = cards.map(card => {
       const image = card.querySelector("img");
       if (image && !imageVersions.has(image)) imageVersions.set(image, ++imageSequence);
-      return [card.dataset.name, card.dataset.pct, card.style.display, imageVersions.get(image) || 0, card.querySelectorAll("button").length];
-    })]);
+      return [card.dataset.name || "", card.dataset.pct || "", card.style.display || "", imageVersions.get(image) || 0, card.getElementsByTagName("button").length].join("\u001f");
+    });
+    const signature = [
+      panel.dataset.cardLayout || "",
+      sectionFormat,
+      selection.join("\u001e"),
+      (preferences.dashboardCollapsedSections || []).join("\u001e"),
+      spec.sectionNumbers.map(([key]) => preferences[key] ?? "").join("\u001e"),
+      rows.join("\u001e"),
+    ].join("\u001d");
     if (shelfHost.dataset.signature === signature) return;
     shelfHost.dataset.signature = signature;
     const ticket = ++shelvesRevision;
@@ -866,7 +915,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       recentUnlocks: ["Recent unlocks", unlocked],
       almostComplete: ["Almost completed", almost],
     };
-    const orderedKeys = viewSelection().filter(key => Object.hasOwn(shelfDataByKey, key));
+    const orderedKeys = selection.filter(key => Object.hasOwn(shelfDataByKey, key));
     const fragment = document.createDocumentFragment();
     for (const key of orderedKeys) {
       const [fallback, rows] = shelfDataByKey[key];
@@ -890,7 +939,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       control: [".dash-play", ".dash-block", ".dash-preview"].find(selector => focused.matches(selector)) };
     shelfHost.replaceChildren(fragment);
     layout.refresh();
-    syncShelfControls();
+    syncShelfControls(cards);
     if (previous) {
       const section = [...shelfHost.children].find(el => el.dataset.section === previous.section);
       const card = [...(section?.querySelectorAll(".dash-card") || [])].find(el => el.dataset.name === previous.name);
@@ -898,9 +947,12 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
       window.DashboardNavigation?.focus(target, { scroll: false });
     }
   }
-  function syncShelfControls() {
-    const sources = new Map([...grid.querySelectorAll(".dash-card")].map(card => [card.dataset.name, card]));
-    for (const copy of shelfHost.querySelectorAll(".dashboard-shelf-card")) {
+  function syncShelfControls(cards) {
+    const copies = shelfHost.querySelectorAll(".dashboard-shelf-card");
+    if (!copies.length) return;
+    const sources = new Map();
+    for (const card of cards || grid.querySelectorAll(".dash-card")) sources.set(card.dataset.name, card);
+    for (const copy of copies) {
       const source = sources.get(copy.dataset.name); if (!source) continue;
       // Multi-selection belongs to the config; navigation focus belongs to one DOM card.
       copy.classList.toggle("selected", source.classList.contains("selected"));
@@ -998,12 +1050,14 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     if (!details.isOpen() && card && body.contains(card) && !card.contains(event.relatedTarget)) previewTarget(card, true);
   }, { passive: true });
   body.addEventListener("pointermove", event => {
-    const moved = !pointerPosition || event.clientX !== pointerPosition.x || event.clientY !== pointerPosition.y;
-    pointerPosition = { x: event.clientX, y: event.clientY };
+    if (!details.isOpen()) return;
+    const x = event.clientX, y = event.clientY;
+    if (pointerPosition && x === pointerPosition.x && y === pointerPosition.y) return;
+    pointerPosition = { x, y };
     const card = event.target.closest(".dash-card");
-    if (moved && card !== hoverCard) {
+    if (card !== hoverCard) {
       hoverCard = card;
-      if (card && details.isOpen()) previewTarget(card, true);
+      if (card) previewTarget(card, true);
     }
   }, { passive: true });
   body.addEventListener("pointerout", event => {
@@ -1014,15 +1068,30 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     const card = event.target.closest(".dash-card");
     if (card && card !== pointerFocusCard && card !== window.__dashboardHoverFocusCard && body.contains(card)) previewTarget(card);
   });
+  const sameClassTokens = (left, right, ignored) => {
+    const normalize = value => String(value || "").split(/\s+/).filter(token => token && token !== ignored).sort().join(" ");
+    return normalize(left) === normalize(right);
+  };
   const observer = new MutationObserver(records => {
     for (const record of records) if (record.attributeName === "src" && record.target.tagName === "IMG") imageVersions.set(record.target, ++imageSequence);
     // 3D tilt updates CSS variables each frame. Only display changes from
     // filtering affect sections; they must not trigger per-frame grid work.
     if (!records.some(record => {
-      if (record.target.closest?.(".dash-preview")) return false;
+      const target = record.target;
+      if (record.type === "attributes" && record.attributeName === "class") {
+        if (target.classList.contains("dash-card")) {
+          const previous = record.oldValue || "";
+          const wasSelected = /(?:^|\s)selected(?:\s|$)/.test(previous);
+          const wasActive = /(?:^|\s)active(?:\s|$)/.test(previous);
+          return wasSelected !== target.classList.contains("selected") || wasActive !== target.classList.contains("active");
+        }
+        if (target.classList.contains("dash-play")) return !sameClassTokens(record.oldValue, target.getAttribute("class"), "force-show");
+        return target.classList.contains("dash-block") || target.classList.contains("dash-finish") || target.classList.contains("dash-preview");
+      }
+      if (target.closest?.(".dash-preview")) return false;
       if (record.type === "attributes" && record.attributeName === "style") {
         const previousDisplay = /(?:^|;)\s*display\s*:\s*([^;]+)/i.exec(record.oldValue || "")?.[1]?.trim() || "";
-        return previousDisplay !== record.target.style.display;
+        return previousDisplay !== target.style.display;
       }
       return true;
     })) return;
@@ -1065,6 +1134,9 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     cancelAnimationFrame(searchRafId);
     searchRafId = 0;
     clearTimeout(searchInputTimer);
+    clearTimeout(searchBlurTimer);
+    searchBlurTimer = 0;
+    searchComposing = false;
     clearTimeout(timer);
     clearTimeout(followTimer);
     clearTimeout(mainBgCleanupTimer);
