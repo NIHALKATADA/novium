@@ -12,7 +12,18 @@
   let appliedPreviewSize = "";
   const memAc = new AbortController();
   const cancelFollow = () => { clearTimeout(followTimer); followTimer = 0; };
+  const ARTWORK_CACHE_MAX = 24;
   const artworkCache = new Map();
+  function setArtworkCache(key, value) {
+    if (!key) return;
+    if (artworkCache.has(key)) artworkCache.delete(key);
+    while (artworkCache.size >= ARTWORK_CACHE_MAX) {
+      artworkCache.delete(artworkCache.keys().next().value);
+    }
+    artworkCache.set(key, value);
+  }
+  const withMediaWidth = (src, maxW) =>
+    (src && window.api?.withMediaWidth?.(src, maxW)) || src;
   const imageVersions = new WeakMap();
   const previewControls = new WeakMap();
   const settingsControls = new Map(), pending = new Set(), drafts = new Set();
@@ -44,7 +55,7 @@
       if (state.open) {
         lastPreviewName = state.name;
         clearTimeout(backgroundTimer); backgroundSequence++;
-        if (state.artwork) { artworkCache.set(state.name, state.artwork); void updateBackground(state.artwork.hero, state.artwork.header); }
+        if (state.artwork) { setArtworkCache(state.name, state.artwork); void updateBackground(state.artwork.hero, state.artwork.header); }
         else void updateBackground(null);
         if (state.artwork && state.name === mainBackgroundName) void updateMainBackground();
       } else { cancelFollow(); hoverCard = null; pointerPosition = null; previewTarget(cardFor(document.activeElement?.closest?.(".dash-card")?.dataset.name || state.name)); }
@@ -93,7 +104,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     try {
       const artwork = await window.api.getDashboardArtwork(name);
       if (ticket !== mainBackgroundSequence || !preferences.dashboardContextBackground || document.getElementById("configList")?.value !== name) return;
-      const src = artwork?.hero?.url || "";
+      const src = withMediaWidth(artwork?.hero?.url || "", 1280);
       if (!src) { clearMainBackground(); return; }
       const image = new Image(); image.decoding = "async"; image.src = src; await image.decode();
       if (ticket !== mainBackgroundSequence || !preferences.dashboardContextBackground || document.getElementById("configList")?.value !== name) return;
@@ -271,7 +282,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     for (const [idx, row] of matches.entries()) {
       const { card, name, title } = row;
       const pct = card.dataset.pct ? `${Math.round(Number(card.dataset.pct))}%` : "";
-      const imgSrc = row.imgEl?.getAttribute("src") || "";
+      const imgSrc = withMediaWidth(row.imgEl?.getAttribute("src") || "", 256);
       const sub = row.subEl?.textContent || "";
       const item = document.createElement("button");
       item.type = "button";
@@ -591,28 +602,11 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
   document.addEventListener("dashboard-3d:changed", refreshHints, { signal: memAc.signal });
   function isLowQualityHero(img) {
     if (!img || !img.naturalWidth || !img.naturalHeight) return true;
-    if (img.naturalHeight > img.naturalWidth || img.naturalWidth < 900) return true;
-    try {
-      const c = document.createElement("canvas");
-      c.width = 16; c.height = 16;
-      const ctx = c.getContext("2d", { willReadFrequently: true });
-      ctx.drawImage(img, 0, 0, 16, 16);
-      const data = ctx.getImageData(0, 0, 16, 16).data;
-      let sum = 0, peak = 0;
-      for (let i = 0; i < data.length; i += 4) {
-        const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
-        sum += lum;
-        if (lum > peak) peak = lum;
-      }
-      const avg = sum / 256;
-      return avg < 14 && peak < 48;
-    } catch {
-      return false;
-    }
+    return img.naturalHeight > img.naturalWidth || img.naturalWidth < 900;
   }
   async function updateBackground(hero, fallbackHeader = null) {
     const ticket = ++backgroundSequence;
-    let src = hero?.url || fallbackHeader?.url || "";
+    let src = withMediaWidth(hero?.url || fallbackHeader?.url || "", 1280);
     if (!preferences.dashboardContextBackground) return;
     if (!src) {
       if (backdropIndex >= 0 || backdropStage.classList.contains("is-visible")) {
@@ -657,17 +651,20 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     const preload = new Image(); preload.decoding = "async"; preload.src = src;
     try { await preload.decode(); } catch { return; }
     let resolvedImage = preload;
-    if (fallbackHeader?.url && fallbackHeader.url !== src && isLowQualityHero(preload)) {
-      const hImg = new Image(); hImg.decoding = "async"; hImg.src = fallbackHeader.url;
-      try {
-        await hImg.decode();
-        const heroArea = (preload.naturalWidth || 0) * (preload.naturalHeight || 0);
-        const headerArea = (hImg.naturalWidth || 0) * (hImg.naturalHeight || 0);
-        if (hImg.naturalWidth >= hImg.naturalHeight && headerArea > heroArea) {
-          src = fallbackHeader.url;
-          resolvedImage = hImg;
-        }
-      } catch {}
+    if (fallbackHeader?.url && isLowQualityHero(preload)) {
+      const headerSrc = withMediaWidth(fallbackHeader.url, 1280);
+      if (headerSrc !== src) {
+        const hImg = new Image(); hImg.decoding = "async"; hImg.src = headerSrc;
+        try {
+          await hImg.decode();
+          const heroArea = (preload.naturalWidth || 0) * (preload.naturalHeight || 0);
+          const headerArea = (hImg.naturalWidth || 0) * (hImg.naturalHeight || 0);
+          if (hImg.naturalWidth >= hImg.naturalHeight && headerArea > heroArea) {
+            src = headerSrc;
+            resolvedImage = hImg;
+          }
+        } catch {}
+      }
     }
     const lowResFallback = (resolvedImage?.naturalWidth || 0) < 960;
     if (ticket !== backgroundSequence || !preferences.dashboardContextBackground || !panel.isConnected) return;
@@ -701,6 +698,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
         dashBgRaf = 0;
         if (settleToken !== dashBgTransitionToken || ticket !== backgroundSequence || !preferences.dashboardContextBackground) return;
         backdropStage.classList.add("is-visible");
+        activeDashPreload = null;
       });
       return;
     }
@@ -778,13 +776,14 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     backgroundTimer = setTimeout(async () => {
       try {
         let artwork = artworkCache.get(name);
-        if (!artwork) { artwork = await window.api.getDashboardArtwork(name); if (artworkCache.size >= 32) artworkCache.delete(artworkCache.keys().next().value); artworkCache.set(name, artwork || {}); }
+        if (!artwork) { artwork = await window.api.getDashboardArtwork(name); setArtworkCache(name, artwork || {}); }
         if (ticket === backgroundSequence && !detailState.open) void updateBackground(artwork?.hero, artwork?.header);
         if (!artwork?.hero?.url && window.api.ensureDashboardArtwork && !ensuredArtworkSet.has(name)) {
+          if (ensuredArtworkSet.size >= 128) ensuredArtworkSet.clear();
           ensuredArtworkSet.add(name);
           const refreshed = await window.api.ensureDashboardArtwork(name);
           if (refreshed?.hero?.url) {
-            artworkCache.set(name, refreshed);
+            setArtworkCache(name, refreshed);
             if (ticket === backgroundSequence && !detailState.open) {
               void updateBackground(refreshed.hero, refreshed.header);
             }
@@ -1139,6 +1138,8 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     searchComposing = false;
     clearTimeout(timer);
     clearTimeout(followTimer);
+    clearTimeout(backgroundTimer);
+    clearTimeout(dashBgCleanupTimer);
     clearTimeout(mainBgCleanupTimer);
     searchGridObserver.disconnect();
     searchHeaderObserver?.disconnect();
@@ -1153,7 +1154,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
   const trackUnlisten = fn => { if (typeof fn === "function") ipcUnlisteners.push(fn); };
   for (const channel of ["configs:changed", "playtime:update", "playtime:last-played-updated", "achievements:file-updated"]) trackUnlisten(window.api.on(channel, payload => {
     delete shelfHost.dataset.signature;
-    if (channel === "configs:changed") artworkCache.clear();
+    if (channel === "configs:changed") { artworkCache.clear(); ensuredArtworkSet.clear(); }
     if (channel === "configs:changed" && mainBackgroundName) void updateMainBackground();
     if (channel === "playtime:update") details.updatePlaytime(payload);
     else if ((channel === "configs:changed" && details.isOpen()) || payload?.configName === details.current()) details.refresh();
@@ -1218,7 +1219,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     return menuAction(activeMenu, action);
   }
   window.DashboardExperience = {
-    hydrate, localize, readPreferences: () => ({ ...preferences }), setSectionFormat: fmt => (window.DashboardFlipReflow ? (window.DashboardFlipReflow.run(() => { void save({ dashboardSectionFormat: fmt }); }), saves) : save({ dashboardSectionFormat: fmt })), preview, refreshLayout: layout.refresh,
+    hydrate, localize, clearMainBackground, readPreferences: () => ({ ...preferences }), setSectionFormat: fmt => (window.DashboardFlipReflow ? (window.DashboardFlipReflow.run(() => { void save({ dashboardSectionFormat: fmt }); }), saves) : save({ dashboardSectionFormat: fmt })), preview, refreshLayout: layout.refresh,
     handleControllerAction: action => action === "PREVIEW" ? (previewFromShortcut(), true) : viewAction(action) || details.action(action),
     noteGamepad(pad) { window.DashboardNavigation?.noteInput("navigation"); const id = pad?.id || ""; if (id !== gamepadId) { gamepadId = id; refreshHints(); } },
   };

@@ -1185,15 +1185,23 @@
           return url.href;
         };
 
+        const withDashThumbWidth = (src, variant = "portrait") => {
+          const safeSrc = String(src || "").trim();
+          if (!safeSrc || safeSrc === fallbackIcon) return safeSrc;
+          const maxW = variant === "landscape" ? 640 : 400;
+          return window.api?.withMediaWidth?.(safeSrc, maxW) || safeSrc;
+        };
+
         const resolveDashboardPortraitSrc = async (appid, platform, configName = "") => {
           const meta = await window.api.checkLocalGameImageMeta(appid, platform, configName);
           if (!meta?.path) return null;
           if (meta.custom) {
-            return (await window.__resolveRenderableCustomCoverSrc?.(meta.path, {
+            const customSrc = (await window.__resolveRenderableCustomCoverSrc?.(meta.path, {
               mtimeMs: meta.mtimeMs,
             })) || null;
+            return customSrc ? withDashThumbWidth(customSrc, "portrait") : null;
           }
-          return withDashboardImageMtime(fileUrl(meta.path), meta.mtimeMs);
+          return withDashThumbWidth(withDashboardImageMtime(fileUrl(meta.path), meta.mtimeMs), "portrait");
         };
 
         const dashboardPortraitRefreshTokens = new WeakMap();
@@ -1221,10 +1229,11 @@
           const forceReload = options?.forceReload === true;
           const variant =
             options?.variant === "landscape" ? "landscape" : "portrait";
+          const sizedSrc = withDashThumbWidth(src, variant);
           const nextSrc =
-            forceReload && /^(?:file:|achmedia:|https?:\/\/achmedia\.localhost\/)/i.test(String(src || ""))
-              ? withDashboardImageCacheBuster(src)
-              : src;
+            forceReload && /^(?:file:|achmedia:|https?:\/\/achmedia\.localhost\/)/i.test(String(sizedSrc || ""))
+              ? withDashboardImageCacheBuster(sizedSrc)
+              : sizedSrc;
           if (variant === "landscape") {
             img.dataset.landscapeSrc = nextSrc;
           } else {
@@ -3743,6 +3752,7 @@
           if (isSettingsOpen()) {
             return;
           }
+          window.DashboardExperience?.clearMainBackground?.();
           dashboard.classList.add("open");
           scheduleDashSize();
           document.body.style.overflow = "hidden";
@@ -6479,13 +6489,14 @@
               img.loading = "lazy";
               img.decoding = "async";
               img.alt = cardData.displayName;
-              const portraitImgSrc = cardData.img;
+              const portraitImgSrc = withDashThumbWidth(cardData.img, "portrait");
               const landscapeHeaderUrl = headerFileUrl(
                 cardData.headerImagePath,
               );
-              const landscapeImgSrc = cardData.headerImageMtime
+              const rawLandscapeImgSrc = cardData.headerImageMtime
                 ? `${landscapeHeaderUrl}?_m=${cardData.headerImageMtime}`
                 : landscapeHeaderUrl;
+              const landscapeImgSrc = withDashThumbWidth(rawLandscapeImgSrc, "landscape");
               const initialImgSrc =
                 dashboardCardLayout === "landscape"
                   ? landscapeImgSrc || fallbackIcon

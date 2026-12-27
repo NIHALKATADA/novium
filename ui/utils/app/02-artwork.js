@@ -12,7 +12,6 @@
           "./assets/novium-logo.png",
           window.location.href,
         ).toString();
-        const steamGridUrlCache = new Map();
         function buildSteamGridSearchTerm(input) {
           return String(input || "")
             .trim()
@@ -133,7 +132,15 @@
           return "";
         }
 
+        const CUSTOM_COVER_CACHE_MAX = 6;
         const customCoverDataUrlCache = new Map();
+        function setCustomCoverDataUrlCache(key, value) {
+          if (customCoverDataUrlCache.has(key)) customCoverDataUrlCache.delete(key);
+          while (customCoverDataUrlCache.size >= CUSTOM_COVER_CACHE_MAX) {
+            customCoverDataUrlCache.delete(customCoverDataUrlCache.keys().next().value);
+          }
+          customCoverDataUrlCache.set(key, value);
+        }
         let embeddedCoverLoadToken = 0;
         function cancelEmbeddedCoverLoads() {
           embeddedCoverLoadToken += 1;
@@ -145,6 +152,8 @@
           if (!safePath) return "";
           const cached = customCoverDataUrlCache.get(safePath);
           if (cached && (mtimeMs == null || cached.mtimeMs === mtimeMs)) {
+            customCoverDataUrlCache.delete(safePath);
+            customCoverDataUrlCache.set(safePath, cached);
             return cached.dataUrl || "";
           }
           const result = await window.api.readLocalImageDataUrl?.(safePath);
@@ -153,7 +162,7 @@
               ? result.dataUrl
               : "";
           if (dataUrl) {
-            customCoverDataUrlCache.set(safePath, { dataUrl, mtimeMs });
+            setCustomCoverDataUrlCache(safePath, { dataUrl, mtimeMs });
           } else {
             customCoverDataUrlCache.delete(safePath);
           }
@@ -168,12 +177,23 @@
               return;
             }
             const probe = new Image();
-            const versioned = /^data:/i.test(safeSrc)
+            const hasVersion = /^data:/i.test(safeSrc) || /[?&]_m=/.test(safeSrc);
+            const versioned = hasVersion
               ? safeSrc
               : `${safeSrc}${safeSrc.includes("?") ? "&" : "?"}_=${Date.now()}`;
-            probe.onload = () => resolve(versioned);
-            probe.onerror = () =>
+            const cleanup = () => {
+              probe.onload = null;
+              probe.onerror = null;
+              probe.src = "";
+            };
+            probe.onload = () => {
+              cleanup();
+              resolve(versioned);
+            };
+            probe.onerror = () => {
+              cleanup();
               reject(new Error(`image probe failed: ${versioned}`));
+            };
             probe.src = versioned;
           });
         }
@@ -181,19 +201,22 @@
         async function resolveRenderableCustomCoverSrc(customCoverPath, options = {}) {
           const safePath = String(customCoverPath || "").trim();
           if (!safePath) return "";
+          const baseSrc = fileUrl(safePath);
+          const mtimeSrc = baseSrc && options.mtimeMs
+            ? `${baseSrc}${baseSrc.includes("?") ? "&" : "?"}_m=${options.mtimeMs}`
+            : baseSrc;
+          const localSrc = mtimeSrc
+            ? (window.api?.withMediaWidth?.(mtimeSrc, 640) || mtimeSrc)
+            : "";
+          if (localSrc) {
+            try {
+              return await probeImageSource(localSrc);
+            } catch {}
+          }
           const dataSrc = await resolveCustomCoverImageSrc(safePath, options.mtimeMs ?? null);
           if (dataSrc) {
             try {
               return await probeImageSource(dataSrc);
-            } catch {}
-          }
-          const baseSrc = fileUrl(safePath);
-          const localSrc = baseSrc && options.mtimeMs
-            ? `${baseSrc}${baseSrc.includes("?") ? "&" : "?"}_m=${options.mtimeMs}`
-            : baseSrc;
-          if (localSrc) {
-            try {
-              return await probeImageSource(localSrc);
             } catch {}
           }
           return "";
@@ -243,7 +266,8 @@
 
         async function setImgFromLocal(localPath, token = null) {
           const url = fileUrl(localPath);
-          await setImg(url, token);
+          const sized = url ? (window.api?.withMediaWidth?.(url, 640) || url) : url;
+          await setImg(sized, token);
         }
 
         const NOT_FOUND_TAG = "steamdb-miss";
@@ -255,7 +279,15 @@
           "https://shared.cloudflare.steamstatic.com",
           "https://cdn.akamai.steamstatic.com/",
         ];
+        const REMOTE_APPID_CACHE_MAX = 128;
         const remoteAppIdCache = new Map();
+        function setRemoteAppIdCache(key, value) {
+          if (remoteAppIdCache.has(key)) remoteAppIdCache.delete(key);
+          while (remoteAppIdCache.size >= REMOTE_APPID_CACHE_MAX) {
+            remoteAppIdCache.delete(remoteAppIdCache.keys().next().value);
+          }
+          remoteAppIdCache.set(key, value);
+        }
         async function resolveRemoteAppId(appid, options = {}) {
           const key = String(appid || "").trim();
           if (!/^\d+$/.test(key)) return key;
@@ -265,11 +297,14 @@
             /^\d+$/.test(steamAppIdHint) ? steamAppIdHint : ""
           }`;
           if (remoteAppIdCache.has(cacheKey)) {
-            return remoteAppIdCache.get(cacheKey);
+            const hit = remoteAppIdCache.get(cacheKey);
+            remoteAppIdCache.delete(cacheKey);
+            remoteAppIdCache.set(cacheKey, hit);
+            return hit;
           }
 
           if (platform === "steam" || platform === "steam-official") {
-            remoteAppIdCache.set(cacheKey, key);
+            setRemoteAppIdCache(cacheKey, key);
             return key;
           }
 
@@ -278,7 +313,7 @@
             /^\d+$/.test(steamAppIdHint) &&
             steamAppIdHint !== key
           ) {
-            remoteAppIdCache.set(cacheKey, steamAppIdHint);
+            setRemoteAppIdCache(cacheKey, steamAppIdHint);
             return steamAppIdHint;
           }
 
@@ -286,10 +321,10 @@
             const mapped = await window.api.getSteamLookupAppId(key);
             const effective =
               mapped && /^\d+$/.test(String(mapped)) ? String(mapped) : key;
-            remoteAppIdCache.set(cacheKey, effective);
+            setRemoteAppIdCache(cacheKey, effective);
             return effective;
           } catch {
-            remoteAppIdCache.set(cacheKey, key);
+            setRemoteAppIdCache(cacheKey, key);
             return key;
           }
         }

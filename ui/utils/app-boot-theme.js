@@ -15,7 +15,7 @@
             );
           }
         };
-        applyHardwareAccelerationPreference(true);
+        applyHardwareAccelerationPreference(false);
         try {
           const cachedTheme = localStorage.getItem("appTheme");
           if (cachedTheme) applyTheme(cachedTheme);

@@ -7,7 +7,16 @@
  */
 window.SaveCheckpointsWidget = (() => {
   const HIDE_ARCHIVES_KEY = "novium.hideGameArchives";
+  const SAVE_CACHE_MAX = 24;
   const saveCache = new Map();
+  function setSaveCache(key, value) {
+    if (!key) return;
+    if (saveCache.has(key)) saveCache.delete(key);
+    while (saveCache.size >= SAVE_CACHE_MAX) {
+      saveCache.delete(saveCache.keys().next().value);
+    }
+    saveCache.set(key, value);
+  }
   const savingConfigs = new Set();
   const draftLabels = new Map();
   let loadingConfig = "";
@@ -53,19 +62,23 @@ window.SaveCheckpointsWidget = (() => {
   };
 
   function getCached(configName) {
-    return saveCache.get(configName);
+    if (!saveCache.has(configName)) return undefined;
+    const hit = saveCache.get(configName);
+    saveCache.delete(configName);
+    saveCache.set(configName, hit);
+    return hit;
   }
 
   async function loadSlots({ configName, force = false, onLoaded }) {
     if (!configName || !window.api?.getSaveBackupSlots) return null;
     if (!force && saveCache.has(configName)) {
-      onLoaded?.(saveCache.get(configName));
+      onLoaded?.(getCached(configName));
     }
     loadingConfig = configName;
     try {
       const res = await window.api.getSaveBackupSlots({ configName });
       if (loadingConfig === configName) loadingConfig = "";
-      saveCache.set(configName, res || { slots: [] });
+      setSaveCache(configName, res || { slots: [] });
       onLoaded?.(saveCache.get(configName));
       return saveCache.get(configName);
     } catch {

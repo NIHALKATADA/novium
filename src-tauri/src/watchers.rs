@@ -5,11 +5,17 @@ use std::time::{Duration, Instant};
 
 static PENDING_BASELINE_RESETS: Mutex<Vec<(String, Vec<String>)>> = Mutex::new(Vec::new());
 
+const MAX_PENDING_BASELINE_RESETS: usize = 256;
+
 pub fn queue_reset_baseline_keys(config_name: &str, keys: &[String]) {
     if keys.is_empty() {
         return;
     }
     if let Ok(mut q) = PENDING_BASELINE_RESETS.lock() {
+        if q.len() >= MAX_PENDING_BASELINE_RESETS {
+            let drop_count = q.len() + 1 - MAX_PENDING_BASELINE_RESETS;
+            q.drain(0..drop_count);
+        }
         q.push((config_name.to_string(), keys.to_vec()));
     }
 }
@@ -314,6 +320,17 @@ fn collect_target_exe_names(configs: &[Value]) -> HashSet<String> {
     names
 }
 
+pub fn trim_process_tree_working_set() {
+    win32_procs::trim_process_tree_working_set();
+}
+
+fn should_trim_idle_window(app: &AppHandle) -> bool {
+    match app.get_webview_window(crate::window_mgr::MAIN_WINDOW_LABEL) {
+        None => true,
+        Some(win) => win.is_minimized().unwrap_or(false),
+    }
+}
+
 pub fn spawn_background_watchers(app: AppHandle) {
     std::thread::spawn(move || {
         // Give initial startup 3s before beginning background scans.
@@ -352,14 +369,21 @@ pub fn spawn_background_watchers(app: AppHandle) {
             if prefs.get("disableProcessNameWatcher").and_then(Value::as_bool) == Some(true) {
                 crate::commands::media_capture::set_recorder_game_active(false);
                 crate::commands::media_capture::sync_recorder_state(&state.paths, &prefs);
-                if trim_tick.elapsed() >= Duration::from_secs(15) {
+                if trim_tick.elapsed() >= Duration::from_secs(45) {
                     trim_tick = Instant::now();
-                    win32_procs::trim_process_tree_working_set();
+                    if should_trim_idle_window(&app) {
+                        win32_procs::trim_process_tree_working_set();
+                    }
                 }
                 continue;
             }
             if configs_refresh_tick.elapsed() >= Duration::from_secs(30) || cached_configs.is_empty() {
                 if let Ok(c) = load_configs_from(&state.paths, &prefs) {
+                    let active_names: HashSet<String> = c
+                        .iter()
+                        .filter_map(|cfg| cfg.get("name").and_then(Value::as_str).map(str::to_string))
+                        .collect();
+                    known_earned_by_cfg.retain(|k, _| active_names.contains(k));
                     cached_target_names = collect_target_exe_names(&c);
                     cached_configs = c;
                     configs_refresh_tick = Instant::now();
@@ -632,9 +656,11 @@ pub fn spawn_background_watchers(app: AppHandle) {
                 (None, None) => {
                     crate::commands::media_capture::set_recorder_game_active(false);
                     crate::commands::media_capture::sync_recorder_state(&state.paths, &prefs);
-                    if trim_tick.elapsed() >= Duration::from_secs(15) {
+                    if trim_tick.elapsed() >= Duration::from_secs(45) {
                         trim_tick = Instant::now();
-                        win32_procs::trim_process_tree_working_set();
+                        if should_trim_idle_window(&app) {
+                            win32_procs::trim_process_tree_working_set();
+                        }
                     }
                     if save_roots_tick.elapsed() >= Duration::from_secs(45) {
                         save_roots_tick = Instant::now();

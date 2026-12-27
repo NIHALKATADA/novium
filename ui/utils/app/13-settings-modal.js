@@ -119,6 +119,8 @@
 
         const settingsMenu = document.getElementById("settingsMenu");
         const settingsContent = document.querySelector(".settings-content");
+        const statsModal = document.getElementById("statsModal");
+        const statsContent = statsModal?.querySelector(".stats-modal-content");
 
         const dashOverlay = document.getElementById("dashboardOverlay");
         const dashPanel = document.getElementById("dashboardPanel");
@@ -132,15 +134,19 @@
           !!onboardingModal && !onboardingModal.classList.contains("hidden");
         const isConfirmOpen = () =>
           !!confirmModal && !confirmModal.classList.contains("hidden");
+        const isStatsOpen = () =>
+          !!statsModal && !statsModal.classList.contains("hidden");
 
         const isAnyOpen = () =>
           (!!settingsMenu && !settingsMenu.classList.contains("hidden")) ||
+          isStatsOpen() ||
           (!!dashOverlay && dashOverlay.classList.contains("open")) ||
           isOnboardingOpen() ||
           isConfirmOpen();
 
         const isInsideOverlay = (t) =>
           (!!settingsContent && t && settingsContent.contains(t)) ||
+          (isStatsOpen() && !!statsContent && t && statsContent.contains(t)) ||
           (!!dashPanel && t && dashPanel.contains(t)) ||
           !!t?.closest?.(
             ".modal:not(.hidden), .dash-context-menu:not(.hidden), #onScreenKeyboardModal:not([hidden]), #gameArtworkModal[open]",
@@ -207,6 +213,9 @@
         const settingsOpen = !document
           .getElementById("settingsMenu")
           ?.classList.contains("hidden");
+        const statsOpen = !document
+          .getElementById("statsModal")
+          ?.classList.contains("hidden");
         const dashOpen = document
           .getElementById("dashboardOverlay")
           ?.classList?.contains("open");
@@ -216,7 +225,7 @@
         const confirmOpen = !document
           .getElementById("appConfirmModal")
           ?.classList.contains("hidden");
-        if (settingsOpen || dashOpen || onboardingOpen || confirmOpen) return;
+        if (settingsOpen || statsOpen || dashOpen || onboardingOpen || confirmOpen) return;
 
         if (!__scrollBlockersOn || !window.___bgScrollGuards) return;
         __scrollBlockersOn = false;
@@ -554,6 +563,9 @@
       function deactivateSettingsStats() {
         settingsStatsActive = false;
         settingsStatsLoadSequence += 1;
+        settingsStatsConfigs = [];
+        settingsStatsSnapshot = { entries: {} };
+        document.getElementById("settingsStatsPlatformRows")?.replaceChildren();
       }
 
       function getSettingsLogSourceLabel(sourceId) {
@@ -713,6 +725,10 @@
         clearInterval(settingsLogsPollTimer);
         settingsLogsPollTimer = null;
         settingsLogsSubscriptionSequence += 1;
+        settingsLogsLines = [];
+        settingsLogsSources = [];
+        const output = document.getElementById("settingsLogsOutput");
+        if (output) output.textContent = "";
         void window.api?.unsubscribeLogSource?.();
       }
 
@@ -871,8 +887,17 @@
         Math.min(Math.max(Number(value) || min, min), max);
 
       function getSettingsModalLimits(settingsMenu) {
-        const hostWidth = Math.max(0, settingsMenu?.clientWidth || 0);
-        const hostHeight = Math.max(0, settingsMenu?.clientHeight || 0);
+        const titlebarHeight =
+          document.getElementById("titlebar")?.offsetHeight || 36;
+        const hostWidth = Math.max(
+          0,
+          settingsMenu?.clientWidth || window.innerWidth || 0,
+        );
+        const hostHeight = Math.max(
+          0,
+          settingsMenu?.clientHeight ||
+            Math.max(0, (window.innerHeight || 0) - titlebarHeight),
+        );
         const maxWidth = Math.max(0, hostWidth - SETTINGS_MODAL_EDGE_GAP * 2);
         const maxHeight = Math.max(0, hostHeight - SETTINGS_MODAL_EDGE_GAP * 2);
         return {
@@ -1082,19 +1107,25 @@
 
       function openSettingsModal() {
         window.__closeDashboardFloatingSelect?.();
+        if (isStatsModalOpen()) closeStatsModal();
         const settingsMenu = document.getElementById("settingsMenu");
         const content = document.querySelector(".settings-content");
 
+        window.__dsPrepareSettingsOpen?.();
         applySettingsModalLayout({ useSavedSize: true });
         setInertExcept(["settingsMenu", "titlebar"]);
         settingsMenu.classList.remove("hidden");
         document.documentElement.classList.add("settings-open");
         document.body.classList.add("settings-open");
+        window.__dsSyncSettingsIndicator?.({ instant: true });
         void loadAppThemeRegistry({ reload: false }).then(() => {
           const prefs = getCachedPreferences();
           const targetTheme = prefs.appTheme || "dracula";
           populateAppThemeSelect(targetTheme);
-          if (document.documentElement.dataset.theme !== targetTheme) {
+          if (
+            document.documentElement.dataset.theme &&
+            document.documentElement.dataset.theme !== targetTheme
+          ) {
             applyAppTheme(targetTheme);
           }
         });
@@ -1144,8 +1175,6 @@
           ?.getAttribute("data-tab");
         if (activeSettingsTab === "logs") {
           void activateSettingsLogs();
-        } else if (activeSettingsTab === "stats") {
-          activateSettingsStats();
         } else if (activeSettingsTab === "backupRestore") {
           void refreshSaveBackupSettingsPanel();
         }
@@ -1183,6 +1212,20 @@
         }
 
         const prefs = getCachedPreferences() || {};
+        const mainPresetReady =
+          (document.getElementById("presetDropdown")?.options?.length || 0) > 0;
+        const mainSoundReady =
+          (document.getElementById("soundSelect")?.options?.length || 0) > 0;
+        if (
+          window.__settingsOptionsHydrated === true &&
+          mainPresetReady &&
+          mainSoundReady
+        ) {
+          syncSettingsToModal({ skipSanPresetLoad: true });
+          openSettingsModal();
+          return Promise.resolve();
+        }
+
         settingsOpenPreparationPromise = Promise.allSettled([
           retrySettingsOptionLoad(() => ensurePresetOptionsLoaded()),
           retrySettingsOptionLoad(() =>
@@ -1191,6 +1234,9 @@
           populateSanPresetControls(prefs),
         ])
           .then((results) => {
+            if (results.every((result) => result.status === "fulfilled")) {
+              window.__settingsOptionsHydrated = true;
+            }
             syncSettingsToModal({ skipSanPresetLoad: true });
             const labels = ["presets", "sounds", "SAN presets"];
             results.forEach((result, index) => {
@@ -1253,7 +1299,6 @@
         if (typeof clearSettingsSearch === "function") clearSettingsSearch();
         window.__settingsMode = null;
         deactivateSettingsLogs();
-        deactivateSettingsStats();
 
         const settingsMenu = document.getElementById("settingsMenu");
         const content = document.querySelector(".settings-content");
@@ -1305,6 +1350,94 @@
             closeSettingsModal();
           }
         });
+
+      function isStatsModalOpen() {
+        const modal = document.getElementById("statsModal");
+        return Boolean(modal && !modal.classList.contains("hidden"));
+      }
+
+      function escGateWhileStats(event) {
+        if (event.key !== "Escape" || !isStatsModalOpen()) return;
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        closeStatsModal();
+      }
+
+      function openStatsModal() {
+        const modal = document.getElementById("statsModal");
+        if (!modal) return;
+        window.__closeDashboardFloatingSelect?.();
+        if (isSettingsOpen()) closeSettingsModal();
+        setInertExcept(["statsModal", "titlebar"]);
+        modal.classList.remove("hidden");
+        document.documentElement.classList.add("stats-open");
+        document.body.classList.add("stats-open");
+        installBgScrollBlockers();
+        document.addEventListener("keydown", escGateWhileStats, {
+          capture: true,
+        });
+        document.getElementById("statsBtn")?.setAttribute("aria-expanded", "true");
+        activateSettingsStats();
+        const closeBtn = document.getElementById("closeStatsBtn");
+        const content = modal.querySelector(".stats-modal-content");
+        (closeBtn || content || modal).focus?.({ preventScroll: true });
+      }
+
+      function closeStatsModal() {
+        const modal = document.getElementById("statsModal");
+        if (!modal || modal.classList.contains("hidden")) return;
+        deactivateSettingsStats();
+        modal.classList.add("hidden");
+        document.documentElement.classList.remove("stats-open");
+        document.body.classList.remove("stats-open");
+        document.removeEventListener("keydown", escGateWhileStats, {
+          capture: true,
+        });
+        document.getElementById("statsBtn")?.setAttribute("aria-expanded", "false");
+        removeBgScrollBlockers();
+        if (window.__dashboardOpen) {
+          try {
+            setBackgroundInert(true);
+          } catch {}
+          refocusDashboard();
+        } else {
+          clearInertAll();
+        }
+      }
+
+      window.isStatsModalOpen = isStatsModalOpen;
+      window.openStatsModal = openStatsModal;
+      window.closeStatsModal = closeStatsModal;
+
+      document.getElementById("statsBtn")?.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (isStatsModalOpen()) closeStatsModal();
+        else openStatsModal();
+      });
+
+      document.getElementById("closeStatsBtn")?.addEventListener("click", () => {
+        closeStatsModal();
+      });
+
+      document.getElementById("statsModal")?.addEventListener("click", (event) => {
+        const content = event.currentTarget?.querySelector?.(".stats-modal-content");
+        if (content && !content.contains(event.target)) {
+          closeStatsModal();
+        }
+      });
+
+      const dashboardStatsStrip = document.getElementById("dashboardStats");
+      if (dashboardStatsStrip) {
+        dashboardStatsStrip.addEventListener("click", () => {
+          openStatsModal();
+        });
+        dashboardStatsStrip.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            openStatsModal();
+          }
+        });
+      }
 
       function formatProfileBackupBytes(value) {
         const bytes = Math.max(0, Number(value) || 0);

@@ -16,10 +16,22 @@ fn configure_webview2_browser_args(live_appdata: bool) {
         .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("."));
     let paths = paths::resolve_app_paths(PathBuf::from("."), roaming_dir, live_appdata);
-    let disable_hw_accel = commands::read_json_safe(&paths.preferences_write_path)
-        .or_else(|| commands::read_json_safe(&paths.preferences_read_path))
-        .and_then(|v| v.get("disableHardwareAcceleration").and_then(serde_json::Value::as_bool))
-        .unwrap_or(true);
+    let prefs_val = commands::read_json_safe(&paths.preferences_write_path)
+        .or_else(|| commands::read_json_safe(&paths.preferences_read_path));
+    let disable_hw_accel = match prefs_val {
+        Some(ref v) => {
+            let migrated = v
+                .get("hwAccelDefaultMigrated")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let raw = v
+                .get("disableHardwareAcceleration")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            if !migrated && raw { false } else { raw }
+        }
+        None => false,
+    };
 
     let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
     let next = build_webview2_browser_args(&existing, disable_hw_accel);
@@ -36,11 +48,12 @@ fn build_webview2_browser_args(existing: &str, disable_hw_accel: bool) -> String
         .collect();
     let mut desired = vec![
         "--renderer-process-limit=1",
-        "--js-flags=--max-old-space-size=96",
-        "--disk-cache-size=1048576",
-        "--media-cache-size=1048576",
+        "--js-flags=--max-old-space-size=256",
+        "--disk-cache-size=33554432",
+        "--media-cache-size=16777216",
         "--disable-background-networking",
         "--disable-component-update",
+        "--disable-features=BackForwardCache",
     ];
     if disable_hw_accel {
         desired.insert(0, "--disable-gpu");
@@ -66,10 +79,20 @@ pub fn run() {
     window_mgr::latch_startup_foreground();
     configure_webview2_browser_args(live_appdata);
 
+    let thumbs_roaming = dirs::config_dir()
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."));
+    let thumbs_cache_dir = paths::resolve_app_paths(PathBuf::from("."), thumbs_roaming, live_appdata)
+        .write_user_data_dir
+        .join("cache")
+        .join("thumbs");
+
     let app = tauri::Builder::default()
-        .register_asynchronous_uri_scheme_protocol("achmedia", |_ctx, request, responder| {
+        .register_asynchronous_uri_scheme_protocol("achmedia", move |_ctx, request, responder| {
+            let thumbs_dir = thumbs_cache_dir.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                let response = protocol::handle_achmedia_request(&request);
+                let response =
+                    protocol::handle_achmedia_request_with_cache(&request, Some(thumbs_dir.as_path()));
                 responder.respond(response);
             });
         })
@@ -159,7 +182,8 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == window_mgr::MAIN_WINDOW_LABEL {
+            let label = window.label();
+            if label == window_mgr::MAIN_WINDOW_LABEL {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     let app_handle = window.app_handle().clone();
                     if let Some(win) = app_handle.get_webview_window(window_mgr::MAIN_WINDOW_LABEL) {
@@ -182,6 +206,11 @@ pub fn run() {
                         }
                     }
                 }
+            } else if matches!(event, WindowEvent::Destroyed)
+                && (label.starts_with(commands::notifications::NOTIFICATION_POPUP_LABEL_PREFIX)
+                    || label == "notification-popup")
+            {
+                commands::notifications::on_popup_window_destroyed(window.app_handle(), label);
             }
         })
         .invoke_handler(tauri::generate_handler![

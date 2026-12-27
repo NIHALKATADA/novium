@@ -1,9 +1,9 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rand::RngCore;
@@ -19,6 +19,13 @@ use crate::paths::AppPaths;
 
 static SAVE_BACKUP_LOCK: Mutex<()> = Mutex::new(());
 static CLOUD_SYNC_LOCK: Mutex<()> = Mutex::new(());
+static LUDUSAVI_EXEC_LOCK: Mutex<()> = Mutex::new(());
+static LUDUSAVI_VERSION_CACHE: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
+static LUDUSAVI_TITLE_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+fn ludusavi_title_cache() -> &'static Mutex<HashMap<String, String>> {
+    LUDUSAVI_TITLE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct LudusaviConfigSummary {
@@ -479,6 +486,9 @@ fn run_ludusavi_raw_with_timeout(
     args: &[&str],
     timeout: Duration,
 ) -> Result<String, String> {
+    let _exec_guard = LUDUSAVI_EXEC_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -564,6 +574,279 @@ fn parse_ludusavi_find_first_title(stdout: &str) -> Option<String> {
     games.keys().next().cloned()
 }
 
+fn get_cached_ludusavi_version(exe: &Path) -> String {
+    if let Ok(guard) = LUDUSAVI_VERSION_CACHE.lock() {
+        if let Some((ref cached_exe, ref ver)) = *guard {
+            if cached_exe == exe && !ver.is_empty() {
+                return ver.clone();
+            }
+        }
+    }
+    let ver = run_ludusavi_raw_with_timeout(exe, &["--version"], Duration::from_secs(10))
+        .unwrap_or_default();
+    if !ver.is_empty() {
+        if let Ok(mut guard) = LUDUSAVI_VERSION_CACHE.lock() {
+            *guard = Some((exe.to_path_buf(), ver.clone()));
+        }
+    }
+    ver
+}
+
+fn normalize_ludusavi_match_key(raw: &str) -> String {
+    let mut s = raw.trim().to_string();
+    loop {
+        let lower = s.to_ascii_lowercase();
+        let Some(open_idx) = lower.rfind('(') else {
+            break;
+        };
+        if !lower.ends_with(')') {
+            break;
+        }
+        let tag = lower[open_idx + 1..lower.len() - 1].trim();
+        let is_platform_tag = matches!(
+            tag,
+            "steam"
+                | "steam official"
+                | "epic"
+                | "epic official"
+                | "gog"
+                | "gog official"
+                | "uplay"
+                | "ubisoft"
+                | "ubisoft official"
+                | "ea"
+                | "ea official"
+                | "xbox"
+                | "xbox pc"
+                | "microsoft"
+                | "pc"
+                | "windows"
+                | "retroachievements"
+        );
+        if is_platform_tag {
+            s = s[..open_idx].trim_end().to_string();
+        } else {
+            break;
+        }
+    }
+    let cleaned: String = s
+        .chars()
+        .filter(|c| !matches!(c, '™' | '®' | '©'))
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn parse_ludusavi_mapping_backups(yaml: &str) -> (Option<String>, Vec<Value>) {
+    let mut game_name: Option<String> = None;
+    let mut backups: Vec<Value> = Vec::new();
+    let lines: Vec<&str> = yaml.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+    let mut i = 0usize;
+
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "---" {
+            i += 1;
+            continue;
+        }
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        if indent == 0 {
+            if let Some(rest) = trimmed.strip_prefix("name:") {
+                let val = unquote_yaml_scalar(rest);
+                if !val.is_empty() {
+                    game_name = Some(val);
+                }
+                i += 1;
+                continue;
+            }
+            if trimmed.starts_with("backups:") && trimmed["backups:".len()..].trim().is_empty() {
+                i += 1;
+                let mut cur_name: Option<String> = None;
+                let mut cur_when = String::new();
+                let mut cur_os = String::new();
+                let mut in_nested = false;
+
+                let flush = |out: &mut Vec<Value>,
+                             name: &mut Option<String>,
+                             when: &mut String,
+                             os: &mut String| {
+                    if let Some(n) = name.take().filter(|s| !s.is_empty()) {
+                        out.push(json!({
+                            "name": n,
+                            "when": std::mem::take(when),
+                            "os": std::mem::take(os),
+                        }));
+                    } else {
+                        when.clear();
+                        os.clear();
+                    }
+                };
+
+                while i < lines.len() {
+                    let bl = lines[i];
+                    let bt = bl.trim();
+                    if bt.is_empty() || bt.starts_with('#') {
+                        i += 1;
+                        continue;
+                    }
+                    let bi = bl.len() - bl.trim_start_matches(' ').len();
+                    if bi == 0 {
+                        break;
+                    }
+                    if bi == 2 && (bt == "-" || bt.starts_with("- ")) {
+                        flush(&mut backups, &mut cur_name, &mut cur_when, &mut cur_os);
+                        in_nested = false;
+                        let rest = bt.strip_prefix('-').unwrap_or("").trim();
+                        if let Some(v) = rest.strip_prefix("name:") {
+                            cur_name = Some(unquote_yaml_scalar(v));
+                        } else if let Some(v) = rest.strip_prefix("when:") {
+                            cur_when = unquote_yaml_scalar(v);
+                        } else if let Some(v) = rest.strip_prefix("os:") {
+                            cur_os = unquote_yaml_scalar(v);
+                        }
+                    } else if bi == 4 && !in_nested {
+                        if bt.starts_with("files:")
+                            || bt.starts_with("registry:")
+                            || bt.starts_with("children:")
+                        {
+                            in_nested = true;
+                        } else if let Some(v) = bt.strip_prefix("name:") {
+                            cur_name = Some(unquote_yaml_scalar(v));
+                        } else if let Some(v) = bt.strip_prefix("when:") {
+                            cur_when = unquote_yaml_scalar(v);
+                        } else if let Some(v) = bt.strip_prefix("os:") {
+                            cur_os = unquote_yaml_scalar(v);
+                        }
+                    }
+                    i += 1;
+                }
+                flush(&mut backups, &mut cur_name, &mut cur_when, &mut cur_os);
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    (game_name, backups)
+}
+
+fn read_ludusavi_local_backups_from_disk(backup_root: &Path) -> serde_json::Map<String, Value> {
+    let mut map = serde_json::Map::new();
+    let Ok(entries) = fs::read_dir(backup_root) else {
+        return map;
+    };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let mapping_path = dir.join("mapping.yaml");
+        if !mapping_path.is_file() {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&mapping_path) else {
+            continue;
+        };
+        let (parsed_name, backups) = parse_ludusavi_mapping_backups(&raw);
+        if backups.is_empty() {
+            continue;
+        }
+        let folder_name = entry.file_name().to_string_lossy().to_string();
+        let title = parsed_name
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(folder_name);
+        map.insert(title, json!({ "backups": backups }));
+    }
+    map
+}
+
+fn fallback_title_from_cfg(cfg: &Value) -> String {
+    cfg.get("displayName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            cfg.get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("")
+        .to_string()
+}
+
+fn match_disk_backup_entry(
+    disk_backups: &serde_json::Map<String, Value>,
+    cached_title: Option<&str>,
+    cfg: &Value,
+) -> Option<(String, Vec<Value>)> {
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(ct) = cached_title.map(str::trim).filter(|s| !s.is_empty()) {
+        candidates.push(ct.to_string());
+    }
+    if let Some(d) = cfg
+        .get("displayName")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !candidates.iter().any(|c| c.eq_ignore_ascii_case(d)) {
+            candidates.push(d.to_string());
+        }
+    }
+    if let Some(n) = cfg
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if !candidates.iter().any(|c| c.eq_ignore_ascii_case(n)) {
+            candidates.push(n.to_string());
+        }
+    }
+
+    for cand in &candidates {
+        if let Some((k, v)) = disk_backups
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(cand))
+        {
+            let arr = v
+                .get("backups")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            return Some((k.clone(), arr));
+        }
+    }
+
+    for cand in &candidates {
+        let norm_cand = normalize_ludusavi_match_key(cand);
+        if norm_cand.is_empty() {
+            continue;
+        }
+        if let Some((k, v)) = disk_backups
+            .iter()
+            .find(|(k, _)| normalize_ludusavi_match_key(k) == norm_cand)
+        {
+            let arr = v
+                .get("backups")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            return Some((k.clone(), arr));
+        }
+    }
+
+    None
+}
+
 pub fn resolve_ludusavi_game_title(exe: &Path, cfg: &Value, restore_mode: bool) -> String {
     let mode_flag = if restore_mode { "--restore" } else { "--backup" };
     let display = cfg
@@ -592,6 +875,25 @@ pub fn resolve_ludusavi_game_title(exe: &Path, cfg: &Value, restore_mode: bool) 
         .unwrap_or("")
         .trim();
 
+    let cache_key = format!("{platform}|{appid}|{display}|{name}|{restore_mode}");
+    if let Ok(guard) = ludusavi_title_cache().lock() {
+        if let Some(hit) = guard.get(&cache_key) {
+            return hit.clone();
+        }
+    }
+
+    let store_cached = |resolved: String| -> String {
+        if !resolved.is_empty() {
+            if let Ok(mut guard) = ludusavi_title_cache().lock() {
+                if guard.len() >= 64 {
+                    guard.clear();
+                }
+                guard.insert(cache_key.clone(), resolved.clone());
+            }
+        }
+        resolved
+    };
+
     if !appid.is_empty() && appid.chars().all(|c| c.is_ascii_digit()) {
         if matches!(platform.as_str(), "" | "steam" | "steam-official") {
             if let Ok(out) = run_ludusavi_raw(
@@ -599,7 +901,7 @@ pub fn resolve_ludusavi_game_title(exe: &Path, cfg: &Value, restore_mode: bool) 
                 &["--no-manifest-update", "find", "--api", mode_flag, "--steam-id", appid],
             ) {
                 if let Some(title) = parse_ludusavi_find_first_title(&out) {
-                    return title;
+                    return store_cached(title);
                 }
             }
         } else if platform == "gog" {
@@ -608,7 +910,7 @@ pub fn resolve_ludusavi_game_title(exe: &Path, cfg: &Value, restore_mode: bool) 
                 &["--no-manifest-update", "find", "--api", mode_flag, "--gog-id", appid],
             ) {
                 if let Some(title) = parse_ludusavi_find_first_title(&out) {
-                    return title;
+                    return store_cached(title);
                 }
             }
         }
@@ -628,12 +930,12 @@ pub fn resolve_ludusavi_game_title(exe: &Path, cfg: &Value, restore_mode: bool) 
             &["--no-manifest-update", "find", "--api", mode_flag, "--normalized", title],
         ) {
             if let Some(found) = parse_ludusavi_find_first_title(&out) {
-                return found;
+                return store_cached(found);
             }
         }
     }
 
-    candidates.into_iter().next().unwrap_or_default()
+    store_cached(candidates.into_iter().next().unwrap_or_default())
 }
 
 fn status_cache_path(paths: &AppPaths) -> PathBuf {
@@ -1446,14 +1748,21 @@ pub async fn save_backup_status(state: State<'_, AppState>) -> Result<Value, Str
         let cache = read_status_cache(&paths);
 
         let (version, local_backups) = if let Some(ref exe_path) = exe {
-            let ver = run_ludusavi_raw(exe_path, &["--version"]).unwrap_or_default();
-            let backups_json = {
-                let _guard = SAVE_BACKUP_LOCK.lock().ok();
-                run_ludusavi_raw(exe_path, &["--no-manifest-update", "backups", "--api"])
-                    .ok()
-                    .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                    .and_then(|v| v.get("games").cloned())
-                    .unwrap_or_else(|| json!({}))
+            let ver = get_cached_ludusavi_version(exe_path);
+            let backup_root = cfg
+                .as_ref()
+                .map(|c| {
+                    if !c.restore_path.trim().is_empty() {
+                        c.restore_path.trim()
+                    } else {
+                        c.backup_path.trim()
+                    }
+                })
+                .unwrap_or("");
+            let backups_json = if backup_root.is_empty() {
+                json!({})
+            } else {
+                Value::Object(read_ludusavi_local_backups_from_disk(Path::new(backup_root)))
             };
             (ver, backups_json)
         } else {
@@ -2205,7 +2514,7 @@ pub async fn save_backup_game_slots(
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
-        let Some(exe) = find_ludusavi_exe(&prefs) else {
+        let Some(_exe) = find_ludusavi_exe(&prefs) else {
             return json!({
                 "ok": false,
                 "installed": false,
@@ -2233,12 +2542,34 @@ pub async fn save_backup_game_slots(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        let title = cached_title.unwrap_or_else(|| resolve_ludusavi_game_title(&exe, &cfg, true));
-        let _guard = SAVE_BACKUP_LOCK.lock().ok();
-        let mut raw_backups = if title.is_empty() {
-            Vec::new()
+        let cfg_summary = read_ludusavi_config_summary();
+        let backup_root = cfg_summary
+            .as_ref()
+            .map(|c| {
+                if !c.restore_path.trim().is_empty() {
+                    c.restore_path.trim().to_string()
+                } else {
+                    c.backup_path.trim().to_string()
+                }
+            })
+            .unwrap_or_default();
+        let (title, mut raw_backups) = if backup_root.is_empty() {
+            (
+                cached_title.unwrap_or_else(|| fallback_title_from_cfg(&cfg)),
+                Vec::new(),
+            )
         } else {
-            fetch_ludusavi_game_backups_raw(&exe, &title)
+            let disk_backups = read_ludusavi_local_backups_from_disk(Path::new(&backup_root));
+            if let Some((matched_title, backups)) =
+                match_disk_backup_entry(&disk_backups, cached_title.as_deref(), &cfg)
+            {
+                (matched_title, backups)
+            } else {
+                (
+                    cached_title.unwrap_or_else(|| fallback_title_from_cfg(&cfg)),
+                    Vec::new(),
+                )
+            }
         };
         for archived in read_protected_manual_checkpoints(&paths, &config_name) {
             let arch_name = archived.get("name").and_then(Value::as_str).unwrap_or("");
@@ -3936,6 +4267,9 @@ pub async fn save_bundle_import_inspect(
     rand::thread_rng().fill_bytes(&mut raw);
     let token = raw.iter().map(|b| format!("{b:02x}")).collect::<String>();
     if let Ok(mut guard) = state.pending_save_import_tokens.lock() {
+        if guard.len() >= 8 {
+            guard.clear();
+        }
         guard.insert(token.clone(), archive_path.clone());
     }
     if let Some(obj) = summary.as_object_mut() {
@@ -4788,5 +5122,59 @@ cloud:
         assert!(is_safe_target_save_dir(Path::new(r"\\server\share\saves")).is_err());
         assert!(is_safe_target_save_dir(Path::new(r"relative\path")).is_err());
         assert!(is_safe_target_save_dir(Path::new(r"C:\Users\Alice\AppData\Roaming\MyGame")).is_ok());
+    }
+
+    #[test]
+    fn test_parse_ludusavi_mapping_backups_extracts_title_and_entries() {
+        let yaml = r#"---
+name: Phantom Blade Zero
+drives:
+  drive-C: "C:"
+backups:
+  - name: backup-20261221T055334Z
+    when: "2026-12-21T05:53:34.552945400Z"
+    os: windows
+    files:
+      "C:/Users/Test/AppData/Local/PBZ/save.sav":
+        hash: abcdef
+        size: 1234
+  - name: backup-20261222T100000Z
+    when: "2026-12-22T10:00:00Z"
+    os: windows
+    registry:
+      hash: 9999
+"#;
+        let (title, backups) = parse_ludusavi_mapping_backups(yaml);
+        assert_eq!(title.as_deref(), Some("Phantom Blade Zero"));
+        assert_eq!(backups.len(), 2);
+        assert_eq!(backups[0]["name"], "backup-20261221T055334Z");
+        assert_eq!(backups[0]["when"], "2026-12-21T05:53:34.552945400Z");
+        assert_eq!(backups[0]["os"], "windows");
+        assert_eq!(backups[1]["name"], "backup-20261222T100000Z");
+        assert_eq!(backups[1]["when"], "2026-12-22T10:00:00Z");
+    }
+
+    #[test]
+    fn test_match_disk_backup_entry_normalizes_platform_suffix_and_symbols() {
+        let mut disk = serde_json::Map::new();
+        disk.insert(
+            "Watch Dogs".to_string(),
+            json!({ "backups": [{ "name": "b1", "when": "2026-12-01T00:00:00Z", "os": "windows" }] }),
+        );
+        disk.insert(
+            "Wuchang: Fallen Feathers".to_string(),
+            json!({ "backups": [{ "name": "b2", "when": "2026-12-02T00:00:00Z", "os": "windows" }] }),
+        );
+
+        let cfg_wd = json!({ "displayName": "Watch_Dogs™ (Steam)", "name": "wd" });
+        let matched_wd = match_disk_backup_entry(&disk, None, &cfg_wd).expect("should match Watch Dogs");
+        assert_eq!(matched_wd.0, "Watch Dogs");
+        assert_eq!(matched_wd.1.len(), 1);
+
+        let cfg_wc = json!({ "displayName": "WUCHANG Fallen Feathers", "name": "wc" });
+        let matched_wc =
+            match_disk_backup_entry(&disk, None, &cfg_wc).expect("should match Wuchang");
+        assert_eq!(matched_wc.0, "Wuchang: Fallen Feathers");
+        assert_eq!(matched_wc.1.len(), 1);
     }
 }

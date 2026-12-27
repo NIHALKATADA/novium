@@ -40,6 +40,15 @@
         }
 
         const frame = document.getElementById("popupFrame");
+        const teardownAndClose = () => {
+          try {
+            if (frame) {
+              frame.srcdoc = "";
+              frame.src = "about:blank";
+            }
+          } catch {}
+          if (typeof invoke === "function") void invoke("close_notification_popup", {});
+        };
         const durationMs = Math.min(65000, Math.max(1500, Number(data.payload?.durationMs) || 6000));
         const cleanupController = new AbortController();
         let failsafe = null;
@@ -56,7 +65,7 @@
         window.addEventListener("message", (event) => {
           if (event?.data?.type === "achievements-preview:ended") {
             if (failsafe) clearTimeout(failsafe);
-            if (typeof invoke === "function") void invoke("close_notification_popup", {});
+            teardownAndClose();
           }
         }, { signal: cleanupController.signal });
 
@@ -115,7 +124,7 @@
             await waitFrames(2);
 
             failsafe = setTimeout(() => {
-              if (typeof invoke === "function") void invoke("close_notification_popup", {});
+              teardownAndClose();
             }, durationMs + 1500);
 
             frame.style.opacity = "1";

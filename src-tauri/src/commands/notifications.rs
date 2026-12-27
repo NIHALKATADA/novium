@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -7,8 +7,10 @@ use tauri::{AppHandle, Manager, Monitor, State, WebviewUrl, WebviewWindowBuilder
 use crate::app_state::{ActiveNotification, AppState, PendingNotification};
 use crate::commands::presets::{pick_sample_header_url, pick_sample_icon_url, prepare_preset_bundle_from};
 
-pub const NOTIFICATION_POPUP_LABEL_PREFIX: &str = "notification-popup-";
+pub(crate) const NOTIFICATION_POPUP_LABEL_PREFIX: &str = "notification-popup-";
+const MAX_NOTIFICATION_QUEUE: usize = 20;
 static POPUP_SEQ: AtomicU64 = AtomicU64::new(1);
+static POPUP_TRIM_SCHEDULED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "windows")]
 mod win32_popup {
@@ -884,18 +886,32 @@ pub fn dispatch_notification_from_backend(
     kind: &str,
     request: Value,
 ) -> Value {
-    let has_active_win = state
-        .active_notification_label
-        .lock()
-        .ok()
-        .and_then(|g| g.clone())
-        .is_some_and(|act| {
-            let fresh = act.started_at.elapsed() < Duration::from_secs(70);
-            fresh && (act.building || app.get_webview_window(&act.label).is_some())
-        });
+    let active_snapshot = state.active_notification_label.lock().ok().and_then(|g| g.clone());
+    let mut has_active_win = false;
+    if let Some(act) = active_snapshot {
+        let fresh = act.started_at.elapsed() < Duration::from_secs(70);
+        if fresh && (act.building || app.get_webview_window(&act.label).is_some()) {
+            has_active_win = true;
+        } else if !fresh {
+            if let Some(stale_win) = app.get_webview_window(&act.label) {
+                let _ = stale_win.destroy();
+            }
+            if let Ok(mut map) = state.notification_payloads.lock() {
+                map.remove(&act.label);
+            }
+            if let Ok(mut cur) = state.active_notification_label.lock() {
+                if cur.as_ref().is_some_and(|c| c.label == act.label) {
+                    *cur = None;
+                }
+            }
+        }
+    }
 
     if has_active_win {
         if let Ok(mut q) = state.notification_queue.lock() {
+            while q.len() >= MAX_NOTIFICATION_QUEUE {
+                q.pop_front();
+            }
             q.push_back(PendingNotification {
                 kind: kind.to_string(),
                 request,
@@ -976,6 +992,69 @@ pub fn get_notification_popup_payload(window: tauri::WebviewWindow, state: State
         .unwrap_or(Value::Null)
 }
 
+fn maybe_clear_idle_popup_state(app: &AppHandle, state: &AppState) {
+    let no_payloads = state
+        .notification_payloads
+        .lock()
+        .map(|m| m.is_empty())
+        .unwrap_or(false);
+    let no_active = state
+        .active_notification_label
+        .lock()
+        .map(|g| g.is_none())
+        .unwrap_or(false);
+    if no_payloads && no_active {
+        if let Ok(mut last) = state.notification_popup.lock() {
+            *last = None;
+        }
+        if POPUP_TRIM_SCHEDULED
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            let app_clone = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1500));
+                POPUP_TRIM_SCHEDULED.store(false, Ordering::SeqCst);
+                let still_idle = app_clone
+                    .try_state::<AppState>()
+                    .and_then(|st| st.active_notification_label.lock().ok().map(|g| g.is_none()))
+                    .unwrap_or(false);
+                if still_idle {
+                    crate::watchers::trim_process_tree_working_set();
+                }
+            });
+        }
+    }
+}
+
+pub fn on_popup_window_destroyed(app: &AppHandle, label: &str) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    if let Ok(mut map) = state.notification_payloads.lock() {
+        map.remove(label);
+    }
+    let mut was_active = false;
+    if let Ok(mut active) = state.active_notification_label.lock() {
+        if active.as_ref().is_some_and(|a| a.label == label) {
+            *active = None;
+            was_active = true;
+        }
+    }
+    if was_active {
+        let next_opt = state
+            .notification_queue
+            .lock()
+            .ok()
+            .and_then(|mut q| q.pop_front());
+        if let Some(next) = next_opt {
+            let _ = dispatch_popup_now(app, &state, &next.kind, &next.request);
+            return;
+        }
+    }
+    maybe_clear_idle_popup_state(app, &state);
+}
+
 #[tauri::command]
 pub fn close_notification_popup(
     app: AppHandle,
@@ -983,14 +1062,28 @@ pub fn close_notification_popup(
     state: State<'_, AppState>,
 ) {
     let target_label = window.label().to_string();
-    if target_label.starts_with(NOTIFICATION_POPUP_LABEL_PREFIX) || target_label == "notification-popup" {
-        if let Some(win) = app.get_webview_window(&target_label) {
-            let _ = win.destroy();
-        }
+    let is_popup_caller =
+        target_label.starts_with(NOTIFICATION_POPUP_LABEL_PREFIX) || target_label == "notification-popup";
+
+    if is_popup_caller {
         if let Ok(mut map) = state.notification_payloads.lock() {
             map.remove(&target_label);
         }
+        if let Ok(mut active) = state.active_notification_label.lock() {
+            if active.as_ref().is_some_and(|a| a.label == target_label) {
+                *active = None;
+            }
+        }
+        if let Some(win) = app.get_webview_window(&target_label) {
+            let _ = win.destroy();
+        }
     } else {
+        if let Ok(mut map) = state.notification_payloads.lock() {
+            map.clear();
+        }
+        if let Ok(mut active) = state.active_notification_label.lock() {
+            *active = None;
+        }
         for (existing_label, existing_win) in app.webview_windows() {
             if existing_label.starts_with(NOTIFICATION_POPUP_LABEL_PREFIX)
                 || existing_label == "notification-popup"
@@ -998,13 +1091,6 @@ pub fn close_notification_popup(
                 let _ = existing_win.destroy();
             }
         }
-        if let Ok(mut map) = state.notification_payloads.lock() {
-            map.clear();
-        }
-    }
-
-    if let Ok(mut active) = state.active_notification_label.lock() {
-        *active = None;
     }
 
     let next_opt = state
@@ -1014,6 +1100,8 @@ pub fn close_notification_popup(
         .and_then(|mut q| q.pop_front());
     if let Some(next) = next_opt {
         let _ = dispatch_popup_now(&app, &state, &next.kind, &next.request);
+    } else {
+        maybe_clear_idle_popup_state(&app, &state);
     }
 }
 

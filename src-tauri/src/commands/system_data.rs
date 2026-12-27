@@ -572,6 +572,9 @@ pub async fn profile_backup_choose_restore(state: State<'_, AppState>) -> Result
     rand::thread_rng().fill_bytes(&mut raw);
     let token = raw.iter().map(|b| format!("{b:02x}")).collect::<String>();
     if let Ok(mut guard) = state.pending_restore_tokens.lock() {
+        if guard.len() >= 8 {
+            guard.clear();
+        }
         guard.insert(token.clone(), archive_path.clone());
     }
 

@@ -432,12 +432,32 @@
   let livePreviewIdentity = "";
   let livePreviewStartedAt = 0;
 
+  function withMediaWidth(rawUrl, maxWidth) {
+    const safeUrl = String(rawUrl || "").trim();
+    const w = Math.floor(Number(maxWidth) || 0);
+    if (!safeUrl || !w || w <= 0 || w > 1280) return safeUrl;
+    if (!/^(?:achmedia:|https?:\/\/achmedia\.localhost\/)/i.test(safeUrl)) {
+      return safeUrl;
+    }
+    try {
+      const parsed = new URL(safeUrl);
+      parsed.searchParams.set("w", String(w));
+      return parsed.href;
+    } catch {
+      return safeUrl;
+    }
+  }
+
   function destroyLivePreviewDom() {
     if (livePreviewReplayTimer) {
       clearTimeout(livePreviewReplayTimer);
       livePreviewReplayTimer = null;
     }
     try {
+      if (livePreviewIframe) {
+        livePreviewIframe.srcdoc = "";
+        livePreviewIframe.src = "about:blank";
+      }
       livePreviewHost?.remove?.();
     } catch {}
     livePreviewHost = null;
@@ -524,6 +544,7 @@
 
   const apiTarget = {
     toMediaUrl,
+    withMediaWidth,
 
     // Sync bootstrap & cached state
     isBootInitPending: () => !bootResolved && typeof getTauriInvoke() === "function",
@@ -582,7 +603,7 @@
     updatePreferences: (prefs) => api.savePreferences(prefs),
     getUiTranslation: (lang = null) =>
       safeInvoke("get_ui_translation", { lang: lang || null }, {}),
-    getAppVersion: () => safeInvoke("app_get_version", {}, "1.0.0"),
+    getAppVersion: () => safeInvoke("app_get_version", {}, "1.0"),
     trayAction: (action) => {
       void safeInvoke("tray_action", { action: String(action || "") });
     },
@@ -1004,6 +1025,8 @@
       }
       destroyLivePreviewDom();
       livePreviewIdentity = "";
+      livePreviewLastRequest = null;
+      lastNotificationPayload = null;
       return true;
     },
     showNotification: (achievement = {}) => {

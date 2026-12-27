@@ -2872,10 +2872,12 @@
           };
         };
         const updateLivePlacement = () => {
-          if (!livePreviewActive || liveBoundsFrame) return;
+          if (!livePreviewActive || !isNotificationEditorVisible() || liveBoundsFrame) return;
           liveBoundsFrame = requestAnimationFrame(() => {
             liveBoundsFrame = 0;
-            if (livePreviewActive) window.api?.updateLivePresetPreviewBounds?.(currentLivePlacement());
+            if (livePreviewActive && isNotificationEditorVisible()) {
+              window.api?.updateLivePresetPreviewBounds?.(currentLivePlacement());
+            }
           });
         };
         refreshLivePreviewPlacement = updateLivePlacement;
@@ -3037,6 +3039,8 @@
           renderSequence += 1;
           exactPreviewPending = false;
           livePreviewActive = false;
+          previewImage.removeAttribute("src");
+          previewImage.style.display = "none";
           releaseEditorPicker();
           updatePlaybackButton();
         };

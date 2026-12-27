@@ -16,13 +16,28 @@
       );
       settingsTabsContent?.appendChild(settingsSearchNoResults);
 
-      function clearSettingsSearch() {
+      function clearSettingsSearch({ skipTitleReset = false } = {}) {
+        const wasSearchActive =
+          settingsTabsContent?.classList.contains("settings-search-active") ===
+          true;
+        const hadQuery = Boolean(settingsSearchInput?.value);
+        if (
+          !wasSearchActive &&
+          !hadQuery &&
+          settingsSearchDisclosureStates.size === 0
+        ) {
+          return;
+        }
         if (settingsSearchInput) settingsSearchInput.value = "";
         settingsTabsContent?.classList.remove("settings-search-active");
-        const activeTabEl = document.querySelector(".settings-tab.active");
-        const paneTitleEl = document.getElementById("settingsPaneTitle");
-        if (paneTitleEl && activeTabEl) {
-          paneTitleEl.textContent = String(activeTabEl.textContent || "").trim();
+        if (!skipTitleReset) {
+          const activeTabEl = document.querySelector(".settings-tab.active");
+          const paneTitleEl = document.getElementById("settingsPaneTitle");
+          if (paneTitleEl && activeTabEl) {
+            paneTitleEl.textContent = String(
+              activeTabEl.textContent || "",
+            ).trim();
+          }
         }
         settingsTabsContent
           ?.querySelectorAll(":scope > .tab-content")

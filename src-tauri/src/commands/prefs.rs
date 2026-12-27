@@ -60,7 +60,8 @@ pub fn default_preferences() -> Value {
         ("language", json!("english")),
         ("uiLanguage", json!("english")),
         ("achievementLanguageManual", json!(false)),
-        ("disableHardwareAcceleration", json!(true)),
+        ("disableHardwareAcceleration", json!(false)),
+        ("hwAccelDefaultMigrated", json!(true)),
         ("disablePlaytime", json!(false)),
         ("autoSaveBackupOnExit", json!(true)),
         ("showDashboardOnStart", json!(true)),
@@ -197,10 +198,30 @@ pub fn load_or_init_prefs(paths: &AppPaths) -> Value {
         &paths.preferences_read_path
     };
 
+    let mut migrated = false;
     if let Some(Value::Object(disk_map)) = read_json_safe(source_path) {
         if let Some(base_map) = base.as_object_mut() {
+            let has_hw_flag = disk_map
+                .get("hwAccelDefaultMigrated")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             merge_json_objects_recursive(base_map, &disk_map);
+            if !has_hw_flag {
+                if base_map
+                    .get("disableHardwareAcceleration")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    base_map.insert("disableHardwareAcceleration".to_string(), json!(false));
+                }
+                base_map.insert("hwAccelDefaultMigrated".to_string(), json!(true));
+                migrated = true;
+            }
         }
+    }
+
+    if migrated {
+        let _ = crate::commands::atomic_write_json(&paths.preferences_write_path, &base);
     }
 
     decrypt_preferences_from_disk(base)
@@ -501,8 +522,34 @@ mod tests {
         let prefs = load_or_init_prefs(&paths);
         assert_eq!(prefs["appTheme"], "dracula");
         assert_eq!(prefs["dashboardCardLayout"], "portrait");
-        assert_eq!(prefs["disableHardwareAcceleration"], true);
+        assert_eq!(prefs["disableHardwareAcceleration"], false);
+        assert_eq!(prefs["hwAccelDefaultMigrated"], true);
         assert_eq!(prefs["closeToTray"], true);
+    }
+
+    #[test]
+    fn test_hw_accel_default_migration_runs_once() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let roaming = tmp.path().join("roaming");
+        let paths = resolve_app_paths(PathBuf::from(r"C:\app\resources"), roaming, false);
+        fs::create_dir_all(&paths.write_user_data_dir).unwrap();
+
+        // Legacy prefs without hwAccelDefaultMigrated flip true -> false once
+        let legacy = serde_json::json!({ "disableHardwareAcceleration": true });
+        atomic_write_json(&paths.preferences_write_path, &legacy).unwrap();
+        let migrated = load_or_init_prefs(&paths);
+        assert_eq!(migrated["disableHardwareAcceleration"], false);
+        assert_eq!(migrated["hwAccelDefaultMigrated"], true);
+
+        // Explicit future opt-out after migration must be preserved
+        let opt_out = serde_json::json!({
+            "disableHardwareAcceleration": true,
+            "hwAccelDefaultMigrated": true
+        });
+        atomic_write_json(&paths.preferences_write_path, &opt_out).unwrap();
+        let persisted = load_or_init_prefs(&paths);
+        assert_eq!(persisted["disableHardwareAcceleration"], true);
+        assert_eq!(persisted["hwAccelDefaultMigrated"], true);
     }
 
     #[test]

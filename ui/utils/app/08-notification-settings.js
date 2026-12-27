@@ -125,26 +125,42 @@
           "data-notification-disabled-native",
           "data-notification-disabled-trophy-mode",
         ];
-        if (!control.hasAttribute("data-notification-base-disabled")) {
+        const hasThisReason = control.hasAttribute(attribute);
+        const hasBaseDisabled = control.hasAttribute("data-notification-base-disabled");
+        if (!disabled && !hasThisReason && !hasBaseDisabled) {
+          return;
+        }
+        if (disabled && hasThisReason && hasBaseDisabled && control.disabled) {
+          return;
+        }
+        if (!hasBaseDisabled) {
           control.setAttribute(
             "data-notification-base-disabled",
             control.disabled ? "true" : "false",
           );
         }
-        if (disabled) control.setAttribute(attribute, "true");
-        else control.removeAttribute(attribute);
+        if (disabled) {
+          if (!hasThisReason) control.setAttribute(attribute, "true");
+        } else if (hasThisReason) {
+          control.removeAttribute(attribute);
+        }
 
         const hasDisableReason = reasonAttributes.some((name) =>
           control.hasAttribute(name),
         );
         if (hasDisableReason) {
-          control.disabled = true;
-          control.setAttribute("aria-disabled", "true");
+          if (!control.disabled) control.disabled = true;
+          if (control.getAttribute("aria-disabled") !== "true") {
+            control.setAttribute("aria-disabled", "true");
+          }
         } else {
-          control.disabled =
+          const baseDisabled =
             control.getAttribute("data-notification-base-disabled") === "true";
-          control.removeAttribute("data-notification-base-disabled");
-          if (!control.disabled) {
+          if (control.disabled !== baseDisabled) control.disabled = baseDisabled;
+          if (control.hasAttribute("data-notification-base-disabled")) {
+            control.removeAttribute("data-notification-base-disabled");
+          }
+          if (!control.disabled && control.hasAttribute("aria-disabled")) {
             control.removeAttribute("aria-disabled");
           }
         }
@@ -319,25 +335,43 @@
         const select = document.getElementById("settings-progressPresetDropdown");
         if (!select) return;
         const selected = prefs.progressPreset || "";
-        select.replaceChildren();
-        const original = new Option(tUi("option.settings-progressPresetDropdown.default", "Default Progress Notification"), "");
-        original.dataset.i18n = "option.settings-progressPresetDropdown.default";
-        select.appendChild(original);
+        const defaultLabel = tUi("option.settings-progressPresetDropdown.default", "Default Progress Notification");
         const native = document.getElementById("presetDropdown");
+        const nativeGroups = [];
         for (const source of native?.querySelectorAll("optgroup") || []) {
-          const group = document.createElement("optgroup"); group.label = source.label;
+          const opts = [];
           for (const option of source.querySelectorAll("option")) {
             if (["native windows", "game bar notifications"].includes(option.value.trim().toLowerCase())) continue;
-            group.appendChild(new Option(option.textContent, `native:${option.value}`));
+            opts.push([option.textContent, `native:${option.value}`]);
           }
-          if (group.children.length) select.appendChild(group);
+          if (opts.length) nativeGroups.push([source.label, opts]);
+        }
+        const sanOpts = cachedSanPresets.map((preset) => [
+          preset.displayLabel || preset.label || preset.fileName || preset.id,
+          `san:${preset.id}`,
+        ]);
+        const optionSig = JSON.stringify([defaultLabel, nativeGroups, sanOpts, selected]);
+        if (select.dataset.dsOptionSig === optionSig) {
+          if (select.value !== selected) select.value = selected;
+          applyProgressNotificationMethodPreferences(prefs);
+          return;
+        }
+        select.replaceChildren();
+        const original = new Option(defaultLabel, "");
+        original.dataset.i18n = "option.settings-progressPresetDropdown.default";
+        select.appendChild(original);
+        for (const [groupLabel, opts] of nativeGroups) {
+          const group = document.createElement("optgroup"); group.label = groupLabel;
+          for (const [label, value] of opts) group.appendChild(new Option(label, value));
+          select.appendChild(group);
         }
         const san = document.createElement("optgroup"); san.label = "SAN";
-        for (const preset of cachedSanPresets) san.appendChild(new Option(preset.displayLabel || preset.label || preset.fileName || preset.id, `san:${preset.id}`));
+        for (const [label, value] of sanOpts) san.appendChild(new Option(label, value));
         if (san.children.length) select.appendChild(san);
         // SAN inventory can arrive after native presets. Retain the stored
         // selection until that inventory finishes, without saving a fallback.
         if (selected && ![...select.options].some(option => option.value === selected)) select.appendChild(new Option(selected, selected));
+        select.dataset.dsOptionSig = optionSig;
         select.value = selected;
         applyProgressNotificationMethodPreferences(prefs);
       }
@@ -354,7 +388,10 @@
       });
 
       function ensurePresetOptionsLoaded(forceReload = false) {
-        if (forceReload) presetOptionsLoadPromise = null;
+        if (forceReload) {
+          presetOptionsLoadPromise = null;
+          window.__settingsOptionsHydrated = false;
+        }
         if (presetOptionsLoadPromise) return presetOptionsLoadPromise;
         presetOptionsLoadPromise = window.api
           .loadPresets()

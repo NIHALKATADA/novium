@@ -342,14 +342,12 @@
 :root[data-theme="aero"] .modal-content,
 :root[data-theme="aero"] .settings-content,
 :root[data-theme="aero"] #buttonContainer,
-:root[data-theme="aero"] #dashboardPanel,
 :root[data-theme="aero"] #dashboardSelectionBar,
 :root[data-theme="aero"] #dashboardContextMenu,
 :root[data-theme="aero"] .tray-menu__item,
 :root[data-theme="aero-dark"] .modal-content,
 :root[data-theme="aero-dark"] .settings-content,
 :root[data-theme="aero-dark"] #buttonContainer,
-:root[data-theme="aero-dark"] #dashboardPanel,
 :root[data-theme="aero-dark"] #dashboardSelectionBar,
 :root[data-theme="aero-dark"] #dashboardContextMenu,
 :root[data-theme="aero-dark"] .tray-menu__item {
@@ -544,7 +542,7 @@ html.fa-ready .fa-fallback {
   color: var(--dracula-foreground);
   background: transparent;
   border: none;
-  transition: background-color 0.2s;
+  transition: background-color 160ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1));
   app-region: no-drag;
   -webkit-app-region: no-drag;
   outline: none;
@@ -945,11 +943,11 @@ select {
   background-color: var(--app-surface);
   color: var(--app-text);
   transition:
-    background-color 140ms ease-out,
-    border-color 140ms ease-out,
-    color 140ms ease-out,
-    opacity 140ms ease-out,
-    transform 110ms cubic-bezier(0.22, 1, 0.36, 1);
+    background-color 160ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)),
+    border-color 160ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)),
+    color 160ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)),
+    opacity 160ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)),
+    transform 140ms var(--ds-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
   box-sizing: border-box;
   box-shadow: var(--app-shadow-control);
 }
@@ -980,9 +978,9 @@ button:active {
   font-weight: 600;
   width: auto;
   transition:
-    background-color 120ms ease-out,
-    border-color 120ms ease-out,
-    transform 100ms cubic-bezier(0.22, 1, 0.36, 1);
+    background-color 150ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)),
+    border-color 150ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)),
+    transform 130ms var(--ds-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 #saveBtn:hover:not(:disabled),
@@ -1099,7 +1097,7 @@ html:not(.fa-ready) #toggleDashboardBtn::before {
 .arrow-icon {
   margin-left: 5px;
   font-size: 0.9em;
-  transition: transform 0.3s ease;
+  transition: transform 220ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1));
 }
 
 .rotate-up {
@@ -1520,8 +1518,8 @@ select option:disabled {
   transform-origin: right center;
   transform: scaleX(0.92);
   transition:
-    opacity 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 180ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)),
+    transform 180ms var(--ds-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
   box-shadow: none;
 }
 
@@ -1574,13 +1572,13 @@ body.window-maximized #mainScroll,
 .hidden:not(#settingsMenu):not(.modal) {
   display: none !important;
   opacity: 0;
-  transition: opacity 0.3s ease;
+  transition: opacity 240ms var(--ds-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .visible {
   display: block;
   opacity: 1;
-  transition: opacity 0.3s ease;
+  transition: opacity 240ms var(--ds-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 #bootLoading {
@@ -1601,7 +1599,7 @@ body.window-maximized #mainScroll,
   cursor: progress;
   opacity: 1;
   visibility: visible;
-  transition: opacity 0.28s ease;
+  transition: opacity 260ms var(--ds-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 #bootLoading.boot-loading-exit {
@@ -1628,6 +1626,11 @@ body.window-maximized #mainScroll,
   border: 3px solid rgba(248, 248, 242, 0.25);
   border-top-color: var(--dracula-purple, #bd93f9);
   animation: bootSpin 0.9s linear infinite;
+}
+
+#bootLoading.hidden .boot-spinner,
+#bootLoading.boot-loading-exit .boot-spinner {
+  animation: none;
 }
 
 #bootLoading .boot-loading-title {
@@ -1772,20 +1775,7 @@ body::-webkit-scrollbar {
   justify-content: center;
   align-items: center;
   opacity: 1;
-  transition:
-    opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    display 160ms allow-discrete;
   overscroll-behavior: contain;
-}
-
-@starting-style {
-  .settings-menu:not(.hidden) {
-    opacity: 0;
-  }
-
-  .settings-menu:not(.hidden) .settings-content {
-    transform: scale(0.985) translateY(6px);
-  }
 }
 
 #settingsMenu :is(button, label) {
@@ -1831,7 +1821,7 @@ body::-webkit-scrollbar {
   padding: 0;
   position: relative;
   transform: scale(1) translateY(0);
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease-out;
+  transition: transform 210ms var(--ds-ease-glide, cubic-bezier(0.16, 1, 0.3, 1)), opacity 180ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1));
   outline: none;
   display: flex;
   flex-direction: row;
@@ -1872,7 +1862,7 @@ body.profile-importing #bootLoading {
   height: 6px;
   border-color: color-mix(in srgb, var(--app-accent-2) 60%, transparent);
   opacity: 0;
-  transition: opacity 0.15s ease;
+  transition: opacity 160ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1));
 }
 
 .settings-resize-handle:hover::after,
@@ -2215,7 +2205,6 @@ body.profile-importing #bootLoading {
 
 .tab-content.active {
   display: block;
-  animation: fadeIn 140ms ease-out;
 }
 
 #notificationCustomisationEditor
@@ -4079,7 +4068,7 @@ body.profile-importing #bootLoading {
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--app-text) 24%, var(--app-border-subtle));
   background: var(--app-input-bg);
-  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+  transition: background-color 160ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)), border-color 160ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1));
 }
 
 #settingsMenu .checkbox-control input[type="checkbox"]::before {
@@ -4091,7 +4080,7 @@ body.profile-importing #bootLoading {
   height: 14px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--app-text) 78%, transparent);
-  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 120ms ease-out;
+  transition: transform 180ms var(--ds-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), background-color 160ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1));
 }
 
 #settingsMenu .checkbox-control input[type="checkbox"]:checked {
@@ -4165,7 +4154,7 @@ body.profile-importing #bootLoading {
   border: 1px solid color-mix(in srgb, var(--app-accent) 36%, var(--app-border-subtle));
   border-radius: var(--app-radius-md);
   cursor: pointer;
-  transition: background-color 110ms ease-out, border-color 110ms ease-out, transform 100ms ease-out;
+  transition: background-color 150ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)), border-color 150ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)), transform 140ms var(--ds-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .settings-test-button:hover:not(:disabled) {
@@ -4280,7 +4269,7 @@ body.profile-importing #bootLoading {
 }
 
 #settings-mainNotificationControls {
-  transition: opacity 0.18s ease;
+  transition: opacity 180ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1));
 }
 
 #settings-mainNotificationControls.is-trophy-mode-disabled {
@@ -4348,7 +4337,7 @@ body.profile-importing #bootLoading {
 }
 
 .settings-control button {
-  transition: background-color 110ms ease-out, border-color 110ms ease-out, transform 100ms ease-out;
+  transition: background-color 150ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)), border-color 150ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)), transform 140ms var(--ds-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 #settingsMenu button:active:not(:disabled) {
@@ -6249,12 +6238,12 @@ body.profile-importing #bootLoading {
 
 @media (prefers-reduced-motion: no-preference) {
   :root[data-dashboard-3d="true"] #dashboardBody :is(.dash-card, .dashboard-collection-card) {
-    transition: transform var(--dash-3d-return, 200ms) ease-out, border-color 0.12s ease, outline-color 0.12s ease;
+    transition: transform var(--dash-3d-return, 220ms) var(--ds-ease-glide, cubic-bezier(0.16, 1, 0.3, 1)), border-color 150ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)), outline-color 150ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1));
   }
   :root[data-dashboard-3d="true"] #dashboardBody :is(.dash-card, .dashboard-collection-card).dash-card-3d-hover {
     transform: perspective(var(--dash-3d-perspective, 900px)) translateY(calc(-1 * var(--dash-3d-lift, 2px)))
       rotateX(var(--dash-tilt-x, 0deg)) rotateY(var(--dash-tilt-y, 0deg)) scale(var(--dash-3d-zoom, 1.02));
-    transition: transform var(--dash-3d-follow, 100ms) ease-out, border-color 0.12s ease, outline-color 0.12s ease;
+    transition: transform var(--dash-3d-follow, 110ms) var(--ds-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color 150ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1)), outline-color 150ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1));
     z-index: 1;
     will-change: transform;
   }
@@ -6809,7 +6798,7 @@ body.window-maximized #left-controls {
 }
 
 html.settings-open #dashboardOverlay,
-html.settings-open #dashboardOverlay * {
+html.stats-open #dashboardOverlay {
   pointer-events: none !important;
 }
 
@@ -6823,7 +6812,9 @@ html.settings-open #dashboardOverlay * {
 }
 
 html.settings-open,
-body.settings-open {
+body.settings-open,
+html.stats-open,
+body.stats-open {
   overflow: hidden !important;
   overscroll-behavior: contain !important;
   touch-action: none !important;
@@ -6949,7 +6940,7 @@ body.settings-open {
   display: inline-block;
   flex: 0 0 auto;
   color: var(--app-accent);
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 200ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1));
 }
 .platform-guide-item[open] summary::before,
 .settings-disclosure[open] > summary::before {
@@ -7175,7 +7166,7 @@ kbd {
   border: none;
   cursor: pointer;
   font-weight: 600;
-  transition: background-color 0.2s ease;
+  transition: background-color 180ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1));
 }
 
 #blacklistConfigBtn:hover {
@@ -7819,7 +7810,7 @@ html:not(.fa-ready) #mainScroll #toggleBtn::before {
   border-right: 2px solid currentColor;
   border-bottom: 2px solid currentColor;
   transform: rotate(45deg) translateY(-2px);
-  transition: transform 0.2s ease;
+  transition: transform 200ms var(--ds-ease-standard, cubic-bezier(0.4, 0, 0.2, 1));
 }
 
 #mainScroll #toggleBtn[aria-expanded="false"]::after {

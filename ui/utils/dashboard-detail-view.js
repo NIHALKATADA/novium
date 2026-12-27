@@ -9,30 +9,45 @@ window.DashboardDetailView = {
     const surface = document.createElement("div"); surface.className = "dashboard-details-surface"; view.append(surface);
     let revision = 0, name = "", data = null, focusBack = null, expanded = false, tab = "overview", mediaLoaded = false;
     let refreshing = false, artworkPending = false, statusKey = "", aboutOpen = true;
-    let artworkTimer = 0, restoreFrame = 0, restoreTimer = 0, closeTimer = 0, tabFrame = 0, reflowTimer = 0;
+    let artworkTimer = 0, saveSlotsTimer = 0, restoreFrame = 0, restoreTimer = 0, closeTimer = 0, tabFrame = 0, reflowTimer = 0;
     const ac = new AbortController();
+    let drawAc = new AbortController();
+    const resetDrawAbort = () => {
+      drawAc.abort();
+      drawAc = new AbortController();
+    };
+    const withMediaWidth = (src, maxW) =>
+      (src && window.api?.withMediaWidth?.(src, maxW)) || src;
     const reducedMotionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     const flipAnims = new WeakMap();
     const library = panel.querySelector("#dashboardBody");
     let libraryPosition = null;
-    const REFLOW_MS = 280;
-    const REFLOW_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+    const REFLOW_MS = 230;
+    const REFLOW_EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
     function animateReflow(mutateFn, durationMs = REFLOW_MS) {
       if (typeof mutateFn !== "function") return;
       if (!library || reducedMotionQuery?.matches || typeof Element.prototype.animate !== "function") {
         mutateFn();
         return;
       }
+      const candidates = library.querySelectorAll(".dash-card, .dashboard-collection-card, .dashboard-home-section > summary, .dashboard-home-grid-head");
+      // Cancel active animations before reading rects to avoid read/write layout thrashing
+      for (const el of candidates) {
+        const prev = flipAnims.get(el);
+        if (prev) {
+          prev.cancel();
+          flipAnims.delete(el);
+        }
+      }
       const libRect = library.getBoundingClientRect();
       if (libRect.width <= 0 || libRect.height <= 0) {
         mutateFn();
         return;
       }
-      const minY = libRect.top - 360;
-      const maxY = libRect.bottom + 360;
+      const minY = libRect.top - 260;
+      const maxY = libRect.bottom + 260;
       const minX = libRect.left - 80;
       const maxX = libRect.right + 80;
-      const candidates = library.querySelectorAll(".dash-card, .dashboard-collection-card, .dashboard-home-section > summary, .dashboard-home-grid-head");
       const readRect = el => el.getBoundingClientRect();
       const firstRects = new Map();
       for (const el of candidates) {
@@ -40,18 +55,14 @@ window.DashboardDetailView = {
         if (rect.width <= 0 || rect.height <= 0) continue;
         if (rect.bottom < minY || rect.top > maxY || rect.right < minX || rect.left > maxX) continue;
         firstRects.set(el, rect);
-        const prev = flipAnims.get(el);
-        if (prev) {
-          prev.cancel();
-          flipAnims.delete(el);
-        }
+        if (firstRects.size >= 16) break;
       }
       clearTimeout(reflowTimer);
       panel.dataset.dsReflowing = "1";
       mutateFn();
       const postRect = readRect(library);
-      const postMinY = postRect.top - 360;
-      const postMaxY = postRect.bottom + 360;
+      const postMinY = postRect.top - 260;
+      const postMaxY = postRect.bottom + 260;
       const animations = [];
       for (const [el, first] of firstRects) {
         if (!el.isConnected) continue;
@@ -62,23 +73,16 @@ window.DashboardDetailView = {
         if (!nearAfter && !nearBefore) continue;
         const dx = first.left - last.left;
         const dy = first.top - last.top;
-        const isCard = el.classList.contains("dash-card") || el.classList.contains("dashboard-collection-card");
-        const sx = isCard ? first.width / last.width : 1;
-        const sy = isCard ? first.height / last.height : 1;
-        if (Math.abs(dx) < 0.75 && Math.abs(dy) < 0.75 && Math.abs(sx - 1) < 0.008 && Math.abs(sy - 1) < 0.008) {
+        if (Math.abs(dx) < 0.75 && Math.abs(dy) < 0.75) {
           continue;
         }
-        const fromTransform = isCard
-          ? `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`
-          : `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`;
-        const toTransform = isCard ? "translate3d(0, 0, 0) scale(1, 1)" : "translate3d(0, 0, 0)";
-        animations.push([el, fromTransform, toTransform]);
+        animations.push([el, `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0)`, "translate3d(0, 0, 0)"]);
       }
       for (const [el, fromTransform, toTransform] of animations) {
         const anim = el.animate(
           [
-            { transformOrigin: "top left", transform: fromTransform },
-            { transformOrigin: "top left", transform: toTransform },
+            { transform: fromTransform },
+            { transform: toTransform },
           ],
           { duration: durationMs, easing: REFLOW_EASE, fill: "none" },
         );
@@ -99,7 +103,7 @@ window.DashboardDetailView = {
       isExpanded: () => expanded, isVisible: () => !view.hidden,
       onLayout: () => window.DashboardExperience?.refreshLayout() });
     const element = (tag, cls, value) => { const el = document.createElement(tag); if (cls) el.className = cls; if (value != null) el.textContent = value; return el; };
-    const button = (value, handler, cls = "") => { const el = element("button", cls, value); el.type = "button"; el.addEventListener("click", handler, { signal: ac.signal }); return el; };
+    const button = (value, handler, cls = "") => { const el = element("button", cls, value); el.type = "button"; el.addEventListener("click", handler, { signal: drawAc.signal }); return el; };
     const label = value => {
       if (typeof value === "string") return value;
       const language = String(data?.config?.language || window.__preferencesCache?.language || "english").toLowerCase();
@@ -128,7 +132,7 @@ window.DashboardDetailView = {
         targetEl,
         configName,
         text,
-        signal: ac.signal,
+        signal: drawAc.signal,
         onReload: force => void loadSaveSlots(configName, ticket, force),
       });
     };
@@ -230,6 +234,8 @@ window.DashboardDetailView = {
       cancelAnimationFrame(tabFrame);
       tabFrame = 0;
       clearTimeout(artworkTimer);
+      clearTimeout(saveSlotsTimer);
+      saveSlotsTimer = 0;
       clearTimeout(closeTimer);
       closeTimer = 0;
       if (view.hidden) return;
@@ -250,9 +256,12 @@ window.DashboardDetailView = {
         view.hidden = true; name = ""; data = null; mediaLoaded = false;
         refreshing = artworkPending = false; statusKey = "";
         panel.classList.remove("has-game-preview", "has-game-page", "dashboard-narrow-details"); panel.style.removeProperty("--dashboard-preview-width");
+        delete detailsBackdrop.dataset.backdropSrc;
         detailsBackdrop.classList.remove("is-visible");
         detailsBackdrop.style.removeProperty("background-image");
         delete detailsBackdrop.dataset.lowRes;
+        resetDrawAbort();
+        surface.querySelectorAll("img").forEach(im => { im.removeAttribute("src"); });
         surface.replaceChildren(); notify(); window.DashboardExperience?.refreshLayout(); restoreLibraryPosition(position);
         window.setActiveCard?.("");
         if (options.clearSelection) {
@@ -326,7 +335,7 @@ window.DashboardDetailView = {
             if (!result?.success) el.title = text("achievementMedia.unavailable", "Saved file unavailable.");
           }, "dashboard-gallery-item");
           el.title = title; el.dataset.filename = file.filename; el.dataset.kind = kind;
-          if (kind === "screenshot") { const img = element("img"); img.loading = "lazy"; img.decoding = "async"; img.src = file.url; img.alt = ""; el.append(img); }
+          if (kind === "screenshot") { const img = element("img"); img.loading = "lazy"; img.decoding = "async"; img.src = withMediaWidth(file.url, 400); img.alt = ""; el.append(img); }
           else el.append(element("span", "dashboard-gallery-video", "▶"));
           el.append(element("strong", "", title), element("small", "", date(file.modifiedAt))); fragment.append(el);
         }
@@ -336,19 +345,19 @@ window.DashboardDetailView = {
         console.warn("dashboard:gallery-failed", error);
       }
     }
-    function switchTab(value, ticket) {
+    function switchTab(value, ticket, { silent = false } = {}) {
       tab = value;
       const ov = view.querySelector(".dashboard-details-overview");
       const md = view.querySelector(".dashboard-details-media");
       ov.hidden = tab !== "overview";
       md.hidden = tab !== "captures";
       const activePane = tab === "overview" ? ov : md;
-      if (activePane && !reducedMotionQuery?.matches) {
+      if (!silent && activePane && !reducedMotionQuery?.matches) {
         cancelAnimationFrame(tabFrame);
         activePane.classList.remove("ds-drawer-tab-enter");
         activePane.addEventListener("animationend", () => {
           activePane.classList.remove("ds-drawer-tab-enter");
-        }, { once: true, signal: ac.signal });
+        }, { once: true, signal: drawAc.signal });
         tabFrame = requestAnimationFrame(() => {
           tabFrame = 0;
           activePane.classList.add("ds-drawer-tab-enter");
@@ -359,10 +368,14 @@ window.DashboardDetailView = {
         el.setAttribute("aria-selected", String(isCurrent));
         el.tabIndex = isCurrent ? 0 : -1;
       });
-      if (tab === "captures") void showGallery(ticket); notify();
+      if (tab === "captures") void showGallery(ticket);
+      if (!silent) notify();
     }
-    function draw(ticket) {
+    function draw(ticket, { silent = false } = {}) {
       if (!data || ticket !== revision) return;
+      clearTimeout(saveSlotsTimer);
+      saveSlotsTimer = 0;
+      resetDrawAbort();
       const { config, schema, saved, playtime, metadata, artwork } = data;
       mediaLoaded = false;
       view.setAttribute("aria-label", text("dashboard.ui.details", "Game details"));
@@ -381,17 +394,30 @@ window.DashboardDetailView = {
       controls.lastChild.classList.add("settings-close-button"); head.append(controls);
       const scroll = element("div", "dashboard-details-scroll"), hero = element("div", "dashboard-details-hero");
       const backdropAsset = artwork?.hero?.url ? artwork.hero : artwork?.header?.url ? artwork.header : null;
-      const backdropUrl = backdropAsset?.url || "";
+      const backdropUrl = backdropAsset?.url ? withMediaWidth(backdropAsset.url, 1280) : "";
       if (backdropUrl) {
-        detailsBackdrop.style.backgroundImage = `url(${JSON.stringify(backdropUrl)})`;
-        detailsBackdrop.dataset.lowRes = (backdropAsset?.width > 0 && backdropAsset.width < 960) ? "true" : "false";
-        detailsBackdrop.classList.add("is-visible");
+        if (detailsBackdrop.dataset.backdropSrc !== backdropUrl) {
+          detailsBackdrop.dataset.backdropSrc = backdropUrl;
+          const isLowRes = (backdropAsset?.width > 0 && backdropAsset.width < 960) ? "true" : "false";
+          const pre = new Image();
+          pre.decoding = "async";
+          pre.src = backdropUrl;
+          pre.decode().catch(() => {}).finally(() => {
+            if (ticket !== revision || view.hidden || detailsBackdrop.dataset.backdropSrc !== backdropUrl) return;
+            detailsBackdrop.style.backgroundImage = `url(${JSON.stringify(backdropUrl)})`;
+            detailsBackdrop.dataset.lowRes = isLowRes;
+            detailsBackdrop.classList.add("is-visible");
+          });
+        } else {
+          detailsBackdrop.classList.add("is-visible");
+        }
       } else {
+        delete detailsBackdrop.dataset.backdropSrc;
         detailsBackdrop.classList.remove("is-visible");
         detailsBackdrop.style.removeProperty("background-image");
         delete detailsBackdrop.dataset.lowRes;
       }
-      if (artwork?.hero) { const img = element("img", "dashboard-details-hero-art"); img.decoding = "async"; img.src = artwork.hero.url; img.alt = ""; hero.append(img); }
+      if (artwork?.hero) { const img = element("img", "dashboard-details-hero-art"); img.decoding = "async"; img.src = withMediaWidth(artwork.hero.url, 1280); img.alt = ""; hero.append(img); }
       else hero.classList.add("without-hero");
       const configNameForArtwork = name;
       const change = iconButton("fa-solid fa-download", text("artwork.redownloadHero", "Redownload background"),
@@ -400,7 +426,7 @@ window.DashboardDetailView = {
       change.dataset.artworkType = "hero"; change.dataset.artworkConfig = configNameForArtwork;
       hero.append(change);
       if (artworkPending && !artwork?.hero && !artwork?.cover) hero.append(element("p", "dashboard-artwork-loading", text("dashboard.ui.loadingArtwork", "Loading artwork…")));
-      if (artwork?.cover) { const img = element("img", "dashboard-details-cover"); img.decoding = "async"; if (artwork.cover.width / artwork.cover.height > 1.3) img.classList.add("is-landscape"); img.src = artwork.cover.url; img.alt = ""; hero.append(img); }
+      if (artwork?.cover) { const img = element("img", "dashboard-details-cover"); img.decoding = "async"; if (artwork.cover.width / artwork.cover.height > 1.3) img.classList.add("is-landscape"); img.src = withMediaWidth(artwork.cover.url, 400); img.alt = ""; hero.append(img); }
       const content = element("div", "dashboard-details-content"), actions = element("div", "dashboard-details-actions");
       const playButton = button("", () => play(name), "dashboard-details-play"); playButton.append(icon("fa-solid fa-play"), element("span", "label", text("dashboard.play", "Play")));
       playButton.disabled = !getCard(name)?.querySelector(".dash-play:not(.is-disabled)");
@@ -425,7 +451,7 @@ window.DashboardDetailView = {
           : text("dashboard.ui.markFinished", "Mark as Finished");
       }
       syncFinishButton();
-      finishButton.addEventListener("sync-finished-state", () => syncFinishButton(), { signal: ac.signal });
+      finishButton.addEventListener("sync-finished-state", () => syncFinishButton(), { signal: drawAc.signal });
       actions.append(playButton, achievementsButton, finishButton);
       const links = element("nav", "dashboard-details-links"); links.setAttribute("aria-label", text("dashboard.ui.links", "Game links"));
       for (const item of window.DashboardGameLinks?.list(name, config) || []) {
@@ -477,7 +503,7 @@ window.DashboardDetailView = {
           switchTab(nextTab.dataset.detailTab, ticket);
           nextTab.focus({ preventScroll: true });
         }
-      }, { signal: ac.signal });
+      }, { signal: drawAc.signal });
       const overview = element("section", "dashboard-details-overview"), media = element("section", "dashboard-details-media");
       overview.id = "dashboardDetailsOverview"; media.id = "dashboardDetailsCaptures";
       overview.setAttribute("role", "tabpanel"); media.setAttribute("role", "tabpanel");
@@ -498,7 +524,7 @@ window.DashboardDetailView = {
       if (metadata?.description) {
         const about = element("details", "dashboard-details-about"); about.open = aboutOpen;
         about.append(element("summary", "", text("dashboard.ui.about", "About the game")), element("p", "", metadata.description));
-        about.addEventListener("toggle", () => { if (about.isConnected) aboutOpen = about.open; }, { signal: ac.signal }); overview.append(about);
+        about.addEventListener("toggle", () => { if (about.isConnected) aboutOpen = about.open; }, { signal: drawAc.signal }); overview.append(about);
       }
       const properties = element("dl", "dashboard-details-properties");
       for (const [key, fallback, value] of [["developer", "Developer", metadata?.developers?.join(", ")], ["publisher", "Publisher", metadata?.publishers?.join(", ")],
@@ -511,7 +537,7 @@ window.DashboardDetailView = {
       if (!rows.length) latest.append(element("p", "hint", text("dashboard.ui.noUnlocks", "No unlocked achievements yet.")));
       for (const entry of rows) {
         const row = element("article", "dashboard-details-achievement");
-        if (entry.icon) { const img = element("img"); img.loading = "lazy"; img.decoding = "async"; img.src = imageURL(data.schemaRoot, entry.icon); img.alt = ""; img.addEventListener("error", () => { img.hidden = true; }, { once: true }); row.append(img); }
+        if (entry.icon) { const img = element("img"); img.loading = "lazy"; img.decoding = "async"; img.src = imageURL(data.schemaRoot, entry.icon); img.alt = ""; img.addEventListener("error", () => { img.hidden = true; }, { once: true, signal: drawAc.signal }); row.append(img); }
         const body = element("div"); body.append(element("strong", "", label(entry.displayName) || entry.name), element("p", "", label(entry.description)));
         if (window.AchievementOrder?.isPlatinum(entry)) body.append(element("span", "trophy-tier-label trophy-tier-platinum", text("settings.notificationCustomisation.state.platinum", "Platinum")));
         row.append(body); latest.append(row);
@@ -521,15 +547,24 @@ window.DashboardDetailView = {
       const intro = element("section", "dashboard-details-intro"); intro.append(heading, actions);
       overview.append(savesHost, latest); content.append(intro); if (links.children.length) content.append(links); content.append(navigation, overview, media);
       if (statusKey) { const status = element("p", "dashboard-details-status", text("dashboard.ui." + statusKey, statusKey === "detailsUpdated" ? "Game details updated." : statusKey === "detailsUnchanged" ? "Game details are up to date." : "Additional game details are unavailable. Existing information was kept.")); status.setAttribute("role", "status"); content.prepend(status); }
-      scroll.append(hero, content); surface.replaceChildren(head, scroll); switchTab(tab, ticket);
-      void loadSaveSlots(configName, ticket, false);
+      scroll.append(hero, content); surface.replaceChildren(head, scroll); switchTab(tab, ticket, { silent });
+      if (window.SaveCheckpointsWidget?.getCached?.(configName)) {
+        void loadSaveSlots(configName, ticket, false);
+      } else {
+        saveSlotsTimer = setTimeout(() => {
+          saveSlotsTimer = 0;
+          if (ticket === revision && !view.hidden && name === configName) {
+            void loadSaveSlots(configName, ticket, false);
+          }
+        }, 180);
+      }
     }
     function applyPresentation(presentation, ticket) {
       if (ticket !== revision || view.hidden || !data) return;
       const scroll = view.querySelector(".dashboard-details-scroll")?.scrollTop || 0;
       const focused = view.contains(document.activeElement) ? [...view.querySelectorAll("button,summary")].indexOf(document.activeElement) : -1;
       if (presentation) { data.artwork = presentation.artwork || data.artwork; data.metadata = presentation.metadata || data.metadata; }
-      draw(ticket); position(); notify();
+      draw(ticket, { silent: true }); position(); notify();
       view.querySelector(".dashboard-details-scroll").scrollTop = scroll;
       if (focused >= 0) view.querySelectorAll("button,summary")[focused]?.focus({ preventScroll: true });
     }
@@ -550,18 +585,27 @@ window.DashboardDetailView = {
     async function ensureArtwork(ticket) {
       if (!data || (data.artwork?.hero && data.artwork?.cover && data.metadata?.description && data.metadata?.genres?.length &&
         data.metadata?.releaseDate && data.metadata?.developers?.length && data.metadata?.publishers?.length)) return;
-      const configName = name; artworkPending = true; applyPresentation(null, ticket);
+      const configName = name; artworkPending = true;
       try {
         const presentation = await window.api.ensureDashboardArtwork(configName);
         if (ticket !== revision || view.hidden) return;
-        artworkPending = false; applyPresentation(presentation, ticket);
+        artworkPending = false;
+        const hasNewArtwork = Boolean(
+          (presentation?.artwork?.hero?.url && presentation.artwork.hero.url !== data.artwork?.hero?.url) ||
+          (presentation?.artwork?.cover?.url && presentation.artwork.cover.url !== data.artwork?.cover?.url) ||
+          (presentation?.metadata?.description && !data.metadata?.description) ||
+          (presentation?.metadata?.releaseDate && !data.metadata?.releaseDate)
+        );
+        if (hasNewArtwork) applyPresentation(presentation, ticket);
       } catch (error) {
-        if (ticket === revision && !view.hidden) { artworkPending = false; applyPresentation(null, ticket); }
+        if (ticket === revision && !view.hidden) artworkPending = false;
         console.warn("dashboard:artwork-failed", error);
       }
     }
     async function open(configName, full = false, captures = false, refresh = false, { keepFocus = false, localOnly = false, artworkDelay = 0, origin = null } = {}) {
       clearTimeout(artworkTimer);
+      clearTimeout(saveSlotsTimer);
+      saveSlotsTimer = 0;
       clearTimeout(closeTimer);
       closeTimer = 0;
       const wasClosing = view.dataset.dsClosing === "1";
@@ -597,7 +641,7 @@ window.DashboardDetailView = {
           if (!wasHidden && !refresh) view.dataset.dsSwitching = "1";
           else delete view.dataset.dsSwitching;
           panel.classList.toggle("has-game-page", expanded); panel.classList.toggle("has-game-preview", !expanded);
-          draw(ticket); position(); notify(); window.DashboardExperience?.refreshLayout();
+          draw(ticket, { silent: true }); position(); notify(); window.DashboardExperience?.refreshLayout();
           if (preserveLibrary) restoreLibraryPosition(libraryPosition);
         };
         if (wasHidden) {
@@ -669,10 +713,13 @@ window.DashboardDetailView = {
     visibilityObserver.observe(panel.parentElement, { attributes: true, attributeFilter: ["class", "aria-hidden"] });
     window.addEventListener("pagehide", () => {
       ac.abort();
+      drawAc.abort();
       cancelAnimationFrame(tabFrame);
       cancelAnimationFrame(restoreFrame);
       clearTimeout(restoreTimer);
       clearTimeout(artworkTimer);
+      clearTimeout(saveSlotsTimer);
+      saveSlotsTimer = 0;
       clearTimeout(closeTimer);
       clearTimeout(reflowTimer);
       resize.destroy?.();

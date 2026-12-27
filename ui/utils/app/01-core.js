@@ -116,7 +116,7 @@
             value,
           );
         }
-        const disabled = value !== false;
+        const disabled = value === true;
         document.documentElement.dataset.hardwareAcceleration = disabled
           ? "off"
           : "on";

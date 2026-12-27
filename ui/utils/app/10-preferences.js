@@ -124,22 +124,36 @@
 
       function fillSanPresetSelect(select, selectedPreset = "") {
         if (!select) return;
-        select.innerHTML = "";
-
-        const noneOption = document.createElement("option");
-        noneOption.value = "";
-        noneOption.textContent = cachedSanPresets.length
+        const noneLabel = cachedSanPresets.length
           ? "None"
           : "No SAN presets found";
-        select.appendChild(noneOption);
+        const optionSig =
+          noneLabel +
+          "\u001f" +
+          cachedSanPresets
+            .map(
+              (preset) =>
+                `${preset.id}=${preset.displayLabel || preset.label || preset.fileName || preset.id}`,
+            )
+            .join("\u001f");
 
-        cachedSanPresets.forEach((preset) => {
-          const option = document.createElement("option");
-          option.value = preset.id;
-          option.textContent =
-            preset.displayLabel || preset.label || preset.fileName || preset.id;
-          select.appendChild(option);
-        });
+        if (select.dataset.dsOptionSig !== optionSig) {
+          const frag = document.createDocumentFragment();
+          const noneOption = document.createElement("option");
+          noneOption.value = "";
+          noneOption.textContent = noneLabel;
+          frag.appendChild(noneOption);
+
+          cachedSanPresets.forEach((preset) => {
+            const option = document.createElement("option");
+            option.value = preset.id;
+            option.textContent =
+              preset.displayLabel || preset.label || preset.fileName || preset.id;
+            frag.appendChild(option);
+          });
+          select.replaceChildren(frag);
+          select.dataset.dsOptionSig = optionSig;
+        }
 
         const matchedPreset = selectedPreset
           ? cachedSanPresets.find(
@@ -148,7 +162,8 @@
                 preset.legacyId === selectedPreset,
             )
           : null;
-        select.value = matchedPreset ? matchedPreset.id : "";
+        const nextVal = matchedPreset ? matchedPreset.id : "";
+        if (select.value !== nextVal) select.value = nextVal;
         return matchedPreset || null;
       }
 
@@ -248,31 +263,49 @@
           (prefs || getCachedPreferences())?.steamOfficialSteamId || "",
         ).trim();
 
-        select.innerHTML = "";
-        const autoOption = document.createElement("option");
-        autoOption.value = "";
-        autoOption.textContent = tUi(
+        const autoLabel = tUi(
           "settings.steamOfficialAccount.auto",
           "Auto (Last Modified)",
         );
-        select.appendChild(autoOption);
+        const normalizedAccounts = accounts
+          .map((account) => {
+            const val = String(account?.steamid64 || "").trim();
+            if (!val) return null;
+            const text =
+              String(account?.label || "").trim() ||
+              String(account?.personaName || "").trim() ||
+              String(account?.accountName || "").trim() ||
+              val;
+            return [val, text];
+          })
+          .filter(Boolean);
+        const optionSig =
+          autoLabel +
+          "\u001f" +
+          normalizedAccounts.map(([v, t]) => `${v}=${t}`).join("\u001f");
 
-        for (const account of accounts) {
-          const option = document.createElement("option");
-          option.value = String(account?.steamid64 || "").trim();
-          option.textContent =
-            String(account?.label || "").trim() ||
-            String(account?.personaName || "").trim() ||
-            String(account?.accountName || "").trim() ||
-            option.value;
-          if (!option.value) continue;
-          select.appendChild(option);
+        if (select.dataset.dsOptionSig !== optionSig) {
+          const frag = document.createDocumentFragment();
+          const autoOption = document.createElement("option");
+          autoOption.value = "";
+          autoOption.textContent = autoLabel;
+          frag.appendChild(autoOption);
+
+          for (const [val, text] of normalizedAccounts) {
+            const option = document.createElement("option");
+            option.value = val;
+            option.textContent = text;
+            frag.appendChild(option);
+          }
+          select.replaceChildren(frag);
+          select.dataset.dsOptionSig = optionSig;
         }
 
         const hasSelectedOption = Array.from(select.options).some(
           (option) => option.value === selectedSteamId,
         );
-        select.value = hasSelectedOption ? selectedSteamId : "";
+        const nextVal = hasSelectedOption ? selectedSteamId : "";
+        if (select.value !== nextVal) select.value = nextVal;
 
         if (hint) {
           if (accounts.length) {
@@ -826,10 +859,7 @@
             "settings-disableHardwareAccelerationCheckbox",
           );
           if (hwCb) {
-            hwCb.checked =
-              prefs?.disableHardwareAcceleration === undefined
-                ? true
-                : !!prefs.disableHardwareAcceleration;
+            hwCb.checked = prefs?.disableHardwareAcceleration === true;
           }
         }
         {

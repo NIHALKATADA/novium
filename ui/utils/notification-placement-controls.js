@@ -40,16 +40,23 @@ window.createNotificationPlacementControls = function (options) {
       for (const axis of ["X", "Y"]) {
         const control = state[axis];
         const label = `${text(...labels[axis])} (px)`;
-        control.label.textContent = label;
+        if (control.label.textContent !== label) {
+          control.label.textContent = label;
+        }
+        const nextMin = String(-placement.limit);
         for (const input of [control.range, control.number]) {
-          input.min = String(-placement.limit);
-          input.setAttribute("aria-label", label);
-          input.disabled = disabled;
+          if (input.min !== nextMin) input.min = nextMin;
+          if (input.getAttribute("aria-label") !== label) {
+            input.setAttribute("aria-label", label);
+          }
+          if (input.disabled !== disabled) input.disabled = disabled;
         }
         const value = Math.max(Number(control.number.min), placement.normalizeOffset(control.number.value));
-        control.range.value = control.number.value = String(value);
+        const nextVal = String(value);
+        if (control.range.value !== nextVal) control.range.value = nextVal;
+        if (control.number.value !== nextVal) control.number.value = nextVal;
       }
-      state.reset.disabled = disabled;
+      if (state.reset.disabled !== disabled) state.reset.disabled = disabled;
     }
   }
   function hydrate(prefs = {}) {

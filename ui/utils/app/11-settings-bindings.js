@@ -1185,10 +1185,7 @@
           "settings-disableHardwareAccelerationCheckbox",
         );
         if (hwAccelEl) {
-          hwAccelEl.checked =
-            prefs?.disableHardwareAcceleration === undefined
-              ? true
-              : !!prefs.disableHardwareAcceleration;
+          hwAccelEl.checked = prefs?.disableHardwareAcceleration === true;
           hwAccelEl.addEventListener("change", async (e) => {
             applyHardwareAccelerationPreference(e.target.checked);
             await window.api.savePreferences({

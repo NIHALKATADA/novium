@@ -21,11 +21,13 @@
   --ds-font-ui: "Segoe UI Variable Text", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   --ds-font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --ds-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --ds-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ds-ease-glide: cubic-bezier(0.16, 1, 0.3, 1);
+  --ds-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+  --ds-ease-exit: cubic-bezier(0.4, 0, 1, 1);
   --ds-spring: cubic-bezier(0.22, 1, 0.36, 1);
-  --ds-dur-freq: 140ms;
-  --ds-dur-ui: 180ms;
-  --ds-dur-overlay: 220ms;
+  --ds-dur-freq: 160ms;
+  --ds-dur-ui: 210ms;
+  --ds-dur-overlay: 240ms;
   --ds-transition-card:
     opacity var(--ds-dur-ui) var(--ds-ease-out),
     transform var(--ds-dur-ui) var(--ds-ease-out),
@@ -36,10 +38,10 @@
     border-color var(--ds-dur-ui) var(--ds-ease-out),
     opacity var(--ds-dur-ui) var(--ds-ease-out);
   --ds-transition-color-fast:
-    color var(--ds-dur-freq) ease,
-    background-color var(--ds-dur-freq) ease,
-    border-color var(--ds-dur-freq) ease,
-    opacity var(--ds-dur-freq) ease;
+    color var(--ds-dur-freq) var(--ds-ease-standard),
+    background-color var(--ds-dur-freq) var(--ds-ease-standard),
+    border-color var(--ds-dur-freq) var(--ds-ease-standard),
+    opacity var(--ds-dur-freq) var(--ds-ease-standard);
 
   --ds-shadow-card: var(--app-shadow-control, 0 4px 12px rgba(0, 0, 0, 0.24));
   --ds-shadow-card-hover: 0 8px 18px rgba(0, 0, 0, 0.28);
@@ -90,7 +92,7 @@
 
 @supports (animation-timing-function: linear(0, 1)) {
   :root {
-    --ds-spring: linear(0, 0.06 4%, 0.24 10%, 0.56 18%, 0.88 28%, 1.04 38%, 1.06 48%, 1.02 64%, 0.99 82%, 1);
+    --ds-spring: linear(0, 0.09 5%, 0.32 13%, 0.62 24%, 0.84 38%, 0.95 54%, 0.99 72%, 1);
   }
 }
 
@@ -317,7 +319,7 @@ body {
   background-position: center 18% !important;
   background-repeat: no-repeat !important;
   background-size: cover !important;
-  transition: opacity 220ms var(--ds-ease-out) !important;
+  transition: opacity var(--ds-dur-overlay) var(--ds-ease-out) !important;
 }
 
 .dashboard-context-backdrop .dashboard-context-layer {
@@ -368,24 +370,24 @@ body {
   background-position: center 14%;
   background-repeat: no-repeat;
   background-size: cover;
-  filter: blur(36px) saturate(1.22);
-  transform: scale(1.14);
+  filter: none;
+  transform: none;
   opacity: 0;
   contain: strict;
   isolation: isolate;
-  transition: opacity 220ms var(--ds-ease-out);
+  transition: opacity var(--ds-dur-ui) var(--ds-ease-out);
 }
 
 :root[data-dashboard-context-background="true"] .dashboard-details-backdrop.is-visible {
-  opacity: 0.44;
+  opacity: 0.30;
 }
 
 :root[data-dashboard-context-background="true"] .dashboard-details-backdrop.is-visible[data-low-res="true"] {
-  opacity: 0.24;
+  opacity: 0.18;
 }
 
 :root[data-dashboard-context-background="true"]:is([data-theme="light"], [data-theme="metro"], [data-theme="aero"]) .dashboard-details-backdrop.is-visible {
-  opacity: 0.36;
+  opacity: 0.24;
 }
 
 :root[data-dashboard-context-background="false"] .dashboard-details-backdrop {
@@ -495,7 +497,7 @@ body {
   opacity: 0;
   visibility: hidden;
   transform: translateY(-2px);
-  transition: opacity 120ms ease, transform 120ms ease, visibility 0ms linear 120ms;
+  transition: opacity var(--ds-dur-freq) var(--ds-ease-out), transform var(--ds-dur-freq) var(--ds-ease-out), visibility 0ms linear var(--ds-dur-freq);
 }
 
 #dashboardStats .ds-stat-explain::before {
@@ -512,7 +514,7 @@ body {
   opacity: 1;
   visibility: visible;
   transform: translateY(0);
-  transition: opacity 140ms var(--ds-ease-out), transform 140ms var(--ds-ease-out), visibility 0ms;
+  transition: opacity var(--ds-dur-freq) var(--ds-ease-out), transform var(--ds-dur-freq) var(--ds-ease-out), visibility 0ms;
 }
 
 #dashboardStats .dashboard-stat.has-explain[data-explain-dismissed="true"] .ds-stat-explain {
@@ -625,14 +627,14 @@ body {
   letter-spacing: 0.01em;
   color: var(--app-text);
   padding: 6px 0 10px;
-  transition: color var(--ds-dur-freq) ease;
+  transition: color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 .dashboard-home-section > summary::before {
   content: "▸";
   display: inline-block;
   color: var(--ds-accent);
-  transition: transform 220ms var(--ds-ease-out);
+  transition: transform var(--ds-dur-ui) var(--ds-ease-standard);
 }
 
 .dashboard-home-section[open] > summary::before {
@@ -838,7 +840,7 @@ body {
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms var(--ds-ease-out);
+  transition: background-color var(--ds-dur-freq) var(--ds-ease-standard), border-color var(--ds-dur-freq) var(--ds-ease-standard), transform var(--ds-dur-freq) var(--ds-ease-out);
 }
 
 .dashboard-checkpoint-btn:disabled,
@@ -984,8 +986,8 @@ body {
   transform-origin: center;
   pointer-events: none;
   transition:
-    transform 160ms var(--ds-ease-out),
-    opacity 120ms ease;
+    transform var(--ds-dur-freq) var(--ds-ease-out),
+    opacity var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 #dashboardHeader #dashboardSearch:focus-within::after {
@@ -1052,10 +1054,10 @@ body {
   opacity: 0.88 !important;
   transform: translateY(-50%) scale(1) !important;
   transition:
-    background-color var(--ds-dur-freq) var(--ds-ease-out),
-    color var(--ds-dur-freq) var(--ds-ease-out),
+    background-color var(--ds-dur-freq) var(--ds-ease-standard),
+    color var(--ds-dur-freq) var(--ds-ease-standard),
     transform var(--ds-dur-freq) var(--ds-ease-out),
-    opacity var(--ds-dur-freq) ease !important;
+    opacity var(--ds-dur-freq) var(--ds-ease-standard) !important;
 }
 
 #dashboardClearFilters.hidden {
@@ -1104,20 +1106,21 @@ body {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   box-shadow: var(--ds-shadow-card);
-  contain: layout style !important;
+  contain: layout style paint !important;
   opacity: 1;
-  transition: var(--ds-transition-card);
+  transition: transform var(--ds-dur-ui) var(--ds-ease-out), opacity var(--ds-dur-ui) var(--ds-ease-standard);
 }
 
 #dashboardPanel .dash-card::after {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: -1px;
   border-radius: inherit;
+  border: 1px solid color-mix(in oklab, var(--ds-accent) 36%, transparent);
   box-shadow: var(--ds-shadow-card-hover);
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--ds-dur-ui) var(--ds-ease-out);
+  transition: opacity var(--ds-dur-freq) var(--ds-ease-out);
 }
 
 :root[data-theme^="metro"] #dashboardPanel .dash-card::after {
@@ -1139,7 +1142,7 @@ body {
 #dashboardPanel .dash-thumb {
   background: transparent !important;
   opacity: 0.86 !important;
-  transition: opacity var(--ds-dur-ui) var(--ds-ease-out), transform 220ms var(--ds-ease-out);
+  transition: opacity var(--ds-dur-ui) var(--ds-ease-standard), transform var(--ds-dur-overlay) var(--ds-ease-glide);
 }
 
 #dashboardPanel .dash-card:hover .dash-thumb,
@@ -1158,7 +1161,6 @@ body {
   #dashboardPanel .dash-card:not(.dash-card-3d-hover):hover {
     transform: translate3d(0, -2px, 0);
     outline: none !important;
-    border-color: color-mix(in oklab, var(--ds-accent) 32%, transparent) !important;
   }
 
   #dashboardPanel .dash-card:hover .dash-thumb {
@@ -1220,18 +1222,10 @@ body {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   border-top: 1px solid var(--ds-border-hairline);
-  transition: background-color var(--ds-dur-freq) ease;
-}
-
-#dashboardPanel .dash-card:hover .dash-name {
-  background: color-mix(in oklab, var(--app-card-bg) 96%, var(--ds-accent) 4%) !important;
 }
 
 #dashboardPanel .dash-card:hover .dash-title-text {
-  background-image: linear-gradient(var(--ds-accent), var(--ds-accent));
-  background-repeat: no-repeat;
-  background-position: 0 100%;
-  background-size: 100% 2px;
+  color: var(--app-text);
 }
 
 .dash-title-text {
@@ -1248,11 +1242,6 @@ body {
 .dash-barfill {
   background: var(--ds-accent) !important;
   transform-origin: left center;
-}
-
-#dashboardOverlay.open .dash-progressbar > span,
-#dashboardOverlay.open .dash-barfill {
-  animation: dsProgressSweep 200ms var(--ds-ease-out) both;
 }
 
 /* ---------- 6. Hero Banner Right Details Drawer & Game Page ---------- */
@@ -1284,16 +1273,16 @@ body {
 
 .dashboard-game-details {
   transition:
-    transform var(--ds-dur-overlay) var(--ds-ease-out),
-    opacity 180ms ease;
+    transform var(--ds-dur-overlay) var(--ds-ease-glide),
+    opacity var(--ds-dur-ui) var(--ds-ease-standard);
 }
 
 .dashboard-game-details:not([hidden]):not([data-ds-closing="1"]):not([data-ds-switching="1"]) {
-  animation: dsDrawerSlideIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: dsDrawerSlideIn var(--ds-dur-overlay) var(--ds-ease-glide) both;
 }
 
 .dashboard-game-details[data-ds-switching="1"] .dashboard-details-scroll {
-  animation: dsFadeBackdrop 150ms ease-out both;
+  animation: dsFadeBackdrop var(--ds-dur-freq) var(--ds-ease-out) both;
 }
 
 .dashboard-game-details[data-ds-closing="1"] {
@@ -1307,14 +1296,14 @@ body {
   z-index: 6 !important;
   border-left: 1px solid var(--ds-border-hairline) !important;
   background: color-mix(in oklab, var(--app-panel-bg) 97%, transparent) !important;
-  animation: dsDrawerSlideOut 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+  animation: dsDrawerSlideOut 190ms var(--ds-ease-exit) forwards !important;
   pointer-events: none;
 }
 
 .dashboard-game-details[data-ds-closing="1"][data-ds-closing-mode="modal"] {
   border-radius: var(--app-radius-panel, 12px) !important;
   border: 1px solid var(--ds-border-hairline) !important;
-  animation: dsModalFadeOut 220ms var(--ds-ease-out) forwards !important;
+  animation: dsModalFadeOut 180ms var(--ds-ease-exit) forwards !important;
 }
 
 #dashboardPanel[data-ds-reflowing="1"] .dashboard-shelf-row {
@@ -1341,7 +1330,7 @@ body {
 .dashboard-gallery-item {
   transition:
     transform var(--ds-dur-freq) var(--ds-ease-out),
-    border-color var(--ds-dur-freq) ease;
+    border-color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 .dashboard-gallery-item:hover:not(:disabled) {
@@ -1352,7 +1341,14 @@ body {
 .dashboard-details-achievement {
   padding: 10px 8px;
   border-radius: var(--app-radius-md, 8px);
-  transition: background-color var(--ds-dur-freq) ease;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+  transition: background-color var(--ds-dur-freq) var(--ds-ease-standard);
+}
+
+#achievementsTableBody tr {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
 }
 
 .dashboard-details-achievement:hover {
@@ -1361,7 +1357,7 @@ body {
 
 .dashboard-details-overview.ds-drawer-tab-enter:not([hidden]),
 .dashboard-details-media.ds-drawer-tab-enter:not([hidden]) {
-  animation: dsTabPanelIn 180ms var(--ds-ease-out) both;
+  animation: dsTabPanelIn 190ms var(--ds-ease-out) both;
 }
 
 #dashboardPanel.has-game-page .dashboard-game-details:not([hidden]):not([data-ds-closing="1"]),
@@ -1387,7 +1383,7 @@ body {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   contain: strict;
-  animation: dsFadeBackdrop var(--ds-dur-freq) var(--ds-ease-out) both;
+  animation: dsFadeBackdrop var(--ds-dur-ui) var(--ds-ease-glide) both;
 }
 
 #dsSearchBackdrop[hidden],
@@ -1428,7 +1424,7 @@ body {
   grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
   gap: 12px;
   z-index: var(--ds-z-spotlight);
-  animation: dsPopoverDown var(--ds-dur-freq) var(--ds-ease-out) both;
+  animation: dsPopoverDown var(--ds-dur-ui) var(--ds-ease-glide) both;
 }
 
 .ds-search-item {
@@ -1571,11 +1567,11 @@ body {
     transform var(--ds-dur-freq) var(--ds-ease-out),
     background-color var(--ds-dur-freq) var(--ds-ease-out),
     border-color var(--ds-dur-freq) var(--ds-ease-out),
-    color var(--ds-dur-freq) ease !important;
+    color var(--ds-dur-freq) var(--ds-ease-standard) !important;
 }
 
 .dashboard-sort-menu summary .dashboard-sort-chevron {
-  transition: transform 200ms var(--ds-spring);
+  transition: transform var(--ds-dur-ui) var(--ds-ease-standard);
   transform-origin: center;
 }
 
@@ -1708,8 +1704,8 @@ body {
 #dashboardPlatformOptions button {
   transition:
     transform var(--ds-dur-freq) var(--ds-ease-out),
-    background-color var(--ds-dur-freq) ease,
-    border-color var(--ds-dur-freq) ease !important;
+    background-color var(--ds-dur-freq) var(--ds-ease-standard),
+    border-color var(--ds-dur-freq) var(--ds-ease-standard) !important;
 }
 
 #dashboardViewOptions button:not(.ds-view-move):not([data-view-format]):hover:not(:disabled),
@@ -1882,8 +1878,8 @@ body {
   font-weight: 600;
   transition:
     transform var(--ds-dur-freq) var(--ds-ease-out),
-    background-color var(--ds-dur-freq) ease-out,
-    border-color var(--ds-dur-freq) ease-out;
+    background-color var(--ds-dur-freq) var(--ds-ease-standard),
+    border-color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 .dashboard-details-links button,
@@ -1953,7 +1949,7 @@ body {
   font-weight: 600;
   line-height: 1.1;
   pointer-events: none;
-  transition: opacity 80ms var(--ds-ease-out);
+  transition: opacity var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 .dash-card .dash-finish {
@@ -1980,10 +1976,10 @@ body {
   transform: scale(0.92);
   transition:
     opacity var(--ds-dur-freq) var(--ds-ease-out) 0ms,
-    transform var(--ds-dur-freq) var(--ds-spring) 0ms,
-    background-color var(--ds-dur-freq) ease 0ms,
-    border-color var(--ds-dur-freq) ease 0ms,
-    color var(--ds-dur-freq) ease 0ms;
+    transform var(--ds-dur-freq) var(--ds-ease-out) 0ms,
+    background-color var(--ds-dur-freq) var(--ds-ease-standard) 0ms,
+    border-color var(--ds-dur-freq) var(--ds-ease-standard) 0ms,
+    color var(--ds-dur-freq) var(--ds-ease-standard) 0ms;
 }
 
 .dash-card .dash-finish::before {
@@ -2574,44 +2570,49 @@ dialog.ds-saves-dialog::backdrop {
   interpolate-size: allow-keywords;
 }
 
-/* Smooth <details> accordions across Settings & Dashboard Shelves (compositor opacity + allow-discrete) */
-#settingsMenu details.settings-disclosure::details-content,
-.dashboard-home-section::details-content,
-#settingsMenu .platform-guide-item::details-content {
+/* Smooth <details> accordions across Settings & Dashboard Shelves */
+#settingsMenu details.settings-disclosure:not(.ds-flat-panel)::details-content,
+.dashboard-home-section::details-content {
+  display: flow-root;
+  block-size: 0;
+  overflow: clip;
   opacity: 0;
-  content-visibility: allow-discrete;
-  transition-property: opacity, content-visibility;
-  transition-duration: 180ms, 180ms;
-  transition-timing-function: var(--ds-ease-out);
-  transition-behavior: allow-discrete;
+  transition:
+    block-size 220ms var(--ds-ease-glide),
+    opacity 180ms var(--ds-ease-standard),
+    content-visibility 220ms allow-discrete;
 }
 
-#settingsMenu details.settings-disclosure[open]::details-content,
-.dashboard-home-section[open]::details-content,
-#settingsMenu .platform-guide-item[open]::details-content {
+#settingsMenu details.settings-disclosure:not(.ds-flat-panel)[open]::details-content,
+.dashboard-home-section[open]::details-content {
+  block-size: auto;
   opacity: 1;
 }
 
-/* Modals & Settings Window Enter / Exit Choreography */
-#settingsMenu,
-.modal {
-  transition-property: opacity, display;
-  transition-duration: 150ms;
-  transition-timing-function: var(--ds-ease-out);
-  transition-behavior: allow-discrete;
+/* Modals & Settings Window Enter Choreography (single compositor fade + transform, zero double-opacity flash) */
+@keyframes dsSettingsBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dsSettingsSheetIn {
+  from {
+    transform: translate3d(0, 6px, 0) scale(0.992);
+  }
+  to {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
 }
 
 #settingsMenu:not(.hidden),
 .modal:not(.hidden) {
   display: flex;
   opacity: 1;
-}
-
-@starting-style {
-  #settingsMenu:not(.hidden),
-  .modal:not(.hidden) {
-    opacity: 0;
-  }
+  animation: dsSettingsBackdropIn 180ms var(--ds-ease-out) both;
 }
 
 #settingsMenu.hidden,
@@ -2619,40 +2620,20 @@ dialog.ds-saves-dialog::backdrop {
   display: none;
   opacity: 0;
   pointer-events: none;
-  transition-duration: 150ms;
 }
 
-#settingsMenu .settings-content,
-.modal .modal-content {
-  transition-property: transform, opacity;
-  transition-duration: 150ms, 150ms;
-  transition-timing-function: var(--ds-ease-out), var(--ds-ease-out);
-}
-
-@starting-style {
-  #settingsMenu:not(.hidden) .settings-content,
-  .modal:not(.hidden) .modal-content {
-    opacity: 0;
-    transform: translate3d(0, 6px, 0) scale(0.985);
-  }
-}
-
-#settingsMenu.hidden .settings-content,
-.modal.hidden .modal-content {
-  opacity: 0;
-  transform: translate3d(0, 4px, 0) scale(0.985);
-  transition-duration: 150ms, 150ms;
-  transition-timing-function: var(--ds-ease-out);
+#settingsMenu:not(.hidden) .settings-content,
+.modal:not(.hidden) .modal-content {
+  opacity: 1;
+  transform: none;
+  animation: dsSettingsSheetIn 220ms var(--ds-ease-glide) both;
 }
 
 /* Dashboard Overlay Enter / Exit */
 #dashboardOverlay {
   opacity: 0;
-  transform: scale(0.968);
-  transition-property: opacity, transform, display;
-  transition-duration: 220ms, 220ms, 220ms;
-  transition-timing-function: var(--ds-ease-out), var(--ds-spring), var(--ds-ease-out);
-  transition-behavior: allow-discrete;
+  transform: none;
+  transition: opacity 200ms var(--ds-ease-out);
 }
 
 #dashboardOverlay.open {
@@ -2661,18 +2642,11 @@ dialog.ds-saves-dialog::backdrop {
   transform: none;
 }
 
-@starting-style {
-  #dashboardOverlay.open {
-    opacity: 0;
-    transform: scale(0.968);
-  }
-}
-
 /* Dashboard View / Sort / Platform Popovers */
 #dashboardViewMode[open] #dashboardViewOptions,
 #dashboardSortMenu[open] #dashboardSortIcons,
 #dashboardPlatformMenu[open] #dashboardPlatformOptions {
-  animation: dsDropdownIn 220ms var(--ds-spring) both;
+  animation: dsDropdownIn 180ms var(--ds-ease-glide) both;
 }
 
 #dashboardViewOptions {
@@ -2686,12 +2660,12 @@ dialog.ds-saves-dialog::backdrop {
 
 /* Staggered Card & Achievement Row Entrance (Viewport-Capped) */
 #dashboardBody .dash-card.ds-card-enter {
-  animation: dsCardPopIn 280ms var(--ds-spring) both;
-  animation-delay: calc(min(var(--ds-i, 0), 17) * 20ms);
+  animation: dsCardPopIn 200ms var(--ds-ease-out) both;
+  animation-delay: calc(min(var(--ds-i, 0), 11) * 14ms);
 }
 
 #mainScroll.ds-game-enter #mainControlsRow {
-  animation: dsModalCardEnter 280ms var(--ds-spring) both;
+  animation: dsModalCardEnter 260ms var(--ds-ease-glide) both;
 }
 
 #mainScroll.ds-game-enter .ms-ach-card {
@@ -2820,8 +2794,8 @@ dialog.ds-saves-dialog::backdrop {
   line-height: 1;
   cursor: pointer;
   transition:
-    color var(--ds-dur-freq) ease,
-    background-color var(--ds-dur-freq) ease;
+    color var(--ds-dur-freq) var(--ds-ease-standard),
+    background-color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 .ds-toast-dismiss:hover {
@@ -2874,8 +2848,8 @@ dialog.ds-saves-dialog::backdrop {
   opacity: 0;
   z-index: 0;
   transition:
-    transform 220ms var(--ds-spring),
-    opacity 180ms ease;
+    transform var(--ds-dur-overlay) var(--ds-spring),
+    opacity var(--ds-dur-ui) var(--ds-ease-standard);
 }
 
 #settingsMenu .settings-tabs > *:not(#dsSidebarActiveIndicator) {
@@ -2967,7 +2941,7 @@ dialog.ds-saves-dialog::backdrop {
   background: color-mix(in oklab, var(--app-text) 8%, transparent);
   border: 1px solid var(--ds-border-hairline);
   pointer-events: none;
-  transition: opacity var(--ds-dur-freq) ease;
+  transition: opacity var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 #settingsMenu .settings-search-wrap:focus-within .ds-search-kbd,
@@ -3005,8 +2979,8 @@ dialog.ds-saves-dialog::backdrop {
   font-weight: 500;
   text-align: left;
   transition:
-    color var(--ds-dur-freq) ease,
-    background-color var(--ds-dur-freq) ease,
+    color var(--ds-dur-freq) var(--ds-ease-standard),
+    background-color var(--ds-dur-freq) var(--ds-ease-standard),
     transform var(--ds-dur-freq) var(--ds-ease-out) !important;
 }
 
@@ -3038,7 +3012,7 @@ dialog.ds-saves-dialog::backdrop {
   color: currentColor;
   opacity: 0.9;
   forced-color-adjust: none;
-  transition: opacity var(--ds-dur-freq) ease, color var(--ds-dur-freq) ease;
+  transition: opacity var(--ds-dur-freq) var(--ds-ease-standard), color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 #settingsMenu .settings-tabs .settings-tab.active .ds-tab-svg,
@@ -3094,7 +3068,7 @@ dialog.ds-saves-dialog::backdrop {
 }
 
 #settingsMenu .settings-pane-title.ds-title-enter {
-  animation: dsTabPanelIn 220ms var(--ds-spring) both;
+  animation: none;
 }
 
 .ds-header-pill {
@@ -3177,7 +3151,7 @@ dialog.ds-saves-dialog::backdrop {
   border: 1px solid color-mix(in oklab, var(--ds-accent) 48%, transparent);
   box-shadow: none !important;
   pointer-events: none;
-  transition: transform 220ms var(--ds-spring);
+  transition: transform var(--ds-dur-overlay) var(--ds-spring);
   z-index: 0;
 }
 
@@ -3201,7 +3175,7 @@ dialog.ds-saves-dialog::backdrop {
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: color var(--ds-dur-freq) ease;
+  transition: color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 /* Reserve bold width so toggling active segment causes zero horizontal layout shift */
@@ -3255,9 +3229,9 @@ dialog.ds-saves-dialog::backdrop {
   font-weight: 500;
   cursor: pointer;
   transition:
-    background-color var(--ds-dur-freq) ease,
-    border-color var(--ds-dur-freq) ease,
-    color var(--ds-dur-freq) ease,
+    background-color var(--ds-dur-freq) var(--ds-ease-standard),
+    border-color var(--ds-dur-freq) var(--ds-ease-standard),
+    color var(--ds-dur-freq) var(--ds-ease-standard),
     transform var(--ds-dur-freq) var(--ds-ease-out);
 }
 
@@ -3342,14 +3316,13 @@ dialog.ds-saves-dialog::backdrop {
   animation: dsModalCardEnter 240ms var(--ds-spring) both;
 }
 
-/* Tab Switch Transition & Staggered Section Cascade */
-#settingsMenu .tab-content.active.ds-tab-animating {
-  animation: dsTabPanelIn 230ms var(--ds-ease-out) both;
+/* Tab Switch Transition */
+#settingsMenu .tab-content.active {
+  animation: none;
 }
 
-#settingsMenu .tab-content.active.ds-tab-animating .settings-section:not(.settings-search-hidden) {
-  animation: dsFadeSlideUp 250ms var(--ds-ease-out) both;
-  animation-delay: calc(var(--ds-stagger, 0) * 28ms);
+#settingsMenu .tab-content.active.ds-tab-animating {
+  animation: dsTabPanelIn 190ms var(--ds-ease-out) both;
 }
 
 /* ---------- 13. Flat Modern Settings Sections, 2-Column Rows & Control Polish ---------- */
@@ -3534,8 +3507,8 @@ dialog.ds-saves-dialog::backdrop {
   border: 1px solid var(--ds-border-hairline);
   background: color-mix(in oklab, var(--app-card-bg) 82%, var(--app-panel-bg));
   transition:
-    border-color var(--ds-dur-freq) ease,
-    background-color var(--ds-dur-freq) ease;
+    border-color var(--ds-dur-freq) var(--ds-ease-standard),
+    background-color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 #settingsMenu details.settings-disclosure:hover {
@@ -3552,14 +3525,21 @@ dialog.ds-saves-dialog::backdrop {
   min-height: 44px;
   box-sizing: border-box;
   border-radius: inherit;
-  border-bottom: 0;
+  border-bottom: 1px solid transparent;
   margin-bottom: 0;
-  transition: background-color var(--ds-dur-freq) ease;
+  transition: background-color var(--ds-dur-freq) var(--ds-ease-standard), border-bottom-color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 #settingsMenu details.settings-disclosure[open] > summary {
-  border-bottom: 1px solid var(--ds-border-hairline);
-  margin-bottom: 8px;
+  border-bottom-color: var(--ds-border-hairline);
+}
+
+#settingsMenu details.settings-disclosure:not(.ds-flat-panel) > :nth-child(2) {
+  margin-top: 8px;
+}
+
+#settingsMenu details.settings-disclosure:not(.ds-flat-panel) > :last-child:not(summary) {
+  margin-bottom: 14px;
 }
 
 #settingsMenu details.settings-disclosure > summary:hover {
@@ -3573,7 +3553,7 @@ dialog.ds-saves-dialog::backdrop {
 }
 
 #settingsMenu details.settings-disclosure > summary::before {
-  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition: transform 220ms var(--ds-ease-standard);
 }
 
 #settingsMenu details.settings-disclosure > :not(summary) {
@@ -3581,7 +3561,7 @@ dialog.ds-saves-dialog::backdrop {
   margin-right: 16px;
 }
 
-#settingsMenu details.settings-disclosure > :last-child:not(summary) {
+#settingsMenu details.ds-flat-panel > :last-child:not(summary) {
   margin-bottom: 14px;
 }
 
@@ -3635,7 +3615,7 @@ dialog.ds-saves-dialog::backdrop {
   padding: 8px 10px;
   margin-bottom: 2px;
   border-radius: var(--app-radius-md, 8px);
-  transition: background-color var(--ds-dur-freq) ease;
+  transition: background-color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 #settingsMenu .checkbox-control:hover,
@@ -3675,8 +3655,8 @@ dialog.ds-saves-dialog::backdrop {
   width: 16px;
   height: 16px;
   transition:
-    transform 200ms cubic-bezier(0.34, 1.45, 0.64, 1),
-    background-color 150ms ease-out;
+    transform 200ms var(--ds-ease-out),
+    background-color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 #settingsMenu .checkbox-control input[type="checkbox"]:active::before {
@@ -3745,7 +3725,7 @@ dialog.ds-saves-dialog::backdrop {
   border-radius: var(--app-radius-md);
   box-shadow: none;
   cursor: pointer;
-  transition: border-color var(--ds-dur-freq) ease, transform var(--ds-dur-freq) ease;
+  transition: border-color var(--ds-dur-freq) var(--ds-ease-standard), transform var(--ds-dur-freq) var(--ds-ease-out);
 }
 #settingsMenu .theme-palette-preset:hover:not(:disabled),
 #settingsMenu .theme-palette-preset:focus-visible {
@@ -3861,10 +3841,16 @@ dialog.ds-saves-dialog::backdrop {
   border: 1px solid var(--ds-border-hairline);
   background: var(--ds-surface-input);
   color: var(--app-text);
+  color-scheme: inherit;
   font-size: 13px;
   transition:
-    border-color var(--ds-dur-freq) ease,
-    background-color var(--ds-dur-freq) ease;
+    border-color var(--ds-dur-freq) var(--ds-ease-standard),
+    background-color var(--ds-dur-freq) var(--ds-ease-standard);
+}
+
+#settingsMenu select option {
+  background-color: var(--app-panel-bg-strong, #18181f);
+  color: var(--app-text);
 }
 
 #settingsMenu select:hover:not(:disabled),
@@ -3916,7 +3902,7 @@ input[type="range"]::-webkit-slider-thumb {
   background: var(--ds-accent);
   border: 2px solid var(--app-bg, #0b0e14);
   box-shadow: var(--ds-shadow-thumb);
-  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform var(--ds-dur-freq) var(--ds-ease-out);
 }
 
 input[type="range"]:hover::-webkit-slider-thumb,
@@ -4125,7 +4111,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 @keyframes dsTabPanelIn {
   from {
     opacity: 0;
-    transform: translate3d(0, 12px, 0);
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
@@ -4136,7 +4122,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 @keyframes dsDropdownIn {
   from {
     opacity: 0;
-    transform: translate3d(0, -8px, 0) scale(0.94);
+    transform: translate3d(0, -4px, 0) scale(0.98);
   }
   to {
     opacity: 1;
@@ -4147,11 +4133,11 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 @keyframes dsCardPopIn {
   from {
     opacity: 0;
-    transform: translate3d(0, 18px, 0) scale(0.95);
+    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -4180,7 +4166,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 @keyframes dsDrawerSlideIn {
   from {
     opacity: 0;
-    transform: translate3d(56px, 0, 0);
+    transform: translate3d(28px, 0, 0);
   }
   to {
     opacity: 1;
@@ -4195,7 +4181,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   }
   to {
     opacity: 0;
-    transform: translate3d(56px, 0, 0);
+    transform: translate3d(28px, 0, 0);
   }
 }
 
@@ -4518,15 +4504,15 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   }
 
   #dashboardContextMenu:not(.hidden) {
-    animation: dsOriginMenuIn 140ms var(--ds-spring) both;
+    animation: dsOriginMenuIn 170ms var(--ds-spring) both;
   }
 
   .checkbox-control input[type="checkbox"],
   #settingsMenu .checkbox-control input[type="checkbox"] {
     transition:
-      transform 140ms var(--ds-spring),
-      background-color var(--ds-dur-freq) ease,
-      border-color var(--ds-dur-freq) ease;
+      transform var(--ds-dur-freq) var(--ds-spring),
+      background-color var(--ds-dur-freq) var(--ds-ease-standard),
+      border-color var(--ds-dur-freq) var(--ds-ease-standard);
   }
 
   .checkbox-control input[type="checkbox"]:active:not(:disabled),
@@ -4539,7 +4525,6 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
     transform: scale(0.92);
   }
 
-  .dash-card .dash-finish.is-finished,
   .dashboard-details-finish.is-finished {
     animation: dsFinishPop 200ms var(--ds-spring) backwards;
   }
@@ -4927,8 +4912,8 @@ dialog.ds-steam-cloud-dialog::backdrop {
   color: var(--ds-text-primary, var(--app-text));
   cursor: pointer;
   transition:
-    background-color var(--ds-transition-fast, 160ms ease),
-    border-color var(--ds-transition-fast, 160ms ease);
+    background-color var(--ds-dur-freq) var(--ds-ease-standard),
+    border-color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 .ds-qs-choice-card.is-primary {
@@ -5057,8 +5042,8 @@ dialog.ds-steam-cloud-dialog::backdrop {
   font-weight: 500;
   cursor: pointer;
   transition:
-    background-color var(--ds-transition-fast, 160ms ease),
-    border-color var(--ds-transition-fast, 160ms ease);
+    background-color var(--ds-dur-freq) var(--ds-ease-standard),
+    border-color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 .ds-qs-preset-chip.is-selected {
@@ -5119,7 +5104,7 @@ dialog.ds-steam-cloud-dialog::backdrop {
   color: var(--ds-text-primary, var(--app-text));
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--ds-transition-fast, 160ms ease);
+  transition: background-color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 .ds-help-item:hover,
@@ -5169,7 +5154,7 @@ dialog.ds-steam-cloud-dialog::backdrop {
   font-weight: 600;
   box-shadow: var(--ds-shadow-md, 0 8px 20px rgba(0, 0, 0, 0.34));
   cursor: pointer;
-  transition: background-color var(--ds-transition-fast, 160ms ease);
+  transition: background-color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 .ds-qs-pill-toggle:hover {
@@ -5232,7 +5217,7 @@ dialog.ds-steam-cloud-dialog::backdrop {
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--ds-transition-fast, 160ms ease);
+  transition: background-color var(--ds-dur-freq) var(--ds-ease-standard);
 }
 
 .ds-qs-check-btn:hover {
@@ -5295,7 +5280,7 @@ dialog.ds-steam-cloud-dialog::backdrop {
   border: 2px solid var(--ds-accent);
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
   pointer-events: none;
-  transition: opacity var(--ds-transition-fast, 180ms ease);
+  transition: opacity var(--ds-dur-ui) var(--ds-ease-standard);
 }
 
 .ds-tour-spotlight.is-centered {
@@ -5352,4 +5337,108 @@ dialog.ds-steam-cloud-dialog::backdrop {
   .ds-tour-spotlight {
     transition: none !important;
   }
+  #settingsMenu details.settings-disclosure:not(.ds-flat-panel)::details-content,
+  .dashboard-home-section::details-content {
+    transition: none !important;
+  }
+}
+
+/* Standalone Top-Level Stats Button & Modal */
+#statsBtn {
+  color: var(--dracula-purple, var(--ds-accent));
+}
+
+#statsBtn:hover {
+  background-color: var(--dracula-comment);
+}
+
+#dashboardStats[role="button"] {
+  cursor: pointer;
+  border-radius: var(--app-radius-md, 8px);
+  padding: 2px 6px;
+  margin: -2px -6px;
+  transition: background-color var(--ds-dur-freq) var(--ds-ease-standard);
+}
+
+#dashboardStats[role="button"]:hover {
+  background: color-mix(in oklab, var(--app-text) 6%, transparent);
+}
+
+#dashboardStats[role="button"]:focus-visible {
+  outline: 2px solid var(--ds-accent);
+  outline-offset: 2px;
+}
+
+#statsModal.stats-modal {
+  position: fixed;
+  top: var(--topbar-height);
+  left: 0;
+  width: 100%;
+  height: calc(100% - var(--topbar-height));
+  background-color: var(--app-backdrop, rgba(0, 0, 0, 0.56));
+  z-index: 10006;
+  justify-content: center;
+  align-items: center;
+  overscroll-behavior: contain;
+}
+
+#statsModal .stats-modal-content {
+  width: min(1040px, 92vw);
+  max-height: min(820px, 86vh);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--app-radius-xl, 16px);
+  border: 1px solid var(--ds-border-hairline);
+  background: var(--app-panel-bg);
+  box-shadow: var(--app-shadow-modal, 0 26px 64px rgba(0, 0, 0, 0.62));
+}
+
+#statsModal .stats-modal-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 24px 14px;
+  border-bottom: 1px solid var(--ds-border-hairline);
+  background: color-mix(in oklab, var(--app-panel-bg) 96%, transparent);
+}
+
+#statsModal .stats-modal-header h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--app-text);
+}
+
+#statsModal .stats-modal-header p {
+  margin: 4px 0 0;
+}
+
+#statsModal .stats-modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 20px 24px 28px;
+  contain: content;
+  overscroll-behavior: contain;
+}
+
+#statsModal .settings-data-tab-inner {
+  padding: 0;
+}
+
+#statsModal .settings-data-status:empty {
+  display: none;
+}
+
+:root[data-theme="aero"] #statsModal :is(
+  .settings-stat-card,
+  .settings-stats-completion,
+  .settings-stats-breakdown,
+  .settings-stats-table-wrap
+) {
+  border-color: rgba(16, 32, 51, 0.16);
 }

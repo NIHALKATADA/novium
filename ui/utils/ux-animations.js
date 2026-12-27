@@ -129,7 +129,6 @@
       "tab-customisation",
       "tab-backupRestore",
       "tab-platformGuide",
-      "tab-stats",
       "tab-logs",
     ];
     const tabIcons = {
@@ -140,7 +139,6 @@
       "tab-customisation": `<path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5Z"/>`,
       "tab-backupRestore": `<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>`,
       "tab-platformGuide": `<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>`,
-      "tab-stats": `<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>`,
       "tab-logs": `<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>`,
     };
     const injectCrispTabSvg = (el, id) => {
@@ -206,46 +204,66 @@
     tabsRail.prepend(activePill);
 
     let indicatorRaf = 0;
-    const syncActiveIndicator = () => {
+    const placeActiveIndicator = (instant = false) => {
+      const activeTab = tabsRail.querySelector(".settings-tab.active");
+      const searching = document
+        .querySelector(".settings-tabs-content")
+        ?.classList.contains("settings-search-active");
+      if (!activeTab || searching || !activeTab.offsetHeight) {
+        activePill.style.opacity = "0";
+        return;
+      }
+      let top = 0;
+      let node = activeTab;
+      let measured = false;
+      while (node && node !== tabsRail) {
+        top += node.offsetTop;
+        node = node.offsetParent;
+        if (node === tabsRail) {
+          measured = true;
+          break;
+        }
+      }
+      if (!measured) {
+        const railRect = tabsRail.getBoundingClientRect();
+        const tabRect = activeTab.getBoundingClientRect();
+        top = Math.round(tabRect.top - railRect.top + tabsRail.scrollTop);
+      }
+      const height = activeTab.offsetHeight || Math.round(activeTab.getBoundingClientRect().height);
+      const snap = instant || activePill.style.opacity === "0" || !activePill.dataset.dsPlaced;
+      if (snap) activePill.style.transition = "none";
+      activePill.style.height = `${height}px`;
+      activePill.style.transform = `translate3d(0, ${Math.round(top)}px, 0)`;
+      activePill.style.opacity = "1";
+      activePill.dataset.dsPlaced = "1";
+      if (snap) {
+        void activePill.offsetHeight;
+        addRaf(() => {
+          activePill.style.transition = "";
+        });
+      }
+    };
+
+    const syncActiveIndicator = (opts = {}) => {
+      const instant = opts?.instant === true;
       if (indicatorRaf) {
         cancelAnimationFrame(indicatorRaf);
         rafIds.delete(indicatorRaf);
+        indicatorRaf = 0;
+      }
+      if (instant) {
+        placeActiveIndicator(true);
+        return;
       }
       indicatorRaf = addRaf(() => {
         indicatorRaf = 0;
-        const activeTab = tabsRail.querySelector(".settings-tab.active");
-        const searching = document
-          .querySelector(".settings-tabs-content")
-          ?.classList.contains("settings-search-active");
-        if (!activeTab || searching || !activeTab.offsetHeight) {
-          activePill.style.opacity = "0";
-          return;
-        }
-        let top = 0;
-        let node = activeTab;
-        let measured = false;
-        while (node && node !== tabsRail) {
-          top += node.offsetTop;
-          node = node.offsetParent;
-          if (node === tabsRail) {
-            measured = true;
-            break;
-          }
-        }
-        if (!measured) {
-          const railRect = tabsRail.getBoundingClientRect();
-          const tabRect = activeTab.getBoundingClientRect();
-          top = Math.round(tabRect.top - railRect.top + tabsRail.scrollTop);
-        }
-        const height = activeTab.offsetHeight || Math.round(activeTab.getBoundingClientRect().height);
-        activePill.style.opacity = "1";
-        activePill.style.height = `${height}px`;
-        activePill.style.transform = `translate3d(0, ${Math.round(top)}px, 0)`;
+        placeActiveIndicator(false);
       });
     };
 
-    const obs = new MutationObserver(syncActiveIndicator);
-    obs.observe(tabsRail, {
+    const tablistEl = tabsRail.querySelector(".ds-sidebar-tablist") || tabsRail;
+    const obs = new MutationObserver(() => syncActiveIndicator());
+    obs.observe(tablistEl, {
       subtree: true,
       attributes: true,
       attributeFilter: ["class"],
@@ -260,13 +278,13 @@
     observers.push(obs);
 
     if (typeof ResizeObserver === "function") {
-      sidebarResizeObserver = new ResizeObserver(syncActiveIndicator);
+      sidebarResizeObserver = new ResizeObserver(() => syncActiveIndicator({ instant: true }));
       sidebarResizeObserver.observe(tabsRail);
     }
 
-    tabsRail.addEventListener("click", () => addTimer(syncActiveIndicator, 0), { signal });
+    tabsRail.addEventListener("click", () => addTimer(() => syncActiveIndicator(), 0), { signal });
     window.__dsSyncSettingsIndicator = syncActiveIndicator;
-    syncActiveIndicator();
+    syncActiveIndicator({ instant: true });
   }
 
   function enhanceSettingsHeader() {
@@ -434,13 +452,22 @@
     let activeId = defaultId;
     const buttons = new Map();
 
-    const syncPill = () => {
+    const syncPill = (opts = {}) => {
       const btn = buttons.get(activeId);
       if (!btn) return;
       const { offsetWidth, offsetLeft } = btn;
       if (!offsetWidth) return;
+      const snap = opts?.instant === true || !pill.dataset.dsPlaced;
+      if (snap) pill.style.transition = "none";
       pill.style.width = `${offsetWidth}px`;
       pill.style.transform = `translate3d(${offsetLeft}px, 0, 0)`;
+      pill.dataset.dsPlaced = "1";
+      if (snap) {
+        void pill.offsetHeight;
+        addRaf(() => {
+          pill.style.transition = "";
+        });
+      }
     };
 
     const activate = (id, animate = true) => {
@@ -451,7 +478,7 @@
         btn.setAttribute("aria-selected", String(isOn));
         btn.tabIndex = isOn ? 0 : -1;
       }
-      addRaf(syncPill);
+      addRaf(() => syncPill({ instant: !animate }));
       onSelect(id, animate);
       window.dispatchEvent(new Event("ds-settings-layout-changed"));
     };
@@ -606,7 +633,7 @@
       if (!isCompactModeEnabled()) return;
       for (const id of flatIds) {
         const d = document.getElementById(id);
-        if (d) d.open = true;
+        if (d && !d.open) d.open = true;
       }
     };
     applyDefaultOpenGeneral();
@@ -888,7 +915,7 @@
           if (!el) continue;
           el.classList.toggle("ds-seg-hidden", !isCurrent);
           if (isCurrent) {
-            el.open = true;
+            if (!el.open) el.open = true;
             if (animate && !prefersReducedMotion()) {
               el.classList.remove("ds-seg-enter");
               clearAnimClass(el, "ds-seg-enter", 450);
@@ -984,7 +1011,7 @@
               (id === "settings-retroAchievementsControls" &&
                 document.getElementById("settings-retroAchievementsStatus")?.dataset.dsConnected === "1");
             if (segId !== "accounts" || id === "settings-steamApiControls" || connected) {
-              el.open = true;
+              if (!el.open) el.open = true;
             }
             if (animate && !prefersReducedMotion()) {
               el.classList.remove("ds-seg-enter");
@@ -1411,19 +1438,8 @@
       if (!panel) return;
       if (!prefersReducedMotion()) {
         panel.classList.remove("ds-tab-animating");
-        // Scope strictly to visible leaf sections for staggered cascade
-        const items = [...panel.querySelectorAll("details.settings-disclosure:not(.settings-search-hidden):not(.ds-seg-hidden)")]
-          .filter((d) => !d.parentElement?.closest("details.settings-disclosure"))
-          .slice(0, 8);
-        items.forEach((el, idx) => el.style.setProperty("--ds-stagger", String(idx)));
-        clearAnimClass(panel, "ds-tab-animating", 500);
+        clearAnimClass(panel, "ds-tab-animating", 220);
         addRaf(() => panel.classList.add("ds-tab-animating"));
-        const titleEl = document.getElementById("settingsPaneTitle");
-        if (titleEl) {
-          titleEl.classList.remove("ds-title-enter");
-          clearAnimClass(titleEl, "ds-title-enter", 400);
-          addRaf(() => titleEl.classList.add("ds-title-enter"));
-        }
       }
       window.__dsSyncSettingsIndicator?.();
     };
@@ -1431,6 +1447,11 @@
     const runOpenDefaults = () => {
       for (const fn of resyncOpenHandlers) fn();
       window.dispatchEvent(new Event("ds-settings-layout-changed"));
+    };
+
+    window.__dsPrepareSettingsOpen = () => {
+      runOpenDefaults();
+      window.__dsSyncRangeTracks?.();
     };
 
     let lastActive = tabsContent.querySelector(":scope > .tab-content.active")?.id || "";
@@ -1454,8 +1475,7 @@
       const modalObs = new MutationObserver(() => {
         const isHidden = settingsMenu.classList.contains("hidden");
         if (wasHidden && !isHidden) {
-          runOpenDefaults();
-          window.__dsSyncSettingsIndicator?.();
+          window.__dsSyncSettingsIndicator?.({ instant: true });
         }
         wasHidden = isHidden;
       });
@@ -1491,7 +1511,7 @@
         ...document.querySelectorAll(
           "#dashboardBody .dash-card:not([hidden]):not(.hidden)",
         ),
-      ].slice(0, 18);
+      ].slice(0, 12);
       cards.forEach((card, i) => {
         card.style.setProperty("--ds-i", String(i));
         card.classList.remove("ds-card-enter");
@@ -1506,7 +1526,7 @@
         staggerTimer = addTimer(() => {
           staggerTimer = 0;
           cards.forEach((card) => card.classList.remove("ds-card-enter"));
-        }, 700);
+        }, 420);
       });
     };
 
@@ -1520,12 +1540,6 @@
       obs.observe(dashboard, { attributes: true, attributeFilter: ["class"] });
       observers.push(obs);
     }
-
-    document.getElementById("dashboardViewOptions")?.addEventListener(
-      "click",
-      () => addTimer(staggerGridCards, 40),
-      { signal },
-    );
 
     const mainScroll = document.getElementById("mainScroll");
     if (mainScroll) {
@@ -1604,37 +1618,8 @@
     document.addEventListener("input", onRangeUpdate, { signal, passive: true });
     document.addEventListener("change", onRangeUpdate, { signal, passive: true });
     resyncOpenHandlers.push(() => syncAllRangeTracks(rangeScope));
+    window.__dsSyncRangeTracks = () => syncAllRangeTracks(rangeScope);
     addTimer(() => syncAllRangeTracks(rangeScope), 120);
-    if (typeof MutationObserver === "function" && rangeRoot) {
-      let rangeSyncRaf = 0;
-      const pendingRanges = new Set();
-      const rObs = new MutationObserver((records) => {
-        let added = false;
-        for (const record of records) {
-          for (const node of record.addedNodes) {
-            if (node.nodeType !== 1) continue;
-            if (node.matches?.('input[type="range"]')) {
-              pendingRanges.add(node);
-              added = true;
-            }
-            for (const input of node.querySelectorAll?.('input[type="range"]') || []) {
-              pendingRanges.add(input);
-              added = true;
-            }
-          }
-        }
-        if (!added || rangeSyncRaf) return;
-        rangeSyncRaf = addRaf(() => {
-          rangeSyncRaf = 0;
-          for (const input of pendingRanges) {
-            if (input.isConnected) syncOne(input);
-          }
-          pendingRanges.clear();
-        });
-      });
-      rObs.observe(rangeRoot, { childList: true, subtree: true });
-      observers.push(rObs);
-    }
   }
 
   function init() {

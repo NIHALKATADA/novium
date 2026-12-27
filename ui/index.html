@@ -34,6 +34,10 @@
         <span id="appTitle" class="titlebar-title">Novium</span>
       </div>
       <div class="titlebar-controls">
+        <button id="statsBtn" type="button" class="titlebar-button" aria-label="Library Stats" title="Library Stats" data-i18n-aria-label="settings.stats.title" data-i18n-title="settings.stats.title" aria-haspopup="dialog" aria-expanded="false">
+          <i class="fas fa-chart-bar" aria-hidden="true"></i>
+          <span class="titlebar-fallback" aria-hidden="true">📊</span>
+        </button>
         <button id="helpCenterBtn" type="button" class="titlebar-button" aria-label="Help &amp; Quick Start" title="Help &amp; Quick Start" aria-haspopup="menu" aria-expanded="false">
           <i class="fas fa-question-circle" aria-hidden="true"></i>
           <span class="titlebar-fallback" aria-hidden="true">?</span>
@@ -192,17 +196,6 @@
             aria-controls="platformGuideTab"
           >
             Documentation
-          </button>
-          <button type="button"
-            id="tab-stats"
-            class="settings-tab"
-            data-tab="stats"
-            data-i18n="settings.stats.tab"
-            role="tab"
-            aria-selected="false"
-            aria-controls="statsTab"
-          >
-            Stats
           </button>
           <button type="button"
             id="tab-logs"
@@ -4918,191 +4911,6 @@
             </div>
           </div>
           <div
-            id="statsTab"
-            class="tab-content settings-data-tab"
-            role="tabpanel"
-            aria-labelledby="tab-stats"
-            hidden
-          >
-            <div class="settings-data-tab-inner settings-stats-layout">
-              <div class="settings-data-tab-header">
-                <div>
-                  <h4 data-i18n="settings.stats.title">Library Stats</h4>
-                  <p
-                    class="hint settings-data-tab-description"
-                    data-i18n="settings.stats.description"
-                  >
-                    An overview calculated from your configs and achievement
-                    summary.
-                  </p>
-                </div>
-              </div>
-              <div
-                id="settingsStatsStatus"
-                class="settings-data-status"
-                role="status"
-                aria-live="polite"
-              ></div>
-              <div class="settings-stats-grid">
-                <article class="settings-stat-card">
-                  <span data-i18n="settings.stats.totalConfigs"
-                    >Total Configs</span
-                  >
-                  <strong id="settingsStatsTotalConfigs">0</strong>
-                </article>
-                <article class="settings-stat-card">
-                  <span data-i18n="settings.stats.activeGames"
-                    >Active Games</span
-                  >
-                  <strong id="settingsStatsActiveGames">0</strong>
-                </article>
-                <article class="settings-stat-card">
-                  <span data-i18n="settings.stats.ignoredGames"
-                    >Ignored Games</span
-                  >
-                  <strong id="settingsStatsIgnoredGames">0</strong>
-                </article>
-                <article class="settings-stat-card">
-                  <span data-i18n="settings.stats.perfectGames"
-                    >Perfect Games</span
-                  >
-                  <strong id="settingsStatsPerfectGames">0</strong>
-                </article>
-                <article class="settings-stat-card">
-                  <span data-i18n="settings.stats.notStartedGames"
-                    >Not Started Games</span
-                  >
-                  <strong id="settingsStatsNotStartedGames">0</strong>
-                </article>
-                <article class="settings-stat-card">
-                  <span data-i18n="settings.stats.inProgressGames"
-                    >Games in Progress</span
-                  >
-                  <strong id="settingsStatsInProgressGames">0</strong>
-                </article>
-                <article class="settings-stat-card">
-                  <span data-i18n="settings.stats.totalAchievements"
-                    >Total Achievements</span
-                  >
-                  <strong id="settingsStatsTotalAchievements">0</strong>
-                </article>
-                <article class="settings-stat-card">
-                  <span data-i18n="settings.stats.unlockedAchievements"
-                    >Unlocked Achievements</span
-                  >
-                  <strong id="settingsStatsUnlockedAchievements">0</strong>
-                </article>
-                <article class="settings-stat-card">
-                  <span data-i18n="settings.stats.lockedAchievements"
-                    >Locked Achievements</span
-                  >
-                  <strong id="settingsStatsLockedAchievements">0</strong>
-                </article>
-                <article class="settings-stat-card">
-                  <span data-i18n="settings.stats.activePlatforms"
-                    >Active Platforms</span
-                  >
-                  <strong id="settingsStatsActivePlatforms">0</strong>
-                </article>
-              </div>
-              <section class="settings-stats-completion">
-                <div class="settings-stats-completion-header">
-                  <span data-i18n="settings.stats.completionRate"
-                    >Overall Completion</span
-                  >
-                  <strong id="settingsStatsCompletionValue">0%</strong>
-                </div>
-                <div
-                  id="settingsStatsCompletionTrack"
-                  class="settings-stats-progress-track"
-                  role="progressbar"
-                  aria-valuemin="0"
-                  aria-valuemax="100"
-                  aria-valuenow="0"
-                >
-                  <div
-                    id="settingsStatsCompletionBar"
-                    class="settings-stats-progress-bar"
-                  ></div>
-                </div>
-              </section>
-              <p
-                id="settingsStatsCoverage"
-                class="hint settings-stats-coverage"
-              ></p>
-              <section class="settings-stats-breakdown">
-                <h5 data-i18n="settings.stats.platformBreakdown">
-                  Platform Breakdown
-                </h5>
-                <div class="settings-stats-table-wrap">
-                  <table class="settings-stats-table">
-                    <thead>
-                      <tr>
-                        <th scope="col" data-i18n="settings.stats.platform">
-                          Platform
-                        </th>
-                        <th scope="col" data-i18n="settings.stats.games">
-                          Games
-                        </th>
-                        <th scope="col" data-i18n="settings.stats.ignoredGames">
-                          Ignored Games
-                        </th>
-                        <th scope="col" data-i18n="settings.stats.perfectGames">
-                          Perfect Games
-                        </th>
-                        <th
-                          scope="col"
-                          data-i18n="settings.stats.notStartedGames"
-                        >
-                          Not Started Games
-                        </th>
-                        <th
-                          scope="col"
-                          data-i18n="settings.stats.inProgressGames"
-                        >
-                          Games in Progress
-                        </th>
-                        <th
-                          scope="col"
-                          data-i18n="settings.stats.totalAchievements"
-                        >
-                          Total Achievements
-                        </th>
-                        <th
-                          scope="col"
-                          data-i18n="settings.stats.unlockedAchievements"
-                        >
-                          Unlocked Achievements
-                        </th>
-                        <th
-                          scope="col"
-                          data-i18n="settings.stats.lockedAchievements"
-                        >
-                          Locked Achievements
-                        </th>
-                        <th
-                          scope="col"
-                          data-i18n="settings.stats.completionRate"
-                        >
-                          Overall Completion
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody id="settingsStatsPlatformRows"></tbody>
-                  </table>
-                </div>
-                <p
-                  id="settingsStatsPlatformEmpty"
-                  class="hint settings-stats-platform-empty"
-                  data-i18n="settings.stats.noPlatformData"
-                  hidden
-                >
-                  No platform statistics are available.
-                </p>
-              </section>
-            </div>
-          </div>
-          <div
             id="logsTab"
             class="tab-content settings-data-tab"
             role="tabpanel"
@@ -5195,6 +5003,145 @@
               </p>
             </div>
           </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Standalone Top-Level Library Stats Modal -->
+    <div id="statsModal" class="modal stats-modal hidden">
+      <div
+        class="modal-content stats-modal-content"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="statsModalTitle"
+        tabindex="-1"
+      >
+        <header class="stats-modal-header">
+          <div>
+            <h3 id="statsModalTitle" data-i18n="settings.stats.title">Library Stats</h3>
+            <p
+              class="hint settings-data-tab-description"
+              data-i18n="settings.stats.description"
+            >
+              An overview calculated from your configs and achievement summary.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="settings-close-button"
+            id="closeStatsBtn"
+            aria-label="Close"
+            data-i18n-aria-label="title.closeDashboard"
+            title="Close"
+            data-i18n-title="title.closeDashboard"
+          >
+            &times;
+          </button>
+        </header>
+        <div class="stats-modal-body">
+          <div class="settings-data-tab-inner settings-stats-layout">
+            <div
+              id="settingsStatsStatus"
+              class="settings-data-status"
+              role="status"
+              aria-live="polite"
+            ></div>
+            <div class="settings-stats-grid">
+              <article class="settings-stat-card">
+                <span data-i18n="settings.stats.totalConfigs">Total Configs</span>
+                <strong id="settingsStatsTotalConfigs">0</strong>
+              </article>
+              <article class="settings-stat-card">
+                <span data-i18n="settings.stats.activeGames">Active Games</span>
+                <strong id="settingsStatsActiveGames">0</strong>
+              </article>
+              <article class="settings-stat-card">
+                <span data-i18n="settings.stats.ignoredGames">Ignored Games</span>
+                <strong id="settingsStatsIgnoredGames">0</strong>
+              </article>
+              <article class="settings-stat-card">
+                <span data-i18n="settings.stats.perfectGames">Perfect Games</span>
+                <strong id="settingsStatsPerfectGames">0</strong>
+              </article>
+              <article class="settings-stat-card">
+                <span data-i18n="settings.stats.notStartedGames">Not Started Games</span>
+                <strong id="settingsStatsNotStartedGames">0</strong>
+              </article>
+              <article class="settings-stat-card">
+                <span data-i18n="settings.stats.inProgressGames">Games in Progress</span>
+                <strong id="settingsStatsInProgressGames">0</strong>
+              </article>
+              <article class="settings-stat-card">
+                <span data-i18n="settings.stats.totalAchievements">Total Achievements</span>
+                <strong id="settingsStatsTotalAchievements">0</strong>
+              </article>
+              <article class="settings-stat-card">
+                <span data-i18n="settings.stats.unlockedAchievements">Unlocked Achievements</span>
+                <strong id="settingsStatsUnlockedAchievements">0</strong>
+              </article>
+              <article class="settings-stat-card">
+                <span data-i18n="settings.stats.lockedAchievements">Locked Achievements</span>
+                <strong id="settingsStatsLockedAchievements">0</strong>
+              </article>
+              <article class="settings-stat-card">
+                <span data-i18n="settings.stats.activePlatforms">Active Platforms</span>
+                <strong id="settingsStatsActivePlatforms">0</strong>
+              </article>
+            </div>
+            <section class="settings-stats-completion">
+              <div class="settings-stats-completion-header">
+                <span data-i18n="settings.stats.completionRate">Overall Completion</span>
+                <strong id="settingsStatsCompletionValue">0%</strong>
+              </div>
+              <div
+                id="settingsStatsCompletionTrack"
+                class="settings-stats-progress-track"
+                role="progressbar"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="0"
+              >
+                <div
+                  id="settingsStatsCompletionBar"
+                  class="settings-stats-progress-bar"
+                ></div>
+              </div>
+            </section>
+            <p
+              id="settingsStatsCoverage"
+              class="hint settings-stats-coverage"
+            ></p>
+            <section class="settings-stats-breakdown">
+              <h5 data-i18n="settings.stats.platformBreakdown">Platform Breakdown</h5>
+              <div class="settings-stats-table-wrap">
+                <table class="settings-stats-table">
+                  <thead>
+                    <tr>
+                      <th scope="col" data-i18n="settings.stats.platform">Platform</th>
+                      <th scope="col" data-i18n="settings.stats.games">Games</th>
+                      <th scope="col" data-i18n="settings.stats.ignoredGames">Ignored Games</th>
+                      <th scope="col" data-i18n="settings.stats.perfectGames">Perfect Games</th>
+                      <th scope="col" data-i18n="settings.stats.notStartedGames">Not Started Games</th>
+                      <th scope="col" data-i18n="settings.stats.inProgressGames">Games in Progress</th>
+                      <th scope="col" data-i18n="settings.stats.totalAchievements">Total Achievements</th>
+                      <th scope="col" data-i18n="settings.stats.unlockedAchievements">Unlocked Achievements</th>
+                      <th scope="col" data-i18n="settings.stats.lockedAchievements">Locked Achievements</th>
+                      <th scope="col" data-i18n="settings.stats.completionRate">Overall Completion</th>
+                    </tr>
+                  </thead>
+                  <tbody id="settingsStatsPlatformRows"></tbody>
+                </table>
+              </div>
+              <p
+                id="settingsStatsPlatformEmpty"
+                class="hint settings-stats-platform-empty"
+                data-i18n="settings.stats.noPlatformData"
+                hidden
+              >
+                No platform statistics are available.
+              </p>
+            </section>
           </div>
         </div>
       </div>
@@ -6067,7 +6014,7 @@
         data-i18n-aria-label="appTitle"
       >
         <div id="dashboardHeader">
-          <div id="dashboardStats" aria-live="polite">
+          <div id="dashboardStats" role="button" tabindex="0" title="View Library Stats" aria-label="View Library Stats" aria-live="polite">
             <span class="dashboard-stat">
               <span class="dashboard-stat-icon" aria-hidden="true">
                 <i class="fa-solid fa-gamepad fa-icon"></i>

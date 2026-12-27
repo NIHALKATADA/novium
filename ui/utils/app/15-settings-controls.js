@@ -26,7 +26,7 @@
       // Tab switching
       document.querySelectorAll(".settings-tab").forEach((tab) => {
         tab.addEventListener("click", () => {
-          clearSettingsSearch();
+          clearSettingsSearch({ skipTitleReset: true });
           // Remove active class from all tabs
           document.querySelectorAll(".settings-tab").forEach((t) => {
             t.classList.remove("active");
@@ -51,7 +51,6 @@
           }
           if (tabId === "platformGuide") ensureShortcutsTabContent();
           if (tabId !== "logs") deactivateSettingsLogs();
-          if (tabId !== "stats") deactivateSettingsStats();
           const tabContent = document.getElementById(tabId + "Tab");
           if (tabContent) {
             tabContent.classList.add("active");
@@ -70,8 +69,6 @@
             }, 0);
           } else if (tabId === "logs") {
             void activateSettingsLogs();
-          } else if (tabId === "stats") {
-            activateSettingsStats();
           } else if (tabId === "backupRestore") {
             void refreshSaveBackupSettingsPanel();
           }
@@ -693,6 +690,16 @@
           globalAchievementLanguageSelect.value =
             getGlobalAchievementLanguage();
         }
+        const syncSelectHtmlIfChanged = (target, sourceHtml) => {
+          if (!target) return false;
+          if (target.dataset.dsSyncedHtml === sourceHtml && target.options.length > 0) {
+            return false;
+          }
+          target.innerHTML = sourceHtml;
+          target.dataset.dsSyncedHtml = sourceHtml;
+          return true;
+        };
+
         // Copy preset options
         const mainPresetDropdown = document.getElementById("presetDropdown");
         const settingsPresetDropdown = document.getElementById(
@@ -710,17 +717,18 @@
                 (opt) => opt.value.toLowerCase() === targetLower,
               );
             if (!match) return false;
-            select.value = match.value;
+            if (select.value !== match.value) select.value = match.value;
             return true;
           };
-          settingsPresetDropdown.innerHTML = mainPresetDropdown.innerHTML;
+          const mainPresetHtml = mainPresetDropdown.innerHTML;
+          syncSelectHtmlIfChanged(settingsPresetDropdown, mainPresetHtml);
           const selectedPreset = prefs.preset || mainPresetDropdown.value;
           selectMatchingOption(settingsPresetDropdown, selectedPreset);
           const rarePresetDropdown = document.getElementById(
             "settings-rarePresetDropdown",
           );
           if (rarePresetDropdown) {
-            rarePresetDropdown.innerHTML = mainPresetDropdown.innerHTML;
+            syncSelectHtmlIfChanged(rarePresetDropdown, mainPresetHtml);
             if (
               !selectMatchingOption(
                 rarePresetDropdown,
@@ -734,7 +742,7 @@
             "settings-platinumPresetDropdown",
           );
           if (platinumPresetDropdown) {
-            platinumPresetDropdown.innerHTML = mainPresetDropdown.innerHTML;
+            syncSelectHtmlIfChanged(platinumPresetDropdown, mainPresetHtml);
             if (
               !selectMatchingOption(
                 platinumPresetDropdown,
@@ -747,7 +755,7 @@
           for (const setting of EMULATOR_NOTIFICATION_SETTINGS) {
             const presetDropdown = document.getElementById(setting.presetId);
             if (!presetDropdown) continue;
-            presetDropdown.innerHTML = mainPresetDropdown.innerHTML;
+            syncSelectHtmlIfChanged(presetDropdown, mainPresetHtml);
             if (
               !selectMatchingOption(
                 presetDropdown,
@@ -769,13 +777,15 @@
         );
 
         if (mainSoundSelect && settingsSoundSelect) {
-          settingsSoundSelect.innerHTML = mainSoundSelect.innerHTML;
+          const mainSoundHtml = mainSoundSelect.innerHTML;
+          syncSelectHtmlIfChanged(settingsSoundSelect, mainSoundHtml);
           const selectedSound = prefs.sound || mainSoundSelect.value;
           if (
             selectedSound &&
             Array.from(settingsSoundSelect.options).some(
               (option) => option.value === selectedSound,
-            )
+            ) &&
+            settingsSoundSelect.value !== selectedSound
           ) {
             settingsSoundSelect.value = selectedSound;
           }
@@ -783,26 +793,35 @@
             "settings-rareSoundSelect",
           );
           if (rareSoundSelect) {
-            rareSoundSelect.innerHTML = mainSoundSelect.innerHTML;
-            rareSoundSelect.value =
+            syncSelectHtmlIfChanged(rareSoundSelect, mainSoundHtml);
+            const nextRareSound =
               prefs.rareSound || rareSoundSelect.value || "mute";
+            if (rareSoundSelect.value !== nextRareSound) {
+              rareSoundSelect.value = nextRareSound;
+            }
           }
           const platinumSoundSelect = document.getElementById(
             "settings-platinumSoundSelect",
           );
           if (platinumSoundSelect) {
-            platinumSoundSelect.innerHTML = mainSoundSelect.innerHTML;
-            platinumSoundSelect.value =
+            syncSelectHtmlIfChanged(platinumSoundSelect, mainSoundHtml);
+            const nextPlatSound =
               prefs.platinumSound || platinumSoundSelect.value || "mute";
+            if (platinumSoundSelect.value !== nextPlatSound) {
+              platinumSoundSelect.value = nextPlatSound;
+            }
           }
           for (const setting of EMULATOR_NOTIFICATION_SETTINGS) {
             const soundSelect = document.getElementById(setting.soundId);
             if (!soundSelect) continue;
-            soundSelect.innerHTML = mainSoundSelect.innerHTML;
-            soundSelect.value =
+            syncSelectHtmlIfChanged(soundSelect, mainSoundHtml);
+            const nextEmuSound =
               prefs[getEmulatorPrefKey(setting, "Sound")] ||
               soundSelect.value ||
               "mute";
+            if (soundSelect.value !== nextEmuSound) {
+              soundSelect.value = nextEmuSound;
+            }
           }
         }
         if (options.skipSanPresetLoad !== true) {

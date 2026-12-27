@@ -1,9 +1,14 @@
 use std::path::{Component, Path, PathBuf, Prefix};
 
 use percent_encoding::percent_decode_str;
-use tauri::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use sha1::{Digest, Sha1};
+use tauri::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
 use tauri::http::{Method, Request, Response, StatusCode};
 use url::Url;
+
+const MEDIA_CACHE_CONTROL: &str = "private, max-age=3600";
+
+const RESIZABLE_IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
 
 const ALLOWED_MEDIA_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "avif", "ico", "ttf", "otf", "woff", "woff2",
@@ -189,7 +194,127 @@ fn error_response(status: StatusCode, message: &'static str) -> Response<Vec<u8>
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
-pub fn build_media_response(path: &Path) -> Response<Vec<u8>> {
+fn snap_thumb_width(raw_w: u32) -> Option<u32> {
+    if raw_w == 0 || raw_w > 1280 {
+        None
+    } else if raw_w <= 256 {
+        Some(256)
+    } else if raw_w <= 400 {
+        Some(400)
+    } else if raw_w <= 640 {
+        Some(640)
+    } else {
+        Some(1280)
+    }
+}
+
+fn parse_requested_thumb_width(uri_str: &str) -> Option<u32> {
+    let url = Url::parse(uri_str).ok()?;
+    for (k, v) in url.query_pairs() {
+        if k == "w" {
+            if let Ok(parsed) = v.trim().parse::<u32>() {
+                return snap_thumb_width(parsed);
+            }
+            return None;
+        }
+    }
+    None
+}
+
+fn is_resizable_image_extension(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    let lower = ext.to_ascii_lowercase();
+    RESIZABLE_IMAGE_EXTENSIONS.contains(&lower.as_str())
+}
+
+fn compute_thumb_cache_stem(canonical: &Path, mtime_secs: u64, file_len: u64, target_w: u32) -> String {
+    let mut hasher = Sha1::new();
+    hasher.update(canonical.to_string_lossy().as_bytes());
+    hasher.update(b"|");
+    hasher.update(mtime_secs.to_string().as_bytes());
+    hasher.update(b"|");
+    hasher.update(file_len.to_string().as_bytes());
+    hasher.update(b"|");
+    hasher.update(target_w.to_string().as_bytes());
+    let digest = hasher.finalize();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn build_resized_media_bytes(
+    canonical: &Path,
+    thumbs_dir: &Path,
+    target_w: u32,
+) -> Option<(Vec<u8>, &'static str)> {
+    let meta = std::fs::metadata(canonical).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let mtime_secs = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let stem = compute_thumb_cache_stem(canonical, mtime_secs, meta.len(), target_w);
+    let jpg_path = thumbs_dir.join(format!("{stem}.jpg"));
+    if let Ok(cached) = std::fs::read(&jpg_path) {
+        if !cached.is_empty() {
+            return Some((cached, "image/jpeg"));
+        }
+    }
+    let png_path = thumbs_dir.join(format!("{stem}.png"));
+    if let Ok(cached) = std::fs::read(&png_path) {
+        if !cached.is_empty() {
+            return Some((cached, "image/png"));
+        }
+    }
+
+    let img = image::open(canonical).ok()?;
+    if img.width() <= target_w {
+        return None;
+    }
+    let resized = img.resize(target_w, u32::MAX, image::imageops::FilterType::Triangle);
+    let has_alpha = resized.color().has_alpha();
+    let (ext, mime) = if has_alpha {
+        ("png", "image/png")
+    } else {
+        ("jpg", "image/jpeg")
+    };
+    let mut encoded: Vec<u8> = Vec::new();
+    if has_alpha {
+        resized
+            .write_to(&mut std::io::Cursor::new(&mut encoded), image::ImageFormat::Png)
+            .ok()?;
+    } else {
+        let rgb = resized.to_rgb8();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 85);
+        encoder.encode_image(&rgb).ok()?;
+    }
+    if encoded.is_empty() {
+        return None;
+    }
+
+    if std::fs::create_dir_all(thumbs_dir).is_ok() {
+        let final_path = thumbs_dir.join(format!("{stem}.{ext}"));
+        let tmp_path = thumbs_dir.join(format!("{stem}.{ext}.{}.tmp", std::process::id()));
+        if std::fs::write(&tmp_path, &encoded).is_ok() {
+            if std::fs::rename(&tmp_path, &final_path).is_err() {
+                let _ = std::fs::remove_file(&tmp_path);
+            }
+        }
+    }
+
+    Some((encoded, mime))
+}
+
+fn build_media_response_inner(
+    path: &Path,
+    head_only: bool,
+    thumb_width: Option<u32>,
+    thumbs_dir: Option<&Path>,
+) -> Response<Vec<u8>> {
     if has_disallowed_path_components(path) || !is_allowed_media_extension(path) {
         return error_response(StatusCode::FORBIDDEN, "Forbidden");
     }
@@ -215,6 +340,49 @@ pub fn build_media_response(path: &Path) -> Response<Vec<u8>> {
         return error_response(StatusCode::FORBIDDEN, "Forbidden");
     }
 
+    if head_only {
+        let meta = match std::fs::metadata(&canonical) {
+            Ok(m) => m,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return error_response(StatusCode::NOT_FOUND, "Not Found");
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                return error_response(StatusCode::FORBIDDEN, "Forbidden");
+            }
+            Err(_) => {
+                return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to stat media");
+            }
+        };
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(CONTENT_TYPE, mime_for_path(&canonical))
+            .header(CONTENT_LENGTH, meta.len().to_string())
+            .header(CACHE_CONTROL, MEDIA_CACHE_CONTROL)
+            .body(Vec::new())
+            .unwrap_or_else(|_| {
+                error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to build response")
+            });
+    }
+
+    if let (Some(target_w), Some(cache_dir)) = (thumb_width, thumbs_dir) {
+        if is_resizable_image_extension(&canonical) {
+            if let Some((resized_bytes, mime)) =
+                build_resized_media_bytes(&canonical, cache_dir, target_w)
+            {
+                let len_str = resized_bytes.len().to_string();
+                return Response::builder()
+                    .status(StatusCode::OK)
+                    .header(CONTENT_TYPE, mime)
+                    .header(CONTENT_LENGTH, len_str)
+                    .header(CACHE_CONTROL, MEDIA_CACHE_CONTROL)
+                    .body(resized_bytes)
+                    .unwrap_or_else(|_| {
+                        error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to build response")
+                    });
+            }
+        }
+    }
+
     let bytes = match std::fs::read(&canonical) {
         Ok(data) => data,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -228,17 +396,27 @@ pub fn build_media_response(path: &Path) -> Response<Vec<u8>> {
         }
     };
 
+    let len_str = bytes.len().to_string();
     Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, mime_for_path(&canonical))
-        .header(CACHE_CONTROL, "private, max-age=60")
+        .header(CONTENT_LENGTH, len_str)
+        .header(CACHE_CONTROL, MEDIA_CACHE_CONTROL)
         .body(bytes)
         .unwrap_or_else(|_| {
             error_response(StatusCode::INTERNAL_SERVER_ERROR, "Failed to build response")
         })
 }
 
-pub fn handle_achmedia_uri(uri_str: &str) -> Response<Vec<u8>> {
+pub fn build_media_response(path: &Path) -> Response<Vec<u8>> {
+    build_media_response_inner(path, false, None, None)
+}
+
+fn handle_achmedia_uri_inner(
+    uri_str: &str,
+    head_only: bool,
+    thumbs_dir: Option<&Path>,
+) -> Response<Vec<u8>> {
     let path = match decode_media_path_checked(uri_str) {
         Ok(p) => p,
         Err(DecodeError::InvalidUri) => {
@@ -253,19 +431,32 @@ pub fn handle_achmedia_uri(uri_str: &str) -> Response<Vec<u8>> {
         return error_response(StatusCode::FORBIDDEN, "Forbidden");
     }
 
-    build_media_response(&path)
+    let thumb_width = if head_only {
+        None
+    } else {
+        parse_requested_thumb_width(uri_str)
+    };
+    build_media_response_inner(&path, head_only, thumb_width, thumbs_dir)
+}
+
+pub fn handle_achmedia_uri(uri_str: &str) -> Response<Vec<u8>> {
+    handle_achmedia_uri_inner(uri_str, false, None)
+}
+
+pub fn handle_achmedia_request_with_cache(
+    request: &Request<Vec<u8>>,
+    thumbs_dir: Option<&Path>,
+) -> Response<Vec<u8>> {
+    let uri = request.uri().to_string();
+    match *request.method() {
+        Method::GET => handle_achmedia_uri_inner(&uri, false, thumbs_dir),
+        Method::HEAD => handle_achmedia_uri_inner(&uri, true, None),
+        _ => error_response(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed"),
+    }
 }
 
 pub fn handle_achmedia_request(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-    match *request.method() {
-        Method::GET => handle_achmedia_uri(&request.uri().to_string()),
-        Method::HEAD => {
-            let response = handle_achmedia_uri(&request.uri().to_string());
-            let (parts, _body) = response.into_parts();
-            Response::from_parts(parts, Vec::new())
-        }
-        _ => error_response(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed"),
-    }
+    handle_achmedia_request_with_cache(request, None)
 }
 
 #[cfg(test)]
@@ -442,7 +633,7 @@ mod tests {
                 .headers()
                 .get("cache-control")
                 .and_then(|v| v.to_str().ok()),
-            Some("private, max-age=60")
+            Some("private, max-age=3600")
         );
         assert_eq!(direct.body(), &png_bytes);
 
@@ -470,7 +661,7 @@ mod tests {
                 .headers()
                 .get("cache-control")
                 .and_then(|v| v.to_str().ok()),
-            Some("private, max-age=60")
+            Some("private, max-age=3600")
         );
         assert_eq!(via_uri.body(), &png_bytes);
     }
@@ -494,5 +685,91 @@ mod tests {
             .expect("request");
         let post_resp = handle_achmedia_request(&post_req);
         assert_eq!(post_resp.status().as_u16(), 405);
+    }
+
+    #[test]
+    fn test_head_returns_empty_body_and_content_headers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let img_path = dir.path().join("head_test.png");
+        let payload = vec![1u8, 2, 3, 4, 5, 6, 7, 8];
+        std::fs::write(&img_path, &payload).expect("write temp file");
+        let normalized = img_path.to_string_lossy().replace('\\', "/");
+        let encoded: String = normalized
+            .split('/')
+            .map(|seg| {
+                percent_encoding::utf8_percent_encode(seg, percent_encoding::NON_ALPHANUMERIC)
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("%2F");
+        let req = Request::builder()
+            .method(Method::HEAD)
+            .uri(format!("http://achmedia.localhost/{encoded}"))
+            .body(Vec::new())
+            .expect("request");
+        let resp = handle_achmedia_request(&req);
+        assert_eq!(resp.status().as_u16(), 200);
+        assert!(resp.body().is_empty());
+        assert_eq!(
+            resp.headers().get("content-type").and_then(|v| v.to_str().ok()),
+            Some("image/png")
+        );
+        assert_eq!(
+            resp.headers().get("content-length").and_then(|v| v.to_str().ok()),
+            Some("8")
+        );
+    }
+
+    #[test]
+    fn test_thumb_downscale_caches_and_preserves_traversal_guard() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let thumbs_dir = dir.path().join("thumbs");
+        let src_path = dir.path().join("tall_cover.png");
+        let img = image::RgbImage::from_fn(1200, 1600, |x, y| {
+            image::Rgb([(x % 256) as u8, (y % 256) as u8, 128])
+        });
+        img.save(&src_path).expect("save 1200x1600 png");
+
+        let normalized = src_path.to_string_lossy().replace('\\', "/");
+        let encoded: String = normalized
+            .split('/')
+            .map(|seg| {
+                percent_encoding::utf8_percent_encode(seg, percent_encoding::NON_ALPHANUMERIC)
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("%2F");
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(format!("http://achmedia.localhost/{encoded}?w=400"))
+            .body(Vec::new())
+            .expect("request");
+
+        let first = handle_achmedia_request_with_cache(&req, Some(&thumbs_dir));
+        assert_eq!(first.status().as_u16(), 200);
+        assert_eq!(
+            first.headers().get("content-type").and_then(|v| v.to_str().ok()),
+            Some("image/jpeg")
+        );
+        let decoded = image::load_from_memory(first.body()).expect("decode thumb");
+        assert_eq!(decoded.width(), 400);
+
+        let cached_files: Vec<_> = std::fs::read_dir(&thumbs_dir)
+            .expect("read thumbs dir")
+            .filter_map(|e| e.ok())
+            .collect();
+        assert_eq!(cached_files.len(), 1);
+
+        let second = handle_achmedia_request_with_cache(&req, Some(&thumbs_dir));
+        assert_eq!(second.status().as_u16(), 200);
+        assert_eq!(second.body(), first.body());
+
+        let trav_req = Request::builder()
+            .method(Method::GET)
+            .uri("http://achmedia.localhost/C%3A%2Ffoo%2F..%2Fbar.png?w=400")
+            .body(Vec::new())
+            .expect("trav request");
+        let trav_resp = handle_achmedia_request_with_cache(&trav_req, Some(&thumbs_dir));
+        assert_eq!(trav_resp.status().as_u16(), 403);
     }
 }

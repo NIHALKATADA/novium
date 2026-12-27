@@ -114,7 +114,7 @@
       (root && root.document && typeof root.document === "object"
         ? root.document
         : null);
-    const disabled = value !== false;
+    const disabled = value === true;
     if (targetDocument?.documentElement) {
       targetDocument.documentElement.dataset.hardwareAcceleration = disabled
         ? "off"

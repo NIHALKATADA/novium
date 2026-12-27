@@ -305,12 +305,21 @@
         if (!listEl) return;
         const items = getSchemaLanguageCatalogFromLanguageSelect();
         if (!items.length) {
-          listEl.innerHTML = "";
+          if (listEl.children.length) listEl.innerHTML = "";
+          delete listEl.dataset.dsCatalogSig;
           return;
         }
         const selectedSet = new Set(
           getSchemaLanguageSelectionFromPrefs(prefs, items),
         );
+        const catalogSig = items.map((entry) => `${entry.value}:${entry.label}`).join("\u001f");
+        if (listEl.dataset.dsCatalogSig === catalogSig && listEl.children.length === items.length) {
+          for (const cb of listEl.querySelectorAll('input[type="checkbox"][data-schema-lang]')) {
+            const shouldCheck = selectedSet.has(cb.value);
+            if (cb.checked !== shouldCheck) cb.checked = shouldCheck;
+          }
+          return;
+        }
         const frag = document.createDocumentFragment();
         for (const entry of items) {
           const row = document.createElement("label");
@@ -333,6 +342,7 @@
           frag.appendChild(row);
         }
         listEl.replaceChildren(frag);
+        listEl.dataset.dsCatalogSig = catalogSig;
       }
 
       async function saveSchemaLanguageSelectionFromUi() {
@@ -446,7 +456,8 @@
       async function loadAppVersionLabel() {
         try {
           const version = await window.api?.getAppVersion?.();
-          cachedAppVersion = typeof version === "string" ? version.trim() : "";
+          const raw = typeof version === "string" ? version.trim() : "";
+          cachedAppVersion = raw.replace(/^(\d+\.\d+)\.0$/, "$1");
         } catch {
           cachedAppVersion = "";
         }
