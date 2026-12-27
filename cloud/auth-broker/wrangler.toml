@@ -1,0 +1,13 @@
+name = "novium-auth-broker"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Required secrets (set via `wrangler secret put <NAME>`):
+#   GOOGLE_CLIENT_ID      - Web application OAuth client ID in the shared Novium GCP project
+#   GOOGLE_CLIENT_SECRET  - Web application OAuth client secret
+#   BROKER_SIGNING_KEY    - 32-byte random secret encoded as base64url (used for AES-256-GCM state/tickets)
+#
+# Optional KV binding for cross-isolate strict single-use exchange tickets:
+# [[kv_namespaces]]
+# binding = "USED_TICKETS"
+# id = "<your-kv-namespace-id>"

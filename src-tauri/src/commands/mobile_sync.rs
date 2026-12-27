@@ -4,7 +4,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 use rand::RngCore;
@@ -21,20 +21,52 @@ use crate::commands::read_json_safe;
 use crate::paths::AppPaths;
 
 const SNAPSHOT_SCHEMA: &str = "novium.sync.v1";
-const DRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.appdata";
 const DRIVE_FILE_NAME: &str = "novium-sync.json";
-const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
-const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v3/userinfo";
 const DRIVE_FILES_URL: &str = "https://www.googleapis.com/drive/v3/files";
 const DRIVE_UPLOAD_URL: &str = "https://www.googleapis.com/upload/drive/v3/files";
 const AUTH_FILE_NAME: &str = "google-drive-auth.json";
+const AUTH_MODE_BROKER: &str = "broker";
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(180);
+
+fn normalize_broker_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    let host = parsed.host_str()?;
+    let allowed_scheme = match parsed.scheme() {
+        "https" => !host.is_empty(),
+        "http" => host == "127.0.0.1",
+        _ => false,
+    };
+    if !allowed_scheme || !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn resolve_auth_broker_url() -> Option<String> {
+    if let Ok(env_val) = std::env::var("NOVIUM_AUTH_BROKER_URL") {
+        if let Some(url) = normalize_broker_url(&env_val) {
+            return Some(url);
+        }
+    }
+    if let Some(baked) = option_env!("NOVIUM_AUTH_BROKER_URL") {
+        if let Some(url) = normalize_broker_url(baked) {
+            return Some(url);
+        }
+    }
+    None
+}
 
 #[derive(Debug, Clone, Default)]
 struct DriveAuth {
-    client_id: String,
-    client_secret: String,
+    auth_mode: String,
     access_token: String,
     refresh_token: String,
     expires_at_ms: u64,
@@ -51,6 +83,10 @@ impl DriveAuth {
         !self.refresh_token.is_empty() || !self.access_token.is_empty()
     }
 
+    fn needs_reconnect(&self) -> bool {
+        self.is_connected() && self.auth_mode != AUTH_MODE_BROKER
+    }
+
     fn from_value(v: &Value) -> Self {
         let s = |key: &str| {
             v.get(key)
@@ -61,8 +97,7 @@ impl DriveAuth {
         };
         let n = |key: &str| v.get(key).and_then(value_as_u64).unwrap_or(0);
         Self {
-            client_id: s("clientId"),
-            client_secret: s("clientSecret"),
+            auth_mode: s("authMode"),
             access_token: s("accessToken"),
             refresh_token: s("refreshToken"),
             expires_at_ms: n("expiresAt"),
@@ -77,8 +112,7 @@ impl DriveAuth {
 
     fn to_value(&self) -> Value {
         json!({
-            "clientId": self.client_id,
-            "clientSecret": self.client_secret,
+            "authMode": self.auth_mode,
             "accessToken": self.access_token,
             "refreshToken": self.refresh_token,
             "expiresAt": self.expires_at_ms,
@@ -134,16 +168,16 @@ fn ms_to_iso_opt(ms: u64) -> Value {
     }
 }
 
-fn status_json(auth: Option<&DriveAuth>) -> Value {
+fn status_json_with_broker(auth: Option<&DriveAuth>, broker_configured: bool) -> Value {
     match auth {
         Some(a) => {
             let connected = a.is_connected();
+            let needs_reconnect = a.needs_reconnect();
             json!({
                 "success": true,
                 "connected": connected,
-                "configured": !a.client_id.is_empty() && !a.client_secret.is_empty(),
-                "clientId": a.client_id,
-                "hasClientSecret": !a.client_secret.is_empty(),
+                "brokerConfigured": broker_configured,
+                "needsReconnect": needs_reconnect,
                 "email": if connected { Value::String(a.email.clone()) } else { Value::Null },
                 "lastSyncAt": if connected { ms_to_iso_opt(a.last_sync_at_ms) } else { Value::Null },
                 "lastSyncOk": if connected { json!(a.last_sync_ok) } else { Value::Null },
@@ -154,9 +188,8 @@ fn status_json(auth: Option<&DriveAuth>) -> Value {
         None => json!({
             "success": true,
             "connected": false,
-            "configured": false,
-            "clientId": "",
-            "hasClientSecret": false,
+            "brokerConfigured": broker_configured,
+            "needsReconnect": false,
             "email": Value::Null,
             "lastSyncAt": Value::Null,
             "lastSyncOk": Value::Null,
@@ -164,6 +197,10 @@ fn status_json(auth: Option<&DriveAuth>) -> Value {
             "gamesCount": 0,
         }),
     }
+}
+
+fn status_json(auth: Option<&DriveAuth>) -> Value {
+    status_json_with_broker(auth, resolve_auth_broker_url().is_some())
 }
 
 // ---------------------------------------------------------------------------
@@ -1006,20 +1043,21 @@ fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(hasher.finalize())
 }
 
-fn build_auth_url(client_id: &str, redirect_uri: &str, state: &str, challenge: &str) -> String {
-    let mut url = url::Url::parse(GOOGLE_AUTH_URL).expect("valid google auth url");
+fn build_broker_start_url(
+    broker_base: &str,
+    redirect_uri: &str,
+    state: &str,
+    challenge: &str,
+) -> Result<String, String> {
+    let base = broker_base.trim_end_matches('/');
+    let mut url = url::Url::parse(&format!("{base}/v1/google/start"))
+        .map_err(|e| format!("Invalid auth broker URL: {e}"))?;
     url.query_pairs_mut()
-        .append_pair("client_id", client_id)
         .append_pair("redirect_uri", redirect_uri)
-        .append_pair("response_type", "code")
-        .append_pair("scope", &format!("openid email {DRIVE_SCOPE}"))
-        .append_pair("access_type", "offline")
-        .append_pair("prompt", "consent")
-        .append_pair("include_granted_scopes", "true")
+        .append_pair("state", state)
         .append_pair("code_challenge", challenge)
-        .append_pair("code_challenge_method", "S256")
-        .append_pair("state", state);
-    url.to_string()
+        .append_pair("code_challenge_method", "S256");
+    Ok(url.to_string())
 }
 
 fn open_system_browser(url: &str) -> Result<(), String> {
@@ -1054,7 +1092,7 @@ fn open_system_browser(url: &str) -> Result<(), String> {
 
 #[derive(Debug, PartialEq, Eq)]
 enum CallbackOutcome {
-    Code(String),
+    Ticket(String),
     Error(String),
     Mismatch,
     Ignore,
@@ -1068,13 +1106,16 @@ fn parse_callback_target(target: &str, expected_state: &str) -> CallbackOutcome 
     let Ok(url) = url::Url::parse(&format!("http://127.0.0.1{trimmed}")) else {
         return CallbackOutcome::Ignore;
     };
-    let mut code = String::new();
+    if url.path() != "/" && url.path() != "/callback" {
+        return CallbackOutcome::Ignore;
+    }
+    let mut ticket = String::new();
     let mut state = String::new();
     let mut error = String::new();
     let mut error_description = String::new();
     for (key, value) in url.query_pairs() {
         match key.as_ref() {
-            "code" => code = value.into_owned(),
+            "ticket" => ticket = value.into_owned(),
             "state" => state = value.into_owned(),
             "error" => error = value.into_owned(),
             "error_description" => error_description = value.into_owned(),
@@ -1082,6 +1123,9 @@ fn parse_callback_target(target: &str, expected_state: &str) -> CallbackOutcome 
         }
     }
     if !error.is_empty() {
+        if !state.is_empty() && state != expected_state {
+            return CallbackOutcome::Mismatch;
+        }
         return CallbackOutcome::Error(if error == "access_denied" {
             "Google sign-in was canceled.".to_string()
         } else if !error_description.is_empty() {
@@ -1090,16 +1134,16 @@ fn parse_callback_target(target: &str, expected_state: &str) -> CallbackOutcome 
             format!("Google sign-in failed: {error}")
         });
     }
-    if code.is_empty() && state.is_empty() {
+    if ticket.is_empty() && state.is_empty() {
         return CallbackOutcome::Ignore;
     }
     if state != expected_state {
         return CallbackOutcome::Mismatch;
     }
-    if code.is_empty() {
-        return CallbackOutcome::Error("Google sign-in did not return an authorization code.".to_string());
+    if ticket.is_empty() {
+        return CallbackOutcome::Error("Google sign-in did not return an exchange ticket.".to_string());
     }
-    CallbackOutcome::Code(code)
+    CallbackOutcome::Ticket(ticket)
 }
 
 fn write_http_response(stream: &mut TcpStream, status_line: &str, title: &str, message: &str) {
@@ -1134,14 +1178,14 @@ fn accept_oauth_callback(listener: TcpListener, expected_state: &str, timeout: D
                 let first_line = request.lines().next().unwrap_or("");
                 let target = first_line.split_whitespace().nth(1).unwrap_or("/");
                 match parse_callback_target(target, expected_state) {
-                    CallbackOutcome::Code(code) => {
+                    CallbackOutcome::Ticket(ticket) => {
                         write_http_response(
                             &mut stream,
                             "200 OK",
                             "Novium is connected",
                             "Google Drive sync is ready. You can close this tab and return to Novium.",
                         );
-                        return Ok(code);
+                        return Ok(ticket);
                     }
                     CallbackOutcome::Error(message) => {
                         write_http_response(
@@ -1172,21 +1216,6 @@ fn accept_oauth_callback(listener: TcpListener, expected_state: &str, timeout: D
             Err(err) => return Err(format!("Local sign-in listener failed: {err}")),
         }
     }
-}
-
-fn extract_email_from_id_token(id_token: &str) -> Option<String> {
-    let payload = id_token.split('.').nth(1)?;
-    let bytes = URL_SAFE_NO_PAD
-        .decode(payload)
-        .or_else(|_| URL_SAFE.decode(payload))
-        .ok()?;
-    let value: Value = serde_json::from_slice(&bytes).ok()?;
-    value
-        .get("email")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
 }
 
 async fn fetch_userinfo_email(client: &reqwest::Client, access_token: &str) -> Option<String> {
@@ -1258,6 +1287,9 @@ async fn ensure_access_token(
     client: &reqwest::Client,
     force_refresh: bool,
 ) -> Result<String, String> {
+    if auth.auth_mode != AUTH_MODE_BROKER {
+        return Err("Reconnect Google Drive once to upgrade sign-in.".to_string());
+    }
     let now = now_ms();
     if !force_refresh && !auth.access_token.is_empty() && auth.expires_at_ms > now.saturating_add(60_000) {
         return Ok(auth.access_token.clone());
@@ -1265,17 +1297,17 @@ async fn ensure_access_token(
     if auth.refresh_token.is_empty() {
         return Err("Google Drive session expired. Reconnect your Google account.".to_string());
     }
+    let broker_base = resolve_auth_broker_url().ok_or_else(|| {
+        "Google Drive sign-in service is not configured in this build yet.".to_string()
+    })?;
     let response = client
-        .post(GOOGLE_TOKEN_URL)
-        .form(&[
-            ("client_id", auth.client_id.as_str()),
-            ("client_secret", auth.client_secret.as_str()),
-            ("refresh_token", auth.refresh_token.as_str()),
-            ("grant_type", "refresh_token"),
-        ])
+        .post(format!("{broker_base}/v1/google/refresh"))
+        .json(&json!({
+            "refresh_token": auth.refresh_token.as_str(),
+        }))
         .send()
         .await
-        .map_err(|e| format!("Could not reach Google sign-in: {e}"))?;
+        .map_err(|e| format!("Could not reach Novium sign-in service: {e}"))?;
     let status = response.status();
     if !status.is_success() {
         let text = response.text().await.unwrap_or_default();
@@ -1487,50 +1519,20 @@ pub async fn mobile_sync_connect(payload: Option<Value>, state: State<'_, AppSta
     Ok(mobile_sync_connect_inner(payload, state).await)
 }
 
-async fn mobile_sync_connect_inner(payload: Option<Value>, state: State<'_, AppState>) -> Value {
+async fn mobile_sync_connect_inner(_payload: Option<Value>, state: State<'_, AppState>) -> Value {
     let paths = state.paths.clone();
     let prefs = state
         .prefs
         .lock()
         .map(|g| g.clone())
         .unwrap_or_else(|_| json!({}));
-    let body = payload.unwrap_or_else(|| json!({}));
-    let input_client_id = body
-        .get("clientId")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    let input_client_secret = body
-        .get("clientSecret")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_string();
-
     let existing = load_auth(&paths);
-    let client_id = if !input_client_id.is_empty() {
-        input_client_id
-    } else {
-        existing.as_ref().map(|a| a.client_id.clone()).unwrap_or_default()
-    };
-    let client_secret = if !input_client_secret.is_empty() {
-        input_client_secret
-    } else {
-        existing.as_ref().map(|a| a.client_secret.clone()).unwrap_or_default()
-    };
-    if client_id.is_empty() {
+    let Some(broker_base) = resolve_auth_broker_url() else {
         return json!({
             "success": false,
-            "error": "Enter your Google OAuth Client ID first.",
+            "error": "Google Drive sign-in service is not configured in this build yet. Set NOVIUM_AUTH_BROKER_URL to your deployed auth broker URL.",
         });
-    }
-    if client_secret.is_empty() {
-        return json!({
-            "success": false,
-            "error": "Enter your Google OAuth Client Secret first.",
-        });
-    }
+    };
 
     let listener = match TcpListener::bind("127.0.0.1:0") {
         Ok(listener) => listener,
@@ -1550,11 +1552,14 @@ async fn mobile_sync_connect_inner(payload: Option<Value>, state: State<'_, AppS
             });
         }
     };
-    let redirect_uri = format!("http://127.0.0.1:{port}");
+    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
     let verifier = random_urlsafe_token(64);
     let challenge = pkce_challenge(&verifier);
     let state_token = random_urlsafe_token(24);
-    let auth_url = build_auth_url(&client_id, &redirect_uri, &state_token, &challenge);
+    let auth_url = match build_broker_start_url(&broker_base, &redirect_uri, &state_token, &challenge) {
+        Ok(url) => url,
+        Err(err) => return json!({ "success": false, "error": err }),
+    };
     let expected_state = state_token.clone();
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
     std::thread::spawn(move || {
@@ -1566,8 +1571,8 @@ async fn mobile_sync_connect_inner(payload: Option<Value>, state: State<'_, AppS
         return json!({ "success": false, "error": err });
     }
 
-    let code = match tokio::time::timeout(Duration::from_secs(190), rx).await {
-        Ok(Ok(Ok(code))) => code,
+    let ticket = match tokio::time::timeout(Duration::from_secs(190), rx).await {
+        Ok(Ok(Ok(ticket))) => ticket,
         Ok(Ok(Err(err))) => {
             let canceled = err.contains("canceled");
             return json!({ "success": false, "canceled": canceled, "error": err });
@@ -1585,15 +1590,11 @@ async fn mobile_sync_connect_inner(payload: Option<Value>, state: State<'_, AppS
         Err(err) => return json!({ "success": false, "error": err }),
     };
     let token_response = client
-        .post(GOOGLE_TOKEN_URL)
-        .form(&[
-            ("client_id", client_id.as_str()),
-            ("client_secret", client_secret.as_str()),
-            ("code", code.as_str()),
-            ("code_verifier", verifier.as_str()),
-            ("grant_type", "authorization_code"),
-            ("redirect_uri", redirect_uri.as_str()),
-        ])
+        .post(format!("{broker_base}/v1/google/token"))
+        .json(&json!({
+            "ticket": ticket.as_str(),
+            "code_verifier": verifier.as_str(),
+        }))
         .send()
         .await;
     let token_response = match token_response {
@@ -1601,7 +1602,7 @@ async fn mobile_sync_connect_inner(payload: Option<Value>, state: State<'_, AppS
         Err(err) => {
             return json!({
                 "success": false,
-                "error": format!("Could not reach Google sign-in: {err}"),
+                "error": format!("Could not reach Novium sign-in service: {err}"),
             });
         }
     };
@@ -1635,6 +1636,7 @@ async fn mobile_sync_connect_inner(payload: Option<Value>, state: State<'_, AppS
         .or_else(|| {
             existing
                 .as_ref()
+                .filter(|a| a.auth_mode == AUTH_MODE_BROKER)
                 .map(|a| a.refresh_token.clone())
                 .filter(|s| !s.is_empty())
         })
@@ -1642,9 +1644,11 @@ async fn mobile_sync_connect_inner(payload: Option<Value>, state: State<'_, AppS
     let expires_in = token_body.get("expires_in").and_then(value_as_u64).unwrap_or(3600);
     let now = now_ms();
     let mut email = token_body
-        .get("id_token")
+        .get("email")
         .and_then(Value::as_str)
-        .and_then(extract_email_from_id_token)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
         .unwrap_or_default();
     if email.is_empty() {
         email = fetch_userinfo_email(&client, &access_token).await.unwrap_or_default();
@@ -1654,8 +1658,7 @@ async fn mobile_sync_connect_inner(payload: Option<Value>, state: State<'_, AppS
     }
 
     let mut auth = DriveAuth {
-        client_id,
-        client_secret,
+        auth_mode: AUTH_MODE_BROKER.to_string(),
         access_token,
         refresh_token,
         expires_at_ms: now.saturating_add(expires_in.saturating_mul(1000)),
@@ -1693,19 +1696,9 @@ async fn mobile_sync_connect_inner(payload: Option<Value>, state: State<'_, AppS
 
 #[tauri::command]
 pub fn mobile_sync_disconnect(state: State<'_, AppState>) -> Value {
-    let paths = &state.paths;
-    if let Some(mut auth) = load_auth(paths) {
-        auth.access_token.clear();
-        auth.refresh_token.clear();
-        auth.expires_at_ms = 0;
-        auth.email.clear();
-        auth.connected_at_ms = 0;
-        let _ = save_auth(paths, &auth);
-    } else {
-        let path = auth_path(paths);
-        if path.is_file() {
-            let _ = std::fs::remove_file(path);
-        }
+    let path = auth_path(&state.paths);
+    if path.is_file() {
+        let _ = std::fs::remove_file(path);
     }
     json!({ "success": true, "connected": false })
 }
@@ -1877,55 +1870,95 @@ mod tests {
     }
 
     #[test]
-    fn test_build_auth_url_has_expected_params() {
-        let url = build_auth_url(
-            "123-abc.apps.googleusercontent.com",
-            "http://127.0.0.1:43210",
-            "state-xyz",
-            "challenge-abc",
+    fn test_normalize_broker_url_validation() {
+        assert_eq!(
+            normalize_broker_url("https://novium-auth.example.workers.dev/"),
+            Some("https://novium-auth.example.workers.dev".to_string())
         );
+        assert_eq!(
+            normalize_broker_url("http://127.0.0.1:8787/"),
+            Some("http://127.0.0.1:8787".to_string())
+        );
+        assert_eq!(normalize_broker_url("http://evil.example"), None);
+        assert_eq!(normalize_broker_url("https://example.com?foo=bar"), None);
+        assert_eq!(normalize_broker_url(""), None);
+    }
+
+    #[test]
+    fn test_build_broker_start_url_has_expected_params() {
+        let url = build_broker_start_url(
+            "https://novium-auth.example.workers.dev/",
+            "http://127.0.0.1:43210/callback",
+            "state-xyz-12345678",
+            "challenge-abc",
+        )
+        .unwrap();
         let parsed = url::Url::parse(&url).unwrap();
-        assert_eq!(parsed.host_str(), Some("accounts.google.com"));
+        assert_eq!(parsed.host_str(), Some("novium-auth.example.workers.dev"));
+        assert_eq!(parsed.path(), "/v1/google/start");
         let params: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
-        assert_eq!(params.get("client_id").map(String::as_str), Some("123-abc.apps.googleusercontent.com"));
-        assert_eq!(params.get("redirect_uri").map(String::as_str), Some("http://127.0.0.1:43210"));
-        assert_eq!(params.get("response_type").map(String::as_str), Some("code"));
+        assert_eq!(
+            params.get("redirect_uri").map(String::as_str),
+            Some("http://127.0.0.1:43210/callback")
+        );
         assert_eq!(params.get("code_challenge_method").map(String::as_str), Some("S256"));
         assert_eq!(params.get("code_challenge").map(String::as_str), Some("challenge-abc"));
-        assert_eq!(params.get("state").map(String::as_str), Some("state-xyz"));
-        assert_eq!(params.get("access_type").map(String::as_str), Some("offline"));
-        assert_eq!(params.get("prompt").map(String::as_str), Some("consent"));
-        let scope = params.get("scope").cloned().unwrap_or_default();
-        assert!(scope.contains("drive.appdata"));
-        assert!(scope.contains("email"));
+        assert_eq!(params.get("state").map(String::as_str), Some("state-xyz-12345678"));
+        assert!(params.get("client_id").is_none());
     }
 
     #[test]
     fn test_callback_parsing() {
         assert_eq!(
-            parse_callback_target("/?code=abc123&state=st1", "st1"),
-            CallbackOutcome::Code("abc123".to_string())
+            parse_callback_target("/callback?ticket=tkt123&state=st1", "st1"),
+            CallbackOutcome::Ticket("tkt123".to_string())
         );
         assert_eq!(
-            parse_callback_target("/?error=access_denied&state=st1", "st1"),
+            parse_callback_target("/?ticket=tkt456&state=st1", "st1"),
+            CallbackOutcome::Ticket("tkt456".to_string())
+        );
+        assert_eq!(
+            parse_callback_target("/callback?error=access_denied&state=st1", "st1"),
             CallbackOutcome::Error("Google sign-in was canceled.".to_string())
         );
         assert_eq!(
-            parse_callback_target("/?code=abc123&state=other", "st1"),
+            parse_callback_target("/callback?error=access_denied&state=wrong", "st1"),
+            CallbackOutcome::Mismatch
+        );
+        assert_eq!(
+            parse_callback_target("/callback?ticket=tkt123&state=other", "st1"),
             CallbackOutcome::Mismatch
         );
         assert_eq!(parse_callback_target("/favicon.ico", "st1"), CallbackOutcome::Ignore);
-        assert_eq!(parse_callback_target("http://evil.example/?code=x", "st1"), CallbackOutcome::Ignore);
+        assert_eq!(parse_callback_target("http://evil.example/?ticket=x", "st1"), CallbackOutcome::Ignore);
     }
 
     #[test]
-    fn test_extract_email_from_id_token() {
-        let payload = URL_SAFE_NO_PAD.encode(br#"{"email":"player@gmail.com","sub":"123"}"#);
-        let token = format!("eyJhbGciOiJSUzI1NiJ9.{payload}.sig");
-        assert_eq!(
-            extract_email_from_id_token(&token),
-            Some("player@gmail.com".to_string())
-        );
+    fn test_legacy_auth_needs_reconnect() {
+        let legacy = DriveAuth::from_value(&json!({
+            "clientId": "old-id",
+            "clientSecret": "old-secret",
+            "accessToken": "tok",
+            "refreshToken": "ref",
+            "email": "player@gmail.com"
+        }));
+        assert!(legacy.is_connected());
+        assert!(legacy.needs_reconnect());
+        let st = status_json_with_broker(Some(&legacy), true);
+        assert_eq!(st["connected"], true);
+        assert_eq!(st["needsReconnect"], true);
+        assert_eq!(st["brokerConfigured"], true);
+        assert!(st.get("clientId").is_none());
+        assert!(st.get("hasClientSecret").is_none());
+
+        let broker = DriveAuth::from_value(&json!({
+            "authMode": "broker",
+            "accessToken": "tok",
+            "refreshToken": "ref",
+            "email": "player@gmail.com"
+        }));
+        assert!(broker.is_connected());
+        assert!(!broker.needs_reconnect());
     }
 
     #[test]
@@ -2088,11 +2121,12 @@ mod tests {
 
     #[test]
     fn test_status_json_without_auth() {
-        let status = status_json(None);
+        let status = status_json_with_broker(None, false);
         assert_eq!(status["success"], true);
         assert_eq!(status["connected"], false);
-        assert_eq!(status["configured"], false);
-        assert_eq!(status["clientId"], "");
+        assert_eq!(status["brokerConfigured"], false);
+        assert_eq!(status["needsReconnect"], false);
+        assert!(status.get("clientId").is_none());
     }
 
     #[test]

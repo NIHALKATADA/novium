@@ -2132,8 +2132,7 @@
       });
 
       const settingsMobileSyncSummary = document.getElementById("settingsMobileSyncSummary");
-      const settingsMobileSyncClientId = document.getElementById("settingsMobileSyncClientId");
-      const settingsMobileSyncClientSecret = document.getElementById("settingsMobileSyncClientSecret");
+      const settingsMobileSyncNowBtn = document.getElementById("settingsMobileSyncNowBtn");
       const settingsMobileSyncConnectBtn = document.getElementById("settingsMobileSyncConnectBtn");
       const settingsMobileSyncDisconnectBtn = document.getElementById("settingsMobileSyncDisconnectBtn");
       let mobileSyncBusy = false;
@@ -2152,26 +2151,21 @@
 
       function applyMobileSyncStatus(st) {
         mobileSyncConnectedState = st?.connected === true;
-        if (
-          settingsMobileSyncClientId &&
-          document.activeElement !== settingsMobileSyncClientId &&
-          st?.clientId
-        ) {
-          settingsMobileSyncClientId.value = st.clientId;
-        }
-        if (settingsMobileSyncClientSecret && st?.hasClientSecret && !settingsMobileSyncClientSecret.value) {
-          settingsMobileSyncClientSecret.placeholder = tUi(
-            "settings.mobileSync.secretSavedPlaceholder",
-            "Saved — leave blank to keep the current secret",
-          );
-        }
+        const needsReconnect = st?.needsReconnect === true;
         if (settingsMobileSyncSummary) {
           if (mobileSyncConnectedState) {
             const email = st.email || "Google account";
             const parts = [
               tUiFmt("settings.mobileSync.connectedAs", { email }, `Connected as ${email}.`),
             ];
-            if (!st.lastSyncAt) {
+            if (needsReconnect) {
+              parts.push(
+                tUi(
+                  "settings.mobileSync.needsReconnect",
+                  "Reconnect Google Drive once to upgrade sign-in.",
+                ),
+              );
+            } else if (!st.lastSyncAt) {
               parts.push(tUi("settings.mobileSync.neverSynced", "No sync has been sent yet."));
             } else if (st.lastSyncOk === false) {
               parts.push(
@@ -2199,9 +2193,13 @@
           } else {
             settingsMobileSyncSummary.textContent = tUi(
               "settings.mobileSync.notConnected",
-              "Not connected. Paste your Google OAuth Desktop app credentials, then connect once.",
+              "Not connected. Sign in with Google once to sync your library to your phone.",
             );
           }
+        }
+        if (settingsMobileSyncNowBtn) {
+          settingsMobileSyncNowBtn.hidden = !mobileSyncConnectedState || needsReconnect;
+          settingsMobileSyncNowBtn.disabled = mobileSyncBusy;
         }
         if (settingsMobileSyncConnectBtn) {
           settingsMobileSyncConnectBtn.textContent = mobileSyncConnectedState
@@ -2230,7 +2228,11 @@
 
       function setMobileSyncBusy(busy, activeBtn = null) {
         mobileSyncBusy = busy;
-        for (const btn of [settingsMobileSyncConnectBtn, settingsMobileSyncDisconnectBtn]) {
+        for (const btn of [
+          settingsMobileSyncNowBtn,
+          settingsMobileSyncConnectBtn,
+          settingsMobileSyncDisconnectBtn,
+        ]) {
           if (!btn) continue;
           btn.disabled = busy;
           if (busy && btn === activeBtn) {
@@ -2241,6 +2243,40 @@
         }
       }
 
+      settingsMobileSyncNowBtn?.addEventListener("click", async () => {
+        if (mobileSyncBusy) return;
+        setMobileSyncBusy(true, settingsMobileSyncNowBtn);
+        try {
+          setSettingsDataStatus(
+            "settingsMobileSyncStatus",
+            tUi("settings.mobileSync.syncing", "Syncing your library to Google Drive…"),
+          );
+          const res = await window.api?.syncMobileSyncNow?.();
+          if (res?.success) {
+            setSettingsDataStatus(
+              "settingsMobileSyncStatus",
+              res.message || "Synced library to Google Drive.",
+            );
+            if (res.status) applyMobileSyncStatus(res.status);
+          } else {
+            setSettingsDataStatus(
+              "settingsMobileSyncStatus",
+              res?.error || "Google Drive sync failed.",
+              true,
+            );
+          }
+          await refreshMobileSyncSettingsPanel();
+        } catch (err) {
+          setSettingsDataStatus(
+            "settingsMobileSyncStatus",
+            err?.message || "Google Drive sync failed.",
+            true,
+          );
+        } finally {
+          setMobileSyncBusy(false);
+        }
+      });
+
       settingsMobileSyncConnectBtn?.addEventListener("click", async () => {
         if (mobileSyncBusy) return;
         setMobileSyncBusy(true, settingsMobileSyncConnectBtn);
@@ -2249,17 +2285,13 @@
             "settingsMobileSyncStatus",
             tUi("settings.mobileSync.openingBrowser", "Opening Google sign-in in your browser…"),
           );
-          const res = await window.api?.connectMobileSync?.({
-            clientId: String(settingsMobileSyncClientId?.value || "").trim(),
-            clientSecret: String(settingsMobileSyncClientSecret?.value || "").trim(),
-          });
+          const res = await window.api?.connectMobileSync?.({});
           if (res?.success) {
             setSettingsDataStatus(
               "settingsMobileSyncStatus",
               res.message || "Connected to Google Drive.",
               Boolean(res.warning),
             );
-            if (settingsMobileSyncClientSecret) settingsMobileSyncClientSecret.value = "";
             if (res.status) applyMobileSyncStatus(res.status);
           } else if (res?.canceled) {
             setSettingsDataStatus(

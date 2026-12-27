@@ -2660,29 +2660,15 @@
                     Sends your desktop library to the Novium mobile app after every exit save. Sign in with the same Google account on your phone to see it there.
                   </p>
                 </div>
-                <div class="settings-mobile-sync-fields">
-                  <label class="settings-mobile-sync-field" for="settingsMobileSyncClientId">
-                    <span data-i18n="settings.mobileSync.clientIdLabel">Google OAuth Client ID (Desktop app)</span>
-                    <input
-                      type="text"
-                      id="settingsMobileSyncClientId"
-                      autocomplete="off"
-                      spellcheck="false"
-                      placeholder="1234567890-xxxx.apps.googleusercontent.com"
-                    />
-                  </label>
-                  <label class="settings-mobile-sync-field" for="settingsMobileSyncClientSecret">
-                    <span data-i18n="settings.mobileSync.clientSecretLabel">Google OAuth Client Secret</span>
-                    <input
-                      type="password"
-                      id="settingsMobileSyncClientSecret"
-                      autocomplete="off"
-                      spellcheck="false"
-                      placeholder="GOCSPX-…"
-                    />
-                  </label>
-                </div>
                 <div class="settings-save-backup-actions">
+                  <button
+                    id="settingsMobileSyncNowBtn"
+                    type="button"
+                    data-i18n="settings.mobileSync.syncNow"
+                    hidden
+                  >
+                    Sync now
+                  </button>
                   <button
                     id="settingsMobileSyncConnectBtn"
                     type="button"
@@ -2694,6 +2680,7 @@
                     id="settingsMobileSyncDisconnectBtn"
                     type="button"
                     data-i18n="settings.mobileSync.disconnect"
+                    hidden
                   >
                     Disconnect
                   </button>
