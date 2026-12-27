@@ -1177,6 +1177,7 @@
           void activateSettingsLogs();
         } else if (activeSettingsTab === "backupRestore") {
           void refreshSaveBackupSettingsPanel();
+          void refreshMobileSyncSettingsPanel();
         }
       }
 
@@ -2127,6 +2128,192 @@
           const title = payload.entry.ludusaviTitle || payload.entry.configName || "Game";
           const cloud = payload.entry.cloudSynced ? " & synced to cloud" : "";
           showNotification(`Auto-backed up saves for ${title}${cloud}.`, "#4CAF50");
+        }
+      });
+
+      const settingsMobileSyncSummary = document.getElementById("settingsMobileSyncSummary");
+      const settingsMobileSyncClientId = document.getElementById("settingsMobileSyncClientId");
+      const settingsMobileSyncClientSecret = document.getElementById("settingsMobileSyncClientSecret");
+      const settingsMobileSyncConnectBtn = document.getElementById("settingsMobileSyncConnectBtn");
+      const settingsMobileSyncDisconnectBtn = document.getElementById("settingsMobileSyncDisconnectBtn");
+      let mobileSyncBusy = false;
+      let mobileSyncConnectedState = false;
+
+      function formatMobileSyncTime(iso) {
+        if (!iso) return "";
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime())) return "";
+        try {
+          return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+        } catch {
+          return date.toLocaleString();
+        }
+      }
+
+      function applyMobileSyncStatus(st) {
+        mobileSyncConnectedState = st?.connected === true;
+        if (
+          settingsMobileSyncClientId &&
+          document.activeElement !== settingsMobileSyncClientId &&
+          st?.clientId
+        ) {
+          settingsMobileSyncClientId.value = st.clientId;
+        }
+        if (settingsMobileSyncClientSecret && st?.hasClientSecret && !settingsMobileSyncClientSecret.value) {
+          settingsMobileSyncClientSecret.placeholder = tUi(
+            "settings.mobileSync.secretSavedPlaceholder",
+            "Saved — leave blank to keep the current secret",
+          );
+        }
+        if (settingsMobileSyncSummary) {
+          if (mobileSyncConnectedState) {
+            const email = st.email || "Google account";
+            const parts = [
+              tUiFmt("settings.mobileSync.connectedAs", { email }, `Connected as ${email}.`),
+            ];
+            if (!st.lastSyncAt) {
+              parts.push(tUi("settings.mobileSync.neverSynced", "No sync has been sent yet."));
+            } else if (st.lastSyncOk === false) {
+              parts.push(
+                tUiFmt(
+                  "settings.mobileSync.lastSyncFailed",
+                  {
+                    time: formatMobileSyncTime(st.lastSyncAt),
+                    message: st.lastSyncMessage || "unknown error",
+                  },
+                  `Last sync failed ${formatMobileSyncTime(st.lastSyncAt)}: ${st.lastSyncMessage || "unknown error"}`,
+                ),
+              );
+            } else {
+              const count = Number(st.gamesCount || 0);
+              const time = formatMobileSyncTime(st.lastSyncAt);
+              parts.push(
+                tUiFmt(
+                  "settings.mobileSync.lastSyncOk",
+                  { time, message: `${count} game${count === 1 ? "" : "s"}` },
+                  `Last sync ${time}: ${count} games`,
+                ),
+              );
+            }
+            settingsMobileSyncSummary.textContent = parts.join(" ");
+          } else {
+            settingsMobileSyncSummary.textContent = tUi(
+              "settings.mobileSync.notConnected",
+              "Not connected. Paste your Google OAuth Desktop app credentials, then connect once.",
+            );
+          }
+        }
+        if (settingsMobileSyncConnectBtn) {
+          settingsMobileSyncConnectBtn.textContent = mobileSyncConnectedState
+            ? tUi("settings.mobileSync.reconnect", "Reconnect Google Drive")
+            : tUi("settings.mobileSync.connect", "Connect Google Drive");
+          settingsMobileSyncConnectBtn.disabled = mobileSyncBusy;
+        }
+        if (settingsMobileSyncDisconnectBtn) {
+          settingsMobileSyncDisconnectBtn.hidden = !mobileSyncConnectedState;
+          settingsMobileSyncDisconnectBtn.disabled = mobileSyncBusy;
+        }
+      }
+
+      async function refreshMobileSyncSettingsPanel() {
+        if (!window.api?.getMobileSyncStatus) return;
+        try {
+          const st = await window.api.getMobileSyncStatus();
+          applyMobileSyncStatus(st || {});
+        } catch (err) {
+          if (settingsMobileSyncSummary) {
+            settingsMobileSyncSummary.textContent =
+              err?.message || "Failed to read Google Drive sync status.";
+          }
+        }
+      }
+
+      function setMobileSyncBusy(busy, activeBtn = null) {
+        mobileSyncBusy = busy;
+        for (const btn of [settingsMobileSyncConnectBtn, settingsMobileSyncDisconnectBtn]) {
+          if (!btn) continue;
+          btn.disabled = busy;
+          if (busy && btn === activeBtn) {
+            btn.setAttribute("aria-busy", "true");
+          } else {
+            btn.removeAttribute("aria-busy");
+          }
+        }
+      }
+
+      settingsMobileSyncConnectBtn?.addEventListener("click", async () => {
+        if (mobileSyncBusy) return;
+        setMobileSyncBusy(true, settingsMobileSyncConnectBtn);
+        try {
+          setSettingsDataStatus(
+            "settingsMobileSyncStatus",
+            tUi("settings.mobileSync.openingBrowser", "Opening Google sign-in in your browser…"),
+          );
+          const res = await window.api?.connectMobileSync?.({
+            clientId: String(settingsMobileSyncClientId?.value || "").trim(),
+            clientSecret: String(settingsMobileSyncClientSecret?.value || "").trim(),
+          });
+          if (res?.success) {
+            setSettingsDataStatus(
+              "settingsMobileSyncStatus",
+              res.message || "Connected to Google Drive.",
+              Boolean(res.warning),
+            );
+            if (settingsMobileSyncClientSecret) settingsMobileSyncClientSecret.value = "";
+            if (res.status) applyMobileSyncStatus(res.status);
+          } else if (res?.canceled) {
+            setSettingsDataStatus(
+              "settingsMobileSyncStatus",
+              tUi("settings.mobileSync.canceled", "Google sign-in was canceled."),
+            );
+          } else {
+            setSettingsDataStatus(
+              "settingsMobileSyncStatus",
+              res?.error || "Google Drive connection failed.",
+              true,
+            );
+          }
+          await refreshMobileSyncSettingsPanel();
+        } catch (err) {
+          setSettingsDataStatus(
+            "settingsMobileSyncStatus",
+            err?.message || "Google Drive connection failed.",
+            true,
+          );
+        } finally {
+          setMobileSyncBusy(false);
+        }
+      });
+
+      settingsMobileSyncDisconnectBtn?.addEventListener("click", async () => {
+        if (mobileSyncBusy) return;
+        setMobileSyncBusy(true, settingsMobileSyncDisconnectBtn);
+        try {
+          const res = await window.api?.disconnectMobileSync?.();
+          if (res?.success) {
+            setSettingsDataStatus(
+              "settingsMobileSyncStatus",
+              tUi(
+                "settings.mobileSync.disconnected",
+                "Disconnected Google Drive. Your phone will keep the games it already has.",
+              ),
+            );
+          } else {
+            setSettingsDataStatus(
+              "settingsMobileSyncStatus",
+              res?.error || "Could not disconnect Google Drive.",
+              true,
+            );
+          }
+          await refreshMobileSyncSettingsPanel();
+        } catch (err) {
+          setSettingsDataStatus(
+            "settingsMobileSyncStatus",
+            err?.message || "Could not disconnect Google Drive.",
+            true,
+          );
+        } finally {
+          setMobileSyncBusy(false);
         }
       });
 

@@ -18,6 +18,7 @@ pub mod folders;
 pub mod launch_store;
 pub mod media;
 pub mod media_capture;
+pub mod mobile_sync;
 pub mod notifications;
 pub mod overlay;
 pub mod playtime;

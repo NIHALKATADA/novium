@@ -414,6 +414,10 @@ pub fn run() {
             commands::save_backups::save_bundle_import_inspect,
             commands::save_backups::save_bundle_import_apply,
             commands::save_backups::save_backup_install_ludusavi,
+            commands::mobile_sync::mobile_sync_status,
+            commands::mobile_sync::mobile_sync_connect,
+            commands::mobile_sync::mobile_sync_disconnect,
+            commands::mobile_sync::mobile_sync_sync_now,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

@@ -71,6 +71,7 @@
             void activateSettingsLogs();
           } else if (tabId === "backupRestore") {
             void refreshSaveBackupSettingsPanel();
+            void refreshMobileSyncSettingsPanel();
           }
         });
       });

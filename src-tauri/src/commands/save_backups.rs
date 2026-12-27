@@ -1732,6 +1732,8 @@ pub fn backup_game_on_exit(
             let _ = app.emit("save-backup:updated", json!({ "source": "auto-exit", "entry": entry }));
         }
     }
+    drop(_guard);
+    crate::commands::mobile_sync::sync_after_exit(paths, prefs, config_name);
 }
 
 #[tauri::command]

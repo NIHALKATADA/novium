@@ -2650,6 +2650,61 @@
                 role="status"
                 aria-live="polite"
               ></p>
+              <section class="settings-backup-card settings-save-backup-card settings-mobile-sync-card">
+                <div class="settings-backup-card-copy">
+                  <h4 data-i18n="settings.mobileSync.cardTitle">Phone Sync (Google Drive)</h4>
+                  <p id="settingsMobileSyncSummary" class="settings-save-backup-meta">
+                    Checking Google Drive connection…
+                  </p>
+                  <p class="hint settings-mobile-sync-hint" data-i18n="settings.mobileSync.hint">
+                    Sends your desktop library to the Novium mobile app after every exit save. Sign in with the same Google account on your phone to see it there.
+                  </p>
+                </div>
+                <div class="settings-mobile-sync-fields">
+                  <label class="settings-mobile-sync-field" for="settingsMobileSyncClientId">
+                    <span data-i18n="settings.mobileSync.clientIdLabel">Google OAuth Client ID (Desktop app)</span>
+                    <input
+                      type="text"
+                      id="settingsMobileSyncClientId"
+                      autocomplete="off"
+                      spellcheck="false"
+                      placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                    />
+                  </label>
+                  <label class="settings-mobile-sync-field" for="settingsMobileSyncClientSecret">
+                    <span data-i18n="settings.mobileSync.clientSecretLabel">Google OAuth Client Secret</span>
+                    <input
+                      type="password"
+                      id="settingsMobileSyncClientSecret"
+                      autocomplete="off"
+                      spellcheck="false"
+                      placeholder="GOCSPX-…"
+                    />
+                  </label>
+                </div>
+                <div class="settings-save-backup-actions">
+                  <button
+                    id="settingsMobileSyncConnectBtn"
+                    type="button"
+                    data-i18n="settings.mobileSync.connect"
+                  >
+                    Connect Google Drive
+                  </button>
+                  <button
+                    id="settingsMobileSyncDisconnectBtn"
+                    type="button"
+                    data-i18n="settings.mobileSync.disconnect"
+                  >
+                    Disconnect
+                  </button>
+                </div>
+                <p
+                  id="settingsMobileSyncStatus"
+                  class="settings-data-status"
+                  role="status"
+                  aria-live="polite"
+                ></p>
+              </section>
               <div>
                 <h4 data-i18n="settings.backup.title">Backup &amp; Restore</h4>
                 <p

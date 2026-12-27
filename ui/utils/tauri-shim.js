@@ -1358,6 +1358,41 @@
       safeInvoke("save_bundle_import_apply", { payload: payload ?? {} }, { ok: false }),
     installLudusavi: () =>
       safeInvoke("save_backup_install_ludusavi", {}, { ok: false }),
+    getMobileSyncStatus: () =>
+      safeInvoke(
+        "mobile_sync_status",
+        {},
+        {
+          success: false,
+          connected: false,
+          configured: false,
+          clientId: "",
+          hasClientSecret: false,
+          email: null,
+          lastSyncAt: null,
+          lastSyncOk: null,
+          lastSyncMessage: "",
+          gamesCount: 0,
+        },
+      ),
+    connectMobileSync: (payload = {}) =>
+      safeInvoke(
+        "mobile_sync_connect",
+        { payload: payload ?? {} },
+        { success: false, error: "Google Drive connection failed." },
+      ),
+    disconnectMobileSync: () =>
+      safeInvoke(
+        "mobile_sync_disconnect",
+        {},
+        { success: false, connected: false, error: "Disconnect failed." },
+      ),
+    syncMobileNow: () =>
+      safeInvoke(
+        "mobile_sync_sync_now",
+        {},
+        { success: false, error: "Google Drive sync failed." },
+      ),
     getChangelogs: (payload = {}) =>
       safeInvoke("settings_changelogs_list", { payload: payload ?? {} }, { ok: false, releases: [] }),
     listLogSources: () =>
