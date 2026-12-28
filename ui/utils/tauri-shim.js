@@ -1365,9 +1365,8 @@
         {
           success: false,
           connected: false,
-          configured: false,
-          clientId: "",
-          hasClientSecret: false,
+          brokerConfigured: false,
+          needsReconnect: false,
           email: null,
           lastSyncAt: null,
           lastSyncOk: null,
@@ -1870,16 +1869,20 @@
     ipcRenderer: {
       on: (channel, func) => {
         if (typeof func !== "function") return () => {};
-        if (!ipcListeners.has(channel)) ipcListeners.set(channel, new Map());
-        const map = ipcListeners.get(channel);
-        const prevOff = map.get(func);
+        const prevOff = ipcListeners.get(channel)?.get(func);
         if (typeof prevOff === "function") prevOff();
+        let map = ipcListeners.get(channel);
+        if (!map) {
+          map = new Map();
+          ipcListeners.set(channel, map);
+        }
         let rawOff = () => {};
         const wrappedOff = () => {
           rawOff();
-          if (map.get(func) === wrappedOff) {
-            map.delete(func);
-            if (map.size === 0) ipcListeners.delete(channel);
+          const currentMap = ipcListeners.get(channel);
+          if (currentMap?.get(func) === wrappedOff) {
+            currentMap.delete(func);
+            if (currentMap.size === 0) ipcListeners.delete(channel);
           }
         };
         rawOff = subscribeEvent(channel, func);

@@ -98,7 +98,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if !argv.iter().any(|a| a == "--start-in-tray") {
-                let _ = window_mgr::ensure_main_window(app);
+                window_mgr::ensure_main_window_async(app);
             }
         }))
         .setup(move |app| {

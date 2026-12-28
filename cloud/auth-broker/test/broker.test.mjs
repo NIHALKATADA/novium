@@ -212,3 +212,63 @@ test("expired ticket and Google access_denied are handled cleanly", async () => 
   assert.equal(expiredRes.status, 400);
   assert.equal((await expiredRes.json()).error, "ticket_expired");
 });
+
+test("rejects oversized JSON payloads, wrong HTTP methods, and handles upstream network errors cleanly", async () => {
+  const failingFetch = async () => {
+    throw new Error("socket hang up");
+  };
+  const handler = createBrokerHandler({ fetchImpl: failingFetch, nowFn: () => 1_770_000_000_000 });
+
+  // Wrong HTTP method -> 405 with Allow header
+  const wrongMethodRes = await handler(
+    new Request("https://auth.novium.test/v1/google/token", { method: "GET" }),
+    TEST_ENV
+  );
+  assert.equal(wrongMethodRes.status, 405);
+  assert.equal(wrongMethodRes.headers.get("allow"), "POST");
+  assert.equal(wrongMethodRes.headers.get("referrer-policy"), "no-referrer");
+
+  // Oversized POST body -> 413
+  const oversized = JSON.stringify({ refresh_token: "a".repeat(20_000) });
+  const largeRes = await handler(
+    new Request("https://auth.novium.test/v1/google/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: oversized,
+    }),
+    TEST_ENV
+  );
+  assert.equal(largeRes.status, 413);
+  assert.equal((await largeRes.json()).error, "payload_too_large");
+
+  // Upstream network failure on /refresh -> clean 502 JSON
+  const refreshFailRes = await handler(
+    new Request("https://auth.novium.test/v1/google/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: "1//valid-token" }),
+    }),
+    TEST_ENV
+  );
+  assert.equal(refreshFailRes.status, 502);
+  assert.equal((await refreshFailRes.json()).error, "upstream_unavailable");
+
+  // Upstream network failure on /callback -> clean loopback error redirect
+  const verifier = "verifier-123456789012345678901234567890123456789012345";
+  const challenge = await sha256Base64Url(verifier);
+  const startUrl = new URL("https://auth.novium.test/v1/google/start");
+  startUrl.searchParams.set("redirect_uri", "http://127.0.0.1:41001/callback");
+  startUrl.searchParams.set("state", "state-9999999999999999");
+  startUrl.searchParams.set("code_challenge", challenge);
+  const startRes = await handler(new Request(startUrl), TEST_ENV);
+  const sealedState = new URL(startRes.headers.get("location")).searchParams.get("state");
+
+  const cbUrl = new URL("https://auth.novium.test/v1/google/callback");
+  cbUrl.searchParams.set("code", "code-fail");
+  cbUrl.searchParams.set("state", sealedState);
+  const cbRes = await handler(new Request(cbUrl), TEST_ENV);
+  assert.equal(cbRes.status, 302);
+  const dest = new URL(cbRes.headers.get("location"));
+  assert.equal(dest.searchParams.get("error"), "upstream_unavailable");
+  assert.equal(dest.searchParams.get("state"), "state-9999999999999999");
+});

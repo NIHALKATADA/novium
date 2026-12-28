@@ -2251,7 +2251,7 @@
             "settingsMobileSyncStatus",
             tUi("settings.mobileSync.syncing", "Syncing your library to Google Drive…"),
           );
-          const res = await window.api?.syncMobileSyncNow?.();
+          const res = await window.api?.syncMobileNow?.();
           if (res?.success) {
             setSettingsDataStatus(
               "settingsMobileSyncStatus",

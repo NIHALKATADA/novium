@@ -483,8 +483,18 @@ pub async fn xbox_pc_connect(app: AppHandle) -> Result<Value, String> {
         .await
         .map_err(|e| e.to_string())?;
 
-    let xbl_token = xbl_resp["Token"].as_str().unwrap_or("");
-    let uhs = xbl_resp["DisplayClaims"]["xui"][0]["uhs"].as_str().unwrap_or("");
+    let xbl_token = xbl_resp.get("Token").and_then(Value::as_str).unwrap_or("");
+    let uhs = xbl_resp
+        .get("DisplayClaims")
+        .and_then(|v| v.get("xui"))
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first())
+        .and_then(|v| v.get("uhs"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if xbl_token.is_empty() || uhs.is_empty() {
+        return Ok(json!({ "success": false, "error": "Xbox Live authentication failed." }));
+    }
     let xsts_resp: Value = client
         .post("https://xsts.auth.xboxlive.com/xsts/authorize")
         .header("x-xbl-contract-version", "1")
@@ -500,9 +510,20 @@ pub async fn xbox_pc_connect(app: AppHandle) -> Result<Value, String> {
         .await
         .map_err(|e| e.to_string())?;
 
-    let xsts_token = xsts_resp["Token"].as_str().unwrap_or("");
-    let xuid = xsts_resp["DisplayClaims"]["xui"][0]["xid"].as_str().unwrap_or("");
-    let gamertag = xsts_resp["DisplayClaims"]["xui"][0]["gtg"].as_str().unwrap_or("Xbox User");
+    let xsts_token = xsts_resp.get("Token").and_then(Value::as_str).unwrap_or("");
+    let xsts_xui = xsts_resp
+        .get("DisplayClaims")
+        .and_then(|v| v.get("xui"))
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.first());
+    let xuid = xsts_xui
+        .and_then(|v| v.get("xid"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let gamertag = xsts_xui
+        .and_then(|v| v.get("gtg"))
+        .and_then(Value::as_str)
+        .unwrap_or("Xbox User");
     if xsts_token.is_empty() || xuid.is_empty() {
         return Ok(json!({ "success": false, "error": "Xbox XSTS authorization failed." }));
     }
@@ -1216,13 +1237,32 @@ async fn pull_steam_cloud_for_config(
         {
             req = req.header("Cookie", cookie_header);
         }
-        let bytes = req
+        const MAX_STEAM_CLOUD_FILE_BYTES: u64 = 64 * 1024 * 1024;
+        let resp = req
             .send()
             .await
-            .map_err(|e| format!("Failed downloading Steam Cloud file: {e}"))?
+            .map_err(|e| format!("Failed downloading Steam Cloud file: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Steam Cloud download failed (HTTP {}).", resp.status()));
+        }
+        if let Some(len) = resp.content_length() {
+            if len > MAX_STEAM_CLOUD_FILE_BYTES {
+                return Err(format!(
+                    "Steam Cloud file exceeds maximum allowed size ({} MB).",
+                    MAX_STEAM_CLOUD_FILE_BYTES / (1024 * 1024)
+                ));
+            }
+        }
+        let bytes = resp
             .bytes()
             .await
             .map_err(|e| format!("Failed reading Steam Cloud file bytes: {e}"))?;
+        if bytes.len() as u64 > MAX_STEAM_CLOUD_FILE_BYTES {
+            return Err(format!(
+                "Steam Cloud file exceeds maximum allowed size ({} MB).",
+                MAX_STEAM_CLOUD_FILE_BYTES / (1024 * 1024)
+            ));
+        }
         crate::commands::epic::atomic_write_bytes(&staging_dir.join(rel_path), &bytes)
             .map_err(|e| format!("Failed saving Steam Cloud file: {e}"))?;
         downloaded += 1;

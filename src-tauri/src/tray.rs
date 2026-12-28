@@ -24,7 +24,7 @@ pub fn init_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             MENU_OPEN_ID => {
-                let _ = window_mgr::ensure_main_window(app);
+                window_mgr::ensure_main_window_async(app);
             }
             MENU_EXIT_ID => {
                 if let Some(state) = app.try_state::<AppState>() {
@@ -44,7 +44,7 @@ pub fn init_tray(app: &AppHandle) -> tauri::Result<()> {
                 button: MouseButton::Left,
                 ..
             } => {
-                let _ = window_mgr::ensure_main_window(tray.app_handle());
+                window_mgr::ensure_main_window_async(tray.app_handle());
             }
             _ => {}
         });

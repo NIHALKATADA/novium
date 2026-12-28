@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use rand::RngCore;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, State};
-use zip::write::FileOptions;
+use zip::write::SimpleFileOptions as FileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::app_state::AppState;
@@ -40,11 +40,31 @@ pub struct LudusaviConfigSummary {
 
 fn unquote_yaml_scalar(raw: &str) -> String {
     let trimmed = raw.trim();
-    if trimmed.len() >= 2
-        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
-            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
-    {
-        trimmed[1..trimmed.len() - 1].to_string()
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                match chars.next() {
+                    Some('\\') => out.push('\\'),
+                    Some('"') => out.push('"'),
+                    Some('n') => out.push('\n'),
+                    Some('r') => out.push('\r'),
+                    Some('t') => out.push('\t'),
+                    Some(other) => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                    None => out.push('\\'),
+                }
+            } else {
+                out.push(ch);
+            }
+        }
+        out
+    } else if trimmed.len() >= 2 && trimmed.starts_with('\'') && trimmed.ends_with('\'') {
+        trimmed[1..trimmed.len() - 1].replace("''", "'")
     } else {
         trimmed.to_string()
     }
@@ -298,7 +318,12 @@ pub fn upsert_ludusavi_custom_game_yaml(yaml: &str, title: &str, save_dir: &Path
         if !has_custom_games {
             out.push("customGames:".to_string());
         }
-        let quoted_title = format!("\"{}\"", clean_title.replace('"', "\\\""));
+        let escaped_title = clean_title
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\r', " ")
+            .replace('\n', " ");
+        let quoted_title = format!("\"{escaped_title}\"");
         out.push(format!("  - name: {quoted_title}"));
         out.push("    integration: extend".to_string());
         out.push("    files:".to_string());
@@ -317,7 +342,8 @@ pub fn register_ludusavi_custom_save_dir(title: &str, save_dir: &Path) -> Result
     let raw = fs::read_to_string(&cfg_path).unwrap_or_else(|_| "---\n".to_string());
     let next = upsert_ludusavi_custom_game_yaml(&raw, title, save_dir);
     if next != raw {
-        fs::write(&cfg_path, next).map_err(|e| format!("Failed to update config.yaml: {e}"))?;
+        crate::commands::epic::atomic_write_bytes(&cfg_path, next.as_bytes())
+            .map_err(|e| format!("Failed to update config.yaml: {e}"))?;
     }
     Ok(())
 }
@@ -3879,11 +3905,14 @@ fn inspect_portable_save_zip(archive_path: &Path) -> Result<InspectedPortableSav
         if entry.is_dir() {
             continue;
         }
-        let zip_name = entry.name().to_string();
+        let zip_name = entry
+            .name()
+            .map_err(|e| format!("Invalid archive entry name: {e}"))?
+            .to_string();
         if has_manifest_files_prefix && zip_name == "manifest.json" {
             continue;
         }
-        let Some(enclosed) = entry.enclosed_name().map(Path::to_path_buf) else {
+        let Some(enclosed) = entry.enclosed_name() else {
             return Err(format!("Unsafe path inside archive: {zip_name}"));
         };
         let Some(clean_enclosed) = sanitize_zip_rel_path(&enclosed) else {
@@ -5178,5 +5207,22 @@ backups:
             match_disk_backup_entry(&disk, None, &cfg_wc).expect("should match Wuchang");
         assert_eq!(matched_wc.0, "Wuchang: Fallen Feathers");
         assert_eq!(matched_wc.1.len(), 1);
+    }
+
+    #[test]
+    fn test_upsert_ludusavi_custom_game_yaml_matches_escaped_titles() {
+        let first = upsert_ludusavi_custom_game_yaml(
+            "customGames: []\n",
+            r#"Game\Name"#,
+            Path::new(r"C:\Saves\Slot1"),
+        );
+        let second = upsert_ludusavi_custom_game_yaml(
+            &first,
+            r#"Game\Name"#,
+            Path::new(r"C:\Saves\Slot2"),
+        );
+        assert_eq!(second.matches(r#"- name: "Game\\Name""#).count(), 1);
+        assert!(second.contains(r#""C:/Saves/Slot1""#));
+        assert!(second.contains(r#""C:/Saves/Slot2""#));
     }
 }

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -348,11 +348,11 @@ fn platform_id(raw: &str) -> &'static str {
     }
 }
 
-fn steam_header_url(app_id: &str) -> Option<String> {
+fn steam_portrait_cover_url(app_id: &str) -> Option<String> {
     let digits = app_id.trim();
     if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
         Some(format!(
-            "https://cdn.akamai.steamstatic.com/steam/apps/{digits}/header.jpg"
+            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{digits}/library_600x900.jpg"
         ))
     } else {
         None
@@ -452,6 +452,9 @@ struct SchemaAchievement {
     description: String,
     hidden: bool,
     rarity: Option<f64>,
+    icon: String,
+    icon_gray: String,
+    icon_url: String,
 }
 
 fn is_achievement_like(map: &Map<String, Value>) -> bool {
@@ -521,6 +524,9 @@ fn collect_schema_item(
                 description: String::new(),
                 hidden: false,
                 rarity: None,
+                icon: String::new(),
+                icon_gray: String::new(),
+                icon_url: String::new(),
             });
         }
         Value::Object(map) => {
@@ -575,12 +581,36 @@ fn collect_schema_item(
                 .or_else(|| map.get("percent"))
                 .and_then(value_as_f64)
                 .filter(|f| f.is_finite() && *f > 0.0);
+            let icon = map
+                .get("icon")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string();
+            let icon_gray = map
+                .get("icon_gray")
+                .or_else(|| map.get("icongray"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string();
+            let icon_url = map
+                .get("iconUrl")
+                .or_else(|| map.get("unlockedIconLink"))
+                .or_else(|| map.get("unlockedIconUrl"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string();
             out.push(SchemaAchievement {
                 id,
                 name,
                 description,
                 hidden,
                 rarity,
+                icon,
+                icon_gray,
+                icon_url,
             });
         }
         _ => {}
@@ -610,7 +640,128 @@ fn saved_entry_fields(v: &Value) -> (bool, Option<u64>) {
     }
 }
 
+const MAX_EMBEDDED_ACH_ICON_JPEG_BYTES: usize = 4 * 1024;
+const MAX_TOTAL_EMBEDDED_ACH_ICON_BYTES: usize = 2_500_000;
+
+fn encode_local_ach_icon_data_uri(path: &Path) -> Option<String> {
+    use base64::Engine;
+    use image::codecs::jpeg::JpegEncoder;
+    use std::io::Cursor;
+
+    let img = image::open(path).ok()?;
+    let thumb = img.thumbnail(48, 48).to_rgb8();
+    let mut buf = Vec::with_capacity(2048);
+    let mut quality = 68u8;
+    loop {
+        buf.clear();
+        let mut cursor = Cursor::new(&mut buf);
+        let mut encoder = JpegEncoder::new_with_quality(&mut cursor, quality);
+        encoder.encode_image(&thumb).ok()?;
+        if buf.len() <= MAX_EMBEDDED_ACH_ICON_JPEG_BYTES || quality <= 40 {
+            break;
+        }
+        quality = quality.saturating_sub(14);
+    }
+    if buf.is_empty() || buf.len() > MAX_EMBEDDED_ACH_ICON_JPEG_BYTES {
+        return None;
+    }
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&buf);
+    Some(format!("data:image/jpeg;base64,{encoded}"))
+}
+
+fn resolve_schema_icon_path(
+    paths: &AppPaths,
+    platform_raw: &str,
+    appid: &str,
+    rel_icon: &str,
+) -> Option<PathBuf> {
+    let trimmed = rel_icon.trim().trim_start_matches(['/', '\\']);
+    if trimmed.is_empty() || trimmed.contains("..") {
+        return None;
+    }
+    let plat = platform_raw.trim().to_ascii_lowercase();
+    let id = appid.trim();
+    if plat.is_empty() || id.is_empty() {
+        return None;
+    }
+    let dirs = [
+        paths.write_schema_dir.join(&plat).join(id),
+        paths.read_user_data_dir.join("schema").join(&plat).join(id),
+    ];
+    for dir in dirs {
+        let candidate = dir.join(trimmed);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn resolve_achievement_icon_url(
+    paths: &AppPaths,
+    platform_raw: &str,
+    appid: &str,
+    steam_app_id: &str,
+    ach: &SchemaAchievement,
+    allow_local_embed: bool,
+    embedded_icon_bytes: &mut usize,
+) -> Option<String> {
+    for direct in [&ach.icon_url, &ach.icon, &ach.icon_gray] {
+        let s = direct.trim();
+        if s.starts_with("https://") && s.len() <= 2048 {
+            return Some(s.to_string());
+        }
+    }
+    let rel = if !ach.icon.trim().is_empty() {
+        ach.icon.trim()
+    } else {
+        ach.icon_gray.trim()
+    };
+    if rel.is_empty() {
+        return None;
+    }
+    let steam_id = if !appid.is_empty() && appid.chars().all(|c| c.is_ascii_digit()) {
+        appid
+    } else if !steam_app_id.is_empty() && steam_app_id.chars().all(|c| c.is_ascii_digit()) {
+        steam_app_id
+    } else {
+        ""
+    };
+    if !steam_id.is_empty()
+        && (platform_raw.trim().to_ascii_lowercase().starts_with("steam")
+            || !steam_app_id.is_empty())
+    {
+        let file = rel.rsplit(['/', '\\']).next().unwrap_or(rel).trim();
+        if !file.is_empty()
+            && file
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        {
+            return Some(format!(
+                "https://shared.fastly.steamstatic.com/community_assets/images/apps/{steam_id}/{file}"
+            ));
+        }
+    }
+    if allow_local_embed && *embedded_icon_bytes < MAX_TOTAL_EMBEDDED_ACH_ICON_BYTES {
+        if let Some(local_path) = resolve_schema_icon_path(paths, platform_raw, appid, rel) {
+            if let Some(data_uri) = encode_local_ach_icon_data_uri(&local_path) {
+                if *embedded_icon_bytes + data_uri.len() <= MAX_TOTAL_EMBEDDED_ACH_ICON_BYTES {
+                    *embedded_icon_bytes += data_uri.len();
+                    return Some(data_uri);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn build_achievements_from_schema(
+    paths: &AppPaths,
+    platform_raw: &str,
+    appid: &str,
+    steam_app_id: &str,
+    allow_local_embed: bool,
+    embedded_icon_bytes: &mut usize,
     schema: &[SchemaAchievement],
     saved: &Map<String, Value>,
 ) -> (Vec<Value>, usize, u64) {
@@ -637,6 +788,17 @@ fn build_achievements_from_schema(
         obj.insert("name".to_string(), json!(ach.name));
         if !ach.description.is_empty() {
             obj.insert("description".to_string(), json!(ach.description));
+        }
+        if let Some(icon_url) = resolve_achievement_icon_url(
+            paths,
+            platform_raw,
+            appid,
+            steam_app_id,
+            ach,
+            allow_local_embed,
+            embedded_icon_bytes,
+        ) {
+            obj.insert("iconUrl".to_string(), json!(icon_url));
         }
         obj.insert("unlocked".to_string(), json!(unlocked));
         if unlocked {
@@ -702,7 +864,58 @@ fn http_cover_url(cfg: &Value) -> Option<String> {
     None
 }
 
-fn config_cover_url(cfg: &Value, platform_raw: &str, appid: &str) -> Option<String> {
+const MAX_EMBEDDED_COVER_JPEG_BYTES: usize = 48 * 1024;
+const MAX_TOTAL_EMBEDDED_COVER_BYTES: usize = 5 * 1024 * 1024;
+
+fn encode_local_cover_data_uri(path: &Path) -> Option<String> {
+    use base64::Engine;
+    use image::codecs::jpeg::JpegEncoder;
+    use std::io::Cursor;
+
+    let img = image::open(path).ok()?;
+    let thumb = img.thumbnail(260, 390).to_rgb8();
+    let mut buf = Vec::with_capacity(16 * 1024);
+    let mut quality = 74u8;
+    loop {
+        buf.clear();
+        let mut cursor = Cursor::new(&mut buf);
+        let mut encoder = JpegEncoder::new_with_quality(&mut cursor, quality);
+        encoder.encode_image(&thumb).ok()?;
+        if buf.len() <= MAX_EMBEDDED_COVER_JPEG_BYTES || quality <= 45 {
+            break;
+        }
+        quality = quality.saturating_sub(12);
+    }
+    if buf.is_empty() || buf.len() > MAX_EMBEDDED_COVER_JPEG_BYTES {
+        return None;
+    }
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&buf);
+    Some(format!("data:image/jpeg;base64,{encoded}"))
+}
+
+fn config_cover_url(
+    paths: &AppPaths,
+    cfg: &Value,
+    platform_raw: &str,
+    appid: &str,
+    embedded_bytes: &mut usize,
+) -> Option<String> {
+    if *embedded_bytes < MAX_TOTAL_EMBEDDED_COVER_BYTES {
+        let resolved = crate::commands::dashboard::resolve_artwork_paths(
+            paths,
+            Some(cfg),
+            None,
+            None,
+        );
+        if let Some(local_path) = resolved.cover.or(resolved.header) {
+            if let Some(data_uri) = encode_local_cover_data_uri(&local_path) {
+                if *embedded_bytes + data_uri.len() <= MAX_TOTAL_EMBEDDED_COVER_BYTES {
+                    *embedded_bytes += data_uri.len();
+                    return Some(data_uri);
+                }
+            }
+        }
+    }
     if let Some(url) = http_cover_url(cfg) {
         return Some(url);
     }
@@ -712,9 +925,9 @@ fn config_cover_url(cfg: &Value, platform_raw: &str, appid: &str) -> Option<Stri
         .map(str::trim)
         .unwrap_or("");
     if platform_raw.trim().to_ascii_lowercase().starts_with("steam") {
-        steam_header_url(appid).or_else(|| steam_header_url(steam_app_id))
+        steam_portrait_cover_url(appid).or_else(|| steam_portrait_cover_url(steam_app_id))
     } else {
-        steam_header_url(steam_app_id)
+        steam_portrait_cover_url(steam_app_id)
     }
 }
 
@@ -784,8 +997,13 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
     let mut games: Vec<Value> = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut matched_summary_keys: HashSet<String> = HashSet::new();
+    let mut blacklisted_game_ids: Vec<String> = Vec::new();
+    let mut blacklisted_id_set: HashSet<String> = HashSet::new();
+    let mut blacklisted_summary_keys: HashSet<String> = HashSet::new();
     let mut desktop_configs: Vec<Value> = Vec::new();
     let mut desktop_playtime: Map<String, Value> = Map::new();
+    let mut embedded_cover_bytes: usize = 0;
+    let mut embedded_ach_icon_bytes: usize = 0;
 
     for cfg in &configs {
         let config_name = cfg
@@ -808,6 +1026,20 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             continue;
         }
         let game_id = format!("desktop_{}", title_key.replace(' ', "_"));
+        let is_blacklisted = cfg
+            .get("blacklisted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if is_blacklisted {
+            if blacklisted_id_set.insert(game_id.clone()) {
+                blacklisted_game_ids.push(game_id);
+            }
+            if let Some(summary_key) = find_map_key(&summary_map, &[&title, config_name]) {
+                matched_summary_keys.insert(summary_key.clone());
+                blacklisted_summary_keys.insert(summary_key);
+            }
+            continue;
+        }
         if !seen_ids.insert(game_id) {
             continue;
         }
@@ -873,9 +1105,24 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             .cloned()
             .unwrap_or_default();
 
+        let steam_app_id = cfg
+            .get("steamAppId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let allow_local_icon_embed =
+            playtime_minutes > 0 || last_played_ms.is_some() || summary_unlocked > 0;
         let (achievements, total, unlocked, latest_earned_ms) = if !schema_achievements.is_empty() {
-            let (achs, unlocked_count, latest) =
-                build_achievements_from_schema(&schema_achievements, &saved_map);
+            let (achs, unlocked_count, latest) = build_achievements_from_schema(
+                paths,
+                &platform_raw,
+                &appid,
+                steam_app_id,
+                allow_local_icon_embed,
+                &mut embedded_ach_icon_bytes,
+                &schema_achievements,
+                &saved_map,
+            );
             let total = achs.len();
             (achs, total, unlocked_count, latest)
         } else if !saved_map.is_empty() {
@@ -897,7 +1144,13 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             .max(last_played_ms.unwrap_or(0))
             .max(latest_earned_ms);
         let status = game_status(total, unlocked, playtime_minutes, last_played_ms);
-        let cover_url = config_cover_url(cfg, &platform_raw, &appid);
+        let cover_url = config_cover_url(
+            paths,
+            cfg,
+            &platform_raw,
+            &appid,
+            &mut embedded_cover_bytes,
+        );
 
         games.push(build_game_json(
             &title,
@@ -937,7 +1190,7 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             continue;
         }
         let game_id = format!("desktop_{}", title_key.replace(' ', "_"));
-        if !seen_ids.insert(game_id) {
+        if blacklisted_id_set.contains(&game_id) || !seen_ids.insert(game_id) {
             continue;
         }
         let summary_obj = entry.as_object();
@@ -1010,6 +1263,12 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             })
     });
 
+    blacklisted_game_ids.sort();
+    let filtered_summary_map: Map<String, Value> = summary_map
+        .into_iter()
+        .filter(|(k, _)| !blacklisted_summary_keys.contains(k))
+        .collect();
+
     json!({
         "app": "Novium",
         "schema": SNAPSHOT_SCHEMA,
@@ -1017,12 +1276,13 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
         "exportedAt": exported_iso,
         "games": games,
         "accounts": [],
+        "blacklistedGameIds": blacklisted_game_ids,
         "desktop": {
             "configFormat": "novium-desktop-configs-v1",
             "configs": desktop_configs,
             "achievementCaches": {},
             "playtimeTotals": Value::Object(desktop_playtime),
-            "dashboardSummary": { "entries": Value::Object(summary_map) },
+            "dashboardSummary": { "entries": Value::Object(filtered_summary_map) },
         },
     })
 }
@@ -1904,7 +2164,7 @@ mod tests {
         assert_eq!(params.get("code_challenge_method").map(String::as_str), Some("S256"));
         assert_eq!(params.get("code_challenge").map(String::as_str), Some("challenge-abc"));
         assert_eq!(params.get("state").map(String::as_str), Some("state-xyz-12345678"));
-        assert!(params.get("client_id").is_none());
+        assert!(!params.contains_key("client_id"));
     }
 
     #[test]
@@ -2063,7 +2323,7 @@ mod tests {
         assert_eq!(first["status"], "playing");
         assert_eq!(
             first["coverUrl"],
-            "https://cdn.akamai.steamstatic.com/steam/apps/12345/header.jpg"
+            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/12345/library_600x900.jpg"
         );
         assert_eq!(first["playtimeMinutes"], 90);
         assert_eq!(first["addedAt"], "2026-01-02T03:04:05.000Z");
@@ -2100,6 +2360,78 @@ mod tests {
             snapshot["desktop"]["dashboardSummary"]["entries"]["Test Game Deluxe"]["total"],
             2
         );
+    }
+
+    #[test]
+    fn test_build_snapshot_excludes_blacklisted_games() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+        atomic_write_json(
+            &paths.write_configs_dir.join("Visible Game.json"),
+            &json!({
+                "name": "Visible Game",
+                "displayName": "Visible Game",
+                "platform": "steam",
+                "appid": "1001",
+                "blacklisted": false
+            }),
+        )
+        .unwrap();
+        atomic_write_json(
+            &paths.write_configs_dir.join("Hidden Flag Game.json"),
+            &json!({
+                "name": "Hidden Flag Game",
+                "displayName": "Hidden Flag Game",
+                "platform": "steam",
+                "appid": "1002",
+                "blacklisted": true
+            }),
+        )
+        .unwrap();
+        atomic_write_json(
+            &paths.write_configs_dir.join("Pref Blacklisted Game.json"),
+            &json!({
+                "name": "Pref Blacklisted Game",
+                "displayName": "Pref Blacklisted Game",
+                "platform": "steam-official",
+                "appid": "1003"
+            }),
+        )
+        .unwrap();
+        atomic_write_json(
+            &paths.write_user_data_dir.join("dashboard-summary.json"),
+            &json!({
+                "entries": {
+                    "Visible Game": { "unlocked": 5, "total": 10, "platform": "steam" },
+                    "Hidden Flag Game": { "unlocked": 1, "total": 10, "platform": "steam" },
+                    "Pref Blacklisted Game": { "unlocked": 2, "total": 10, "platform": "steam-official" }
+                }
+            }),
+        )
+        .unwrap();
+
+        let prefs = json!({
+            "blacklistedConfigKeys": ["1003::steam-official"]
+        });
+        let snapshot = build_snapshot(&paths, &prefs, Utc::now());
+        let games = snapshot["games"].as_array().unwrap();
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0]["title"], "Visible Game");
+
+        let blacklisted = snapshot["blacklistedGameIds"].as_array().unwrap();
+        assert_eq!(
+            blacklisted,
+            &vec![
+                json!("desktop_hidden_flag_game"),
+                json!("desktop_pref_blacklisted_game")
+            ]
+        );
+        let summary_entries = snapshot["desktop"]["dashboardSummary"]["entries"]
+            .as_object()
+            .unwrap();
+        assert!(summary_entries.contains_key("Visible Game"));
+        assert!(!summary_entries.contains_key("Hidden Flag Game"));
+        assert!(!summary_entries.contains_key("Pref Blacklisted Game"));
     }
 
     #[test]

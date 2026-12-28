@@ -71,7 +71,8 @@ const EPIC_AUTH_BRIDGE_JS: &str = r#"
 (function () {
   try {
     var host = ((window.location && window.location.hostname) || "").toLowerCase();
-    if (!host.endsWith("epicgames.com") && host !== "localhost" && host !== "127.0.0.1") {
+    var isEpicHost = host === "epicgames.com" || host.endsWith(".epicgames.com");
+    if (!isEpicHost && host !== "localhost" && host !== "127.0.0.1") {
       return;
     }
     var dispatched = false;
@@ -105,8 +106,9 @@ const EPIC_AUTH_BRIDGE_JS: &str = r#"
         var isCallbackPath =
           (u.hostname === "localhost" || u.hostname === "127.0.0.1") &&
           path.indexOf("/launcher/authorized") >= 0;
+        var uHost = u.hostname.toLowerCase();
         var isEpicRedirect =
-          u.hostname.toLowerCase().endsWith("epicgames.com") &&
+          (uHost === "epicgames.com" || uHost.endsWith(".epicgames.com")) &&
           path.indexOf("/id/api/redirect") === 0;
         if (isCallbackPath || isEpicRedirect) {
           var qCode = validCode(u.searchParams.get("code"));
@@ -1967,6 +1969,8 @@ async fn write_epic_official_schema(
             },
             "icon": icon_rel,
             "icon_gray": icon_gray_rel,
+            "iconUrl": item.icon_url,
+            "iconGrayUrl": item.icon_gray_url,
             "name": item.api_name,
         }));
 
@@ -2055,18 +2059,22 @@ async fn cache_epic_store_images(
     if product_id.trim().is_empty() {
         return (false, false);
     }
+    let safe_product_id = sanitize_config_name(product_id);
+    if safe_product_id.is_empty() {
+        return (false, false);
+    }
     let image_dir = paths
         .write_images_dir
         .join("epic-official")
-        .join(sanitize_config_name(product_id));
-    let mut portrait_saved = existing_artwork_file(&image_dir, product_id).is_some();
+        .join(&safe_product_id);
+    let mut portrait_saved = existing_artwork_file(&image_dir, &safe_product_id).is_some();
     let mut header_saved = existing_artwork_file(&image_dir, "header").is_some();
 
     if let Some(item) = catalog_item {
         if !portrait_saved {
             for url in catalog_image_urls(item, &["DieselGameBoxTall", "OfferImageTall"]) {
                 let ext = ext_from_image_url(&url, ".jpg");
-                let dest = image_dir.join(format!("{product_id}{ext}"));
+                let dest = image_dir.join(format!("{safe_product_id}{ext}"));
                 if download_binary_cached(client, &url, &dest).await {
                     portrait_saved = true;
                     break;
@@ -2102,7 +2110,7 @@ async fn cache_epic_store_images(
                         if !portrait_saved {
                             if let Some(url) = hero_obj.get("portraitBackgroundImageUrl").and_then(Value::as_str) {
                                 let ext = ext_from_image_url(url, ".jpg");
-                                let dest = image_dir.join(format!("{product_id}{ext}"));
+                                let dest = image_dir.join(format!("{safe_product_id}{ext}"));
                                 portrait_saved = download_binary_cached(client, url, &dest).await;
                             }
                         }

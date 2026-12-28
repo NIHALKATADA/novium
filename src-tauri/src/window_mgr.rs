@@ -874,6 +874,20 @@ pub fn ensure_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     Ok(window)
 }
 
+/// Safe entrypoint for main-thread callbacks (tray clicks, single-instance) and
+/// sync commands: focuses an existing main window directly, or builds a fresh
+/// main window on a worker thread so WebView2 init never deadlocks the UI loop.
+pub fn ensure_main_window_async(app: &AppHandle) {
+    if app.get_webview_window(MAIN_WINDOW_LABEL).is_some() {
+        let _ = ensure_main_window(app);
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let _ = ensure_main_window(&handle);
+    });
+}
+
 pub fn hide_window_cleanly(window: &WebviewWindow) {
     win32_windows::disable_dwm_transitions(window);
     let _ = window.hide();
@@ -995,7 +1009,7 @@ pub fn close_window(app: AppHandle) {
 pub fn tray_action(action: String, app: AppHandle) -> Result<(), String> {
     match parse_tray_action(&action) {
         Some(TrayAction::Open) => {
-            ensure_main_window(&app).map_err(|e| e.to_string())?;
+            ensure_main_window_async(&app);
             Ok(())
         }
         Some(TrayAction::Hide) => {

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use tauri::State;
-use zip::write::FileOptions;
+use zip::write::SimpleFileOptions as FileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::app_state::AppState;
@@ -748,7 +748,10 @@ fn extract_san_archive_to_cache(
         if entry.is_dir() {
             continue;
         }
-        let Some(rel) = is_safe_san_archive_rel(entry.name()) else {
+        let Ok(entry_name) = entry.name() else {
+            continue;
+        };
+        let Some(rel) = is_safe_san_archive_rel(&entry_name) else {
             continue;
         };
         let out_path = cache_dir.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));

@@ -210,7 +210,10 @@ pub fn validate_and_extract_enabler_zip(zip_path: &Path, stage_dir: &Path) -> Re
         let entry = archive
             .by_index(i)
             .map_err(|e| format!("Failed reading archive entry: {e}"))?;
-        let name = entry.name().replace('\\', "/");
+        let name = entry
+            .name()
+            .map_err(|e| format!("Invalid archive entry name: {e}"))?
+            .replace('\\', "/");
         if !entry.is_dir() && !is_safe_archive_rel(&name) {
             return Err("Unsafe archive path.".to_string());
         }
@@ -817,6 +820,15 @@ pub async fn achievement_enabler_command(
                 if let Ok(mut rt) = runtime().lock() {
                     rt.download_cancel.store(true, Ordering::Relaxed);
                     if let Some(mut ap) = rt.active_proc.take() {
+                        let pid = ap.child.id();
+                        #[cfg(target_os = "windows")]
+                        {
+                            use std::os::windows::process::CommandExt;
+                            let _ = Command::new("taskkill")
+                                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                                .creation_flags(0x08000000)
+                                .output();
+                        }
                         let _ = ap.child.kill();
                         rt.run.status = "stopped".to_string();
                         rt.run.active_processes = 0;
@@ -839,7 +851,7 @@ pub async fn achievement_enabler_command(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zip::write::FileOptions;
+    use zip::write::SimpleFileOptions as FileOptions;
 
     #[test]
     fn test_validate_and_extract_enabler_zip_rejects_traversal_and_extracts_valid() {

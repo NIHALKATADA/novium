@@ -76,19 +76,82 @@ fn steam_cdn_urls(appid: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
+const MAX_ARTWORK_BYTES: usize = 15 * 1024 * 1024;
+
+fn validate_artwork_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err("Invalid artwork URL.".to_string());
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| "Invalid artwork URL.".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("Artwork URL must use https.".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Artwork URL must not contain credentials.".to_string());
+    }
+    let Some(host) = parsed.host_str() else {
+        return Err("Artwork URL missing host.".to_string());
+    };
+    let lower_host = host.trim_end_matches('.').to_ascii_lowercase();
+    if lower_host.is_empty()
+        || lower_host == "localhost"
+        || lower_host.ends_with(".localhost")
+        || lower_host.ends_with(".local")
+        || lower_host.ends_with(".internal")
+    {
+        return Err("Artwork URL host is not allowed.".to_string());
+    }
+    let host_unbracketed = lower_host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = host_unbracketed.parse::<std::net::IpAddr>() {
+        let disallowed = match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_broadcast()
+                    || v4.is_multicast()
+                    || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_multicast()
+                    || (v6.segments()[0] & 0xfe00) == 0xfc00
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80
+            }
+        };
+        if disallowed {
+            return Err("Artwork URL IP address is not allowed.".to_string());
+        }
+    }
+    Ok(parsed.to_string())
+}
+
 async fn download_bytes(url: &str) -> Result<Vec<u8>, String> {
+    let safe_url = validate_artwork_url(url)?;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(12))
         .user_agent("Achievements")
         .build()
         .map_err(|e| e.to_string())?;
-    let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+    let resp = client.get(&safe_url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status()));
+    }
+    let _ = validate_artwork_url(resp.url().as_str())?;
+    if let Some(len) = resp.content_length() {
+        if len > MAX_ARTWORK_BYTES as u64 {
+            return Err("Artwork payload exceeds size limit.".to_string());
+        }
     }
     let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
     if bytes.is_empty() {
         return Err("Empty image payload".to_string());
+    }
+    if bytes.len() > MAX_ARTWORK_BYTES {
+        return Err("Artwork payload exceeds size limit.".to_string());
     }
     Ok(bytes.to_vec())
 }
@@ -632,8 +695,24 @@ pub fn covers_epic_catalog_images(_payload: Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_store_browse_assets_for_type;
+    use super::{parse_store_browse_assets_for_type, validate_artwork_url};
     use serde_json::json;
+
+    #[test]
+    fn test_validate_artwork_url_blocks_ssrf_and_allows_public_https() {
+        assert!(validate_artwork_url(
+            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1817070/library_600x900.jpg"
+        )
+        .is_ok());
+        assert!(validate_artwork_url("http://shared.fastly.steamstatic.com/header.jpg").is_err());
+        assert!(validate_artwork_url("https://localhost/secret").is_err());
+        assert!(validate_artwork_url("https://127.0.0.1/secret").is_err());
+        assert!(validate_artwork_url("https://169.254.169.254/latest/meta-data/").is_err());
+        assert!(validate_artwork_url("https://192.168.1.10/img.png").is_err());
+        assert!(validate_artwork_url("https://10.0.0.1/img.png").is_err());
+        assert!(validate_artwork_url("https://[::1]/img.png").is_err());
+        assert!(validate_artwork_url("https://user:pass@cdn.example.com/a.jpg").is_err());
+    }
 
     #[test]
     fn test_parse_store_browse_assets_resolves_hashed_capsule_and_header() {

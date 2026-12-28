@@ -578,13 +578,13 @@ fn resolve_cover_in_dir(dir: &Path, safe_appid: Option<&str>) -> Option<PathBuf>
     find_image_with_stems(dir, &stems)
 }
 
-struct ResolvedArtworkPaths {
-    hero: Option<PathBuf>,
-    header: Option<PathBuf>,
-    cover: Option<PathBuf>,
+pub(crate) struct ResolvedArtworkPaths {
+    pub(crate) hero: Option<PathBuf>,
+    pub(crate) header: Option<PathBuf>,
+    pub(crate) cover: Option<PathBuf>,
 }
 
-fn resolve_artwork_paths(
+pub(crate) fn resolve_artwork_paths(
     paths: &AppPaths,
     config: Option<&Value>,
     appid_override: Option<&str>,

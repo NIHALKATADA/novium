@@ -6,7 +6,7 @@ use std::process::Command;
 use rand::RngCore;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, State};
-use zip::write::FileOptions;
+use zip::write::SimpleFileOptions as FileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::app_state::AppState;
@@ -152,18 +152,25 @@ pub fn redact_log_secrets(msg: &str) -> String {
     out
 }
 
+fn truncate_log_tail_utf8(raw: &str, max_tail_bytes: usize) -> &str {
+    let mut keep_from = raw.len().saturating_sub(max_tail_bytes);
+    while keep_from < raw.len() && !raw.is_char_boundary(keep_from) {
+        keep_from += 1;
+    }
+    let aligned = raw[keep_from..]
+        .find('\n')
+        .map(|idx| keep_from + idx + 1)
+        .unwrap_or(keep_from);
+    &raw[aligned..]
+}
+
 pub fn append_app_log(logs_dir: &Path, level: &str, msg: &str) {
     let _ = fs::create_dir_all(logs_dir);
     let path = logs_dir.join("app.log");
     if let Ok(meta) = fs::metadata(&path) {
         if meta.len() > 4 * 1024 * 1024 {
             if let Ok(raw) = fs::read_to_string(&path) {
-                let keep_from = raw.len().saturating_sub(1024 * 1024);
-                let aligned = raw[keep_from..]
-                    .find('\n')
-                    .map(|idx| keep_from + idx + 1)
-                    .unwrap_or(keep_from);
-                let _ = fs::write(&path, &raw[aligned..]);
+                let _ = fs::write(&path, truncate_log_tail_utf8(&raw, 1024 * 1024));
             }
         }
     }
@@ -613,7 +620,7 @@ pub async fn profile_backup_restore(
         let mut restored = 0usize;
         for idx in 0..archive.len() {
             let mut entry = archive.by_index(idx).map_err(|e| e.to_string())?;
-            let Some(enclosed) = entry.enclosed_name().map(Path::to_path_buf) else {
+            let Some(enclosed) = entry.enclosed_name() else {
                 continue;
             };
             if entry.is_dir() {
@@ -722,7 +729,16 @@ pub fn app_update_install() -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::redact_log_secrets;
+    use super::{redact_log_secrets, truncate_log_tail_utf8};
+
+    #[test]
+    fn truncates_multibyte_utf8_logs_without_panicking() {
+        let sample = "alpha 🎮 beta\n日本語タイトル\nfinal line\n";
+        for max_bytes in 0..=sample.len() + 2 {
+            let tail = truncate_log_tail_utf8(sample, max_bytes);
+            assert!(sample.ends_with(tail));
+        }
+    }
 
     #[test]
     fn redacts_retroachievements_api_key_from_url() {

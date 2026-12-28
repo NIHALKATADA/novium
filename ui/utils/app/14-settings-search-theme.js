@@ -708,6 +708,7 @@
 
         const styleResolver = document.createElement("iframe");
         styleResolver.className = "theme-preview-style-resolver";
+        styleResolver.title = "Theme preview style resolver";
         styleResolver.tabIndex = -1;
         styleResolver.setAttribute("aria-hidden", "true");
         const styleResolverReady = new Promise((resolve) => {

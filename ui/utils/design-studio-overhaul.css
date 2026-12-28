@@ -2733,8 +2733,8 @@ dialog.ds-saves-dialog::backdrop {
   opacity: 1;
   transform: translateY(0);
   transition:
-    opacity 280ms var(--ds-ease-out),
-    transform 680ms cubic-bezier(0.28, 1.24, 0.45, 1);
+    opacity 180ms var(--ds-ease-out),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ds-toast-pill.is-success { --ds-toast-accent: var(--ds-toast-success); }
@@ -2751,8 +2751,8 @@ dialog.ds-saves-dialog::backdrop {
   opacity: 0;
   transform: translateY(calc(100% + 24px));
   transition:
-    opacity 220ms ease-in,
-    transform 320ms cubic-bezier(0.4, 0, 1, 1);
+    opacity 140ms ease-in,
+    transform 160ms cubic-bezier(0.4, 0, 1, 1);
 }
 
 .ds-toast-icon {
@@ -5143,6 +5143,12 @@ dialog.ds-steam-cloud-dialog::backdrop {
   display: none;
 }
 
+body:has(#settingsMenu:not(.hidden), #statsModal:not(.hidden)) #noviumQuickStartCard {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
 .ds-qs-pill-toggle {
   margin: 0;
   padding: 8px 14px;
@@ -5261,8 +5267,8 @@ dialog.ds-steam-cloud-dialog::backdrop {
   margin: 0;
   padding: 0;
   border: 0;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   max-width: none;
   max-height: none;
   overflow: visible;
@@ -5432,6 +5438,26 @@ dialog.ds-steam-cloud-dialog::backdrop {
 
 #statsModal .settings-data-status:empty {
   display: none;
+}
+
+#statsModal .settings-stats-table {
+  width: 100%;
+  min-width: 0;
+}
+
+#statsModal .settings-stats-table th,
+#statsModal .settings-stats-table td {
+  padding: 10px 8px;
+}
+
+#statsModal .settings-stats-table thead th {
+  white-space: normal;
+  line-height: 1.25;
+  vertical-align: bottom;
+}
+
+#statsModal .settings-stats-table thead th.settings-stats-table-number {
+  text-align: right;
 }
 
 :root[data-theme="aero"] #statsModal :is(

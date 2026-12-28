@@ -277,7 +277,18 @@ pub fn shutdown_recorder() {
         if let Some(mut rec) = guard.take() {
             let _ = rec.stdin.write_all(b"{\"type\":\"shutdown\"}\n");
             let _ = rec.stdin.flush();
-            let _ = rec.child.wait();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            loop {
+                match rec.child.try_wait() {
+                    Ok(Some(_)) | Err(_) => break,
+                    Ok(None) if std::time::Instant::now() >= deadline => {
+                        let _ = rec.child.kill();
+                        let _ = rec.child.wait();
+                        break;
+                    }
+                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+                }
+            }
         }
     }
 }

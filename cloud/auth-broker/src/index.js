@@ -6,6 +6,7 @@ const DRIVE_SCOPE = "openid email https://www.googleapis.com/auth/drive.appdata"
 const STATE_TTL_MS = 10 * 60 * 1000;
 const TICKET_TTL_MS = 60 * 1000;
 const MAX_LOCAL_USED_JTIS = 2000;
+const MAX_JSON_BODY_BYTES = 16 * 1024;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -138,15 +139,51 @@ function extractEmailFromIdToken(idToken) {
   }
 }
 
-function jsonResponse(body, status = 200) {
+function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
+      ...extraHeaders,
     },
   });
+}
+
+function sanitizeErrorCode(raw, fallback) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  return /^[a-z0-9_.-]{1,64}$/i.test(s) ? s : fallback;
+}
+
+function sanitizeErrorDescription(raw, fallback) {
+  if (typeof raw !== "string") return fallback;
+  const cleaned = raw.replace(/[\r\n\t\u0000-\u001f\u007f]+/g, " ").trim();
+  if (!cleaned) return fallback;
+  return cleaned.length > 180 ? `${cleaned.slice(0, 177)}...` : cleaned;
+}
+
+async function readJsonBody(request, maxBytes = MAX_JSON_BODY_BYTES) {
+  const declaredLen = Number(request.headers.get("content-length") || "0");
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    return { status: 413, body: null };
+  }
+  let rawText = "";
+  try {
+    rawText = await request.text();
+  } catch {
+    return { status: 400, body: null };
+  }
+  if (encoder.encode(rawText).byteLength > maxBytes) {
+    return { status: 413, body: null };
+  }
+  try {
+    const parsed = JSON.parse(rawText);
+    return { status: 200, body: parsed && typeof parsed === "object" ? parsed : null };
+  } catch {
+    return { status: 400, body: null };
+  }
 }
 
 function redirectResponse(location) {
@@ -313,18 +350,33 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
         redirect_uri: brokerCallbackUri,
       });
 
-      const tokenRes = await fetchImpl(GOOGLE_TOKEN_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: form.toString(),
-      });
+      let tokenRes;
+      try {
+        tokenRes = await fetchImpl(GOOGLE_TOKEN_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: form.toString(),
+        });
+      } catch {
+        const dest = new URL(redirectUri);
+        dest.searchParams.set("error", "upstream_unavailable");
+        dest.searchParams.set(
+          "error_description",
+          "Could not reach Google token service. Please try again."
+        );
+        dest.searchParams.set("state", statePayload.state);
+        return redirectResponse(dest.toString());
+      }
       const tokenBody = await tokenRes.json().catch(() => ({}));
       if (!tokenRes.ok || !tokenBody?.access_token) {
         const dest = new URL(redirectUri);
-        dest.searchParams.set("error", String(tokenBody?.error || "token_exchange_failed"));
+        dest.searchParams.set("error", sanitizeErrorCode(tokenBody?.error, "token_exchange_failed"));
         dest.searchParams.set(
           "error_description",
-          String(tokenBody?.error_description || "Could not complete Google token exchange.")
+          sanitizeErrorDescription(
+            tokenBody?.error_description,
+            "Could not complete Google token exchange."
+          )
         );
         dest.searchParams.set("state", statePayload.state);
         return redirectResponse(dest.toString());
@@ -366,7 +418,14 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
     }
 
     if (method === "POST" && path === "/v1/google/token") {
-      const body = await request.json().catch(() => null);
+      const parsed = await readJsonBody(request);
+      if (parsed.status === 413) {
+        return jsonResponse(
+          { error: "payload_too_large", error_description: "Request body exceeds size limit." },
+          413
+        );
+      }
+      const body = parsed.body;
       const ticket = typeof body?.ticket === "string" ? body.ticket.trim() : "";
       const codeVerifier = typeof body?.code_verifier === "string" ? body.code_verifier.trim() : "";
       if (!ticket || !isSafeToken(codeVerifier, 43, 128)) {
@@ -404,7 +463,14 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
     }
 
     if (method === "POST" && path === "/v1/google/refresh") {
-      const body = await request.json().catch(() => null);
+      const parsed = await readJsonBody(request);
+      if (parsed.status === 413) {
+        return jsonResponse(
+          { error: "payload_too_large", error_description: "Request body exceeds size limit." },
+          413
+        );
+      }
+      const body = parsed.body;
       const refreshToken = typeof body?.refresh_token === "string" ? body.refresh_token.trim() : "";
       if (!refreshToken || refreshToken.length > 2048) {
         return jsonResponse(
@@ -420,18 +486,32 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
         grant_type: "refresh_token",
       });
 
-      const tokenRes = await fetchImpl(GOOGLE_TOKEN_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: form.toString(),
-      });
+      let tokenRes;
+      try {
+        tokenRes = await fetchImpl(GOOGLE_TOKEN_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: form.toString(),
+        });
+      } catch {
+        return jsonResponse(
+          {
+            error: "upstream_unavailable",
+            error_description: "Could not reach Google token service. Please try again.",
+          },
+          502
+        );
+      }
       const tokenBody = await tokenRes.json().catch(() => ({}));
       if (!tokenRes.ok || !tokenBody?.access_token) {
         const status = tokenRes.status >= 400 && tokenRes.status < 500 ? tokenRes.status : 502;
         return jsonResponse(
           {
-            error: String(tokenBody?.error || "refresh_failed"),
-            error_description: String(tokenBody?.error_description || "Token refresh failed."),
+            error: sanitizeErrorCode(tokenBody?.error, "refresh_failed"),
+            error_description: sanitizeErrorDescription(
+              tokenBody?.error_description,
+              "Token refresh failed."
+            ),
           },
           status
         );
@@ -445,6 +525,21 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
         out.refresh_token = tokenBody.refresh_token.trim();
       }
       return jsonResponse(out);
+    }
+
+    const allowedMethods = {
+      "/health": "GET",
+      "/v1/google/start": "GET",
+      "/v1/google/callback": "GET",
+      "/v1/google/token": "POST",
+      "/v1/google/refresh": "POST",
+    };
+    if (Object.prototype.hasOwnProperty.call(allowedMethods, path)) {
+      return jsonResponse(
+        { error: "method_not_allowed", error_description: `Use ${allowedMethods[path]} for ${path}.` },
+        405,
+        { Allow: allowedMethods[path] }
+      );
     }
 
     return jsonResponse({ error: "not_found", error_description: "Unknown route." }, 404);
