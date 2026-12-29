@@ -90,6 +90,8 @@ struct DriveAuth {
     games_count: u64,
     sync_file_id: String,
     last_payload_hash: String,
+    last_remote_modified_ms: u64,
+    last_remote_md5: String,
 }
 
 impl DriveAuth {
@@ -123,6 +125,8 @@ impl DriveAuth {
             games_count: n("lastGameCount"),
             sync_file_id: s("syncFileId"),
             last_payload_hash: s("lastPayloadHash"),
+            last_remote_modified_ms: n("lastRemoteModifiedMs"),
+            last_remote_md5: s("lastRemoteMd5"),
         }
     }
 
@@ -140,6 +144,8 @@ impl DriveAuth {
             "lastGameCount": self.games_count,
             "syncFileId": self.sync_file_id,
             "lastPayloadHash": self.last_payload_hash,
+            "lastRemoteModifiedMs": self.last_remote_modified_ms,
+            "lastRemoteMd5": self.last_remote_md5,
         })
     }
 }
@@ -2134,6 +2140,45 @@ struct DriveRemoteFileInfo {
     id: String,
     modified_ms: u64,
     size: u64,
+    md5_checksum: String,
+}
+
+fn should_pull_remote_snapshot(auth: &DriveAuth, info: &DriveRemoteFileInfo) -> bool {
+    if info.size == 0 {
+        return false;
+    }
+    if !info.md5_checksum.is_empty() && !auth.last_remote_md5.is_empty() {
+        return info.md5_checksum != auth.last_remote_md5;
+    }
+    if auth.last_remote_modified_ms > 0 && info.modified_ms > 0 {
+        return info.modified_ms > auth.last_remote_modified_ms;
+    }
+    auth.last_sync_at_ms == 0 || info.modified_ms > auth.last_sync_at_ms.saturating_add(1500)
+}
+
+fn preserved_mobile_games_cache_path(paths: &AppPaths) -> PathBuf {
+    paths
+        .write_user_data_dir
+        .join("cache")
+        .join("mobile-preserved-games.json")
+}
+
+fn load_preserved_mobile_games(paths: &AppPaths) -> Vec<Value> {
+    read_json_safe(&preserved_mobile_games_cache_path(paths))
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+}
+
+fn save_preserved_mobile_games(paths: &AppPaths, games: &[Value]) {
+    let path = preserved_mobile_games_cache_path(paths);
+    if games.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = crate::commands::atomic_write_json(&path, &Value::Array(games.to_vec()));
 }
 
 fn is_retryable_status(status: u16) -> bool {
@@ -2176,7 +2221,7 @@ async fn drive_find_sync_file(
         let direct = send_with_retry(|| {
             client
                 .get(format!("{DRIVE_FILES_URL}/{}", cached_file_id.trim()))
-                .query(&[("fields", "id,name,modifiedTime,size,trashed")])
+                .query(&[("fields", "id,name,modifiedTime,size,md5Checksum,trashed")])
                 .bearer_auth(access_token)
                 .send()
         })
@@ -2199,6 +2244,12 @@ async fn drive_find_sync_file(
                                 id: id.to_string(),
                                 modified_ms: parse_iso_or_epoch(body.get("modifiedTime")).unwrap_or(0),
                                 size: body.get("size").and_then(value_as_u64).unwrap_or(0),
+                                md5_checksum: body
+                                    .get("md5Checksum")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .trim()
+                                    .to_string(),
                             }));
                         }
                     }
@@ -2213,7 +2264,7 @@ async fn drive_find_sync_file(
             .query(&[
                 ("spaces", "appDataFolder"),
                 ("q", "name = 'novium-sync.json' and trashed = false"),
-                ("fields", "files(id,name,modifiedTime,size)"),
+                ("fields", "files(id,name,modifiedTime,size,md5Checksum)"),
                 ("orderBy", "modifiedTime desc"),
                 ("pageSize", "10"),
             ])
@@ -2249,6 +2300,12 @@ async fn drive_find_sync_file(
                 id: id.to_string(),
                 modified_ms: parse_iso_or_epoch(file.get("modifiedTime")).unwrap_or(0),
                 size: file.get("size").and_then(value_as_u64).unwrap_or(0),
+                md5_checksum: file
+                    .get("md5Checksum")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
             })
         });
     Ok(info)
@@ -2331,13 +2388,13 @@ async fn drive_upload_media(
     access_token: &str,
     file_id: &str,
     body_bytes: Vec<u8>,
-) -> Result<(), DriveFailure> {
+) -> Result<(u64, String), DriveFailure> {
     let response = send_with_retry(|| {
         client
             .patch(format!("{DRIVE_UPLOAD_URL}/{file_id}"))
             .query(&[
                 ("uploadType", "media"),
-                ("fields", "id,name,modifiedTime,size"),
+                ("fields", "id,name,modifiedTime,size,md5Checksum"),
             ])
             .bearer_auth(access_token)
             .header(reqwest::header::CONTENT_TYPE, "application/json; charset=utf-8")
@@ -2355,7 +2412,15 @@ async fn drive_upload_media(
             response.status().as_u16()
         )));
     }
-    Ok(())
+    let body = response.json::<Value>().await.unwrap_or_else(|_| json!({}));
+    let modified_ms = parse_iso_or_epoch(body.get("modifiedTime")).unwrap_or(0);
+    let md5 = body
+        .get("md5Checksum")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    Ok((modified_ms, md5))
 }
 
 fn canonical_snapshot_hash(snapshot: &Value) -> String {
@@ -2577,7 +2642,7 @@ async fn upload_snapshot_with_auth(
     auth: &mut DriveAuth,
     client: &reqwest::Client,
     state_prefs_sync: Option<&std::sync::Mutex<Value>>,
-) -> Result<(String, u64), String> {
+) -> Result<(String, u64, bool), String> {
     let _guard = sync_mutex().lock().await;
 
     // 1. Ensure valid OAuth token BEFORE building the snapshot.
@@ -2595,18 +2660,16 @@ async fn upload_snapshot_with_auth(
         Err(other) => return Err(other.into_message()),
     };
 
-    // 3. True two-way sync: when Drive was updated more recently than our last sync
-    //    (e.g. user marked a game Finished or added a game on Mobile), pull & merge first.
+    // 3. True two-way sync: only download the remote snapshot when its Drive
+    //    md5Checksum / modifiedTime changed since our last sync. When skipped,
+    //    preserve Mobile-only games from our small local cache file.
     let mut effective_prefs = prefs.clone();
     let mut preserved_mobile_games: Vec<Value> = Vec::new();
     let mut merged_from_mobile = false;
 
     if let Some(ref info) = remote_info {
         auth.sync_file_id = info.id.clone();
-        let should_pull = info.size > 0
-            && (auth.last_sync_at_ms == 0
-                || info.modified_ms > auth.last_sync_at_ms.saturating_add(1500));
-        if should_pull {
+        if should_pull_remote_snapshot(auth, info) {
             let remote_json = match drive_download_sync_file(client, &token, &info.id).await {
                 Ok(v) => v,
                 Err(DriveFailure::Unauthorized) => {
@@ -2623,7 +2686,14 @@ async fn upload_snapshot_with_auth(
                 let prefs_clone = effective_prefs.clone();
                 let last_sync = auth.last_sync_at_ms;
                 let merge_out = tokio::task::spawn_blocking(move || {
-                    merge_remote_snapshot_into_desktop(&paths_clone, &prefs_clone, &remote_doc, last_sync)
+                    let out = merge_remote_snapshot_into_desktop(
+                        &paths_clone,
+                        &prefs_clone,
+                        &remote_doc,
+                        last_sync,
+                    );
+                    save_preserved_mobile_games(&paths_clone, &out.preserved_mobile_games);
+                    out
                 })
                 .await
                 .unwrap_or_default();
@@ -2640,7 +2710,20 @@ async fn upload_snapshot_with_auth(
                     merged_from_mobile = true;
                 }
                 preserved_mobile_games = merge_out.preserved_mobile_games;
+                if info.modified_ms > 0 {
+                    auth.last_remote_modified_ms = info.modified_ms;
+                }
+                if !info.md5_checksum.is_empty() {
+                    auth.last_remote_md5 = info.md5_checksum.clone();
+                }
             }
+        } else {
+            let paths_clone = paths.clone();
+            preserved_mobile_games = tokio::task::spawn_blocking(move || {
+                load_preserved_mobile_games(&paths_clone)
+            })
+            .await
+            .unwrap_or_default();
         }
     }
 
@@ -2667,12 +2750,20 @@ async fn upload_snapshot_with_auth(
         && !auth.last_payload_hash.is_empty()
         && auth.last_payload_hash == payload_hash
     {
+        if let Some(ref info) = remote_info {
+            if info.modified_ms > 0 {
+                auth.last_remote_modified_ms = info.modified_ms;
+            }
+            if !info.md5_checksum.is_empty() {
+                auth.last_remote_md5 = info.md5_checksum.clone();
+            }
+        }
         auth.last_sync_at_ms = now_ms();
         auth.last_sync_ok = Some(true);
         auth.games_count = games_count;
         auth.last_sync_message = format!("Library is up to date ({games_count} games)");
         let _ = save_auth(paths, auth);
-        return Ok((auth.last_sync_message.clone(), games_count));
+        return Ok((auth.last_sync_message.clone(), games_count, false));
     }
 
     let body_bytes =
@@ -2694,7 +2785,7 @@ async fn upload_snapshot_with_auth(
     auth.sync_file_id = file_id.clone();
 
     let upload_res = match drive_upload_media(client, &token, &file_id, body_bytes.clone()).await {
-        Ok(()) => Ok(()),
+        Ok(meta) => Ok(meta),
         Err(DriveFailure::Unauthorized) => {
             token = ensure_access_token(auth, paths, client, true).await?;
             drive_upload_media(client, &token, &file_id, body_bytes)
@@ -2705,18 +2796,24 @@ async fn upload_snapshot_with_auth(
     };
 
     match upload_res {
-        Ok(()) => {
+        Ok((remote_mod_ms, remote_md5)) => {
             auth.last_sync_at_ms = now_ms();
             auth.last_sync_ok = Some(true);
             auth.games_count = games_count;
             auth.last_payload_hash = payload_hash;
+            if remote_mod_ms > 0 {
+                auth.last_remote_modified_ms = remote_mod_ms;
+            }
+            if !remote_md5.is_empty() {
+                auth.last_remote_md5 = remote_md5;
+            }
             auth.last_sync_message = if merged_from_mobile {
                 format!("Merged mobile edits and synced {games_count} games to Google Drive")
             } else {
                 format!("Synced {games_count} games to Google Drive")
             };
             let _ = save_auth(paths, auth);
-            Ok((auth.last_sync_message.clone(), games_count))
+            Ok((auth.last_sync_message.clone(), games_count, merged_from_mobile))
         }
         Err(err) => {
             auth.last_sync_ok = Some(false);
@@ -2908,13 +3005,15 @@ async fn mobile_sync_connect_inner(_payload: Option<Value>, state: State<'_, App
         games_count: existing.as_ref().map(|a| a.games_count).unwrap_or(0),
         sync_file_id: existing.as_ref().map(|a| a.sync_file_id.clone()).unwrap_or_default(),
         last_payload_hash: String::new(),
+        last_remote_modified_ms: 0,
+        last_remote_md5: String::new(),
     };
     if let Err(err) = save_auth(&paths, &auth) {
         return json!({ "success": false, "error": err });
     }
 
     match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, Some(&state.prefs)).await {
-        Ok((message, games_count)) => json!({
+        Ok((message, games_count, _)) => json!({
             "success": true,
             "connected": true,
             "email": email,
@@ -3014,11 +3113,12 @@ async fn mobile_sync_sync_now_inner(state: State<'_, AppState>) -> Value {
         Err(err) => return json!({ "success": false, "connected": true, "error": err }),
     };
     match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, Some(&state.prefs)).await {
-        Ok((message, games_count)) => json!({
+        Ok((message, games_count, merged)) => json!({
             "success": true,
             "connected": true,
             "message": message,
             "gamesCount": games_count,
+            "mergedFromMobile": merged,
             "status": status_json(Some(&auth)),
         }),
         Err(err) => json!({
@@ -3028,6 +3128,101 @@ async fn mobile_sync_sync_now_inner(state: State<'_, AppState>) -> Value {
             "status": status_json(Some(&auth)),
         }),
     }
+}
+
+/// Silently syncs with Google Drive shortly after desktop boot so Mobile edits
+/// (such as Finished toggles or playtime) appear without manual Sync clicks.
+pub async fn sync_on_startup_background(app: tauri::AppHandle) {
+    use tauri::{Emitter, Manager};
+
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let paths = state.paths.clone();
+    let Some(mut auth) = tokio::task::spawn_blocking({
+        let p = paths.clone();
+        move || load_auth(&p)
+    })
+    .await
+    .ok()
+    .flatten() else {
+        return;
+    };
+    if !auth.is_connected() || auth.needs_reconnect() {
+        return;
+    }
+    let prefs = state
+        .prefs
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| json!({}));
+    let Ok(client) = http_client() else {
+        return;
+    };
+    match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, Some(&state.prefs)).await {
+        Ok((message, games_count, merged)) => {
+            append_app_log(
+                &paths.logs_dir,
+                "INFO",
+                &format!("Startup phone sync: {message} ({games_count} games)."),
+            );
+            if merged {
+                let _ = app.emit("configs:changed", json!({ "action": "mobile-sync" }));
+            }
+        }
+        Err(err) => append_app_log(
+            &paths.logs_dir,
+            "WARN",
+            &format!("Startup phone sync failed: {err}"),
+        ),
+    }
+}
+
+static DEBOUNCED_SYNC_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Schedules a debounced background sync (5s) after Desktop preference changes
+/// that affect Mobile (`finishedGames`, `blacklistedAppIds`, `blacklistedConfigKeys`).
+pub fn schedule_debounced_sync_detached(paths: AppPaths) {
+    let gen = DEBOUNCED_SYNC_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        if DEBOUNCED_SYNC_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
+            return;
+        }
+        let Some(mut auth) = tokio::task::spawn_blocking({
+            let p = paths.clone();
+            move || load_auth(&p)
+        })
+        .await
+        .ok()
+        .flatten() else {
+            return;
+        };
+        if !auth.is_connected() || auth.needs_reconnect() {
+            return;
+        }
+        let prefs = tokio::task::spawn_blocking({
+            let p = paths.clone();
+            move || crate::commands::prefs::load_or_init_prefs(&p)
+        })
+        .await
+        .unwrap_or_else(|_| json!({}));
+        let Ok(client) = http_client() else {
+            return;
+        };
+        match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, None).await {
+            Ok((message, games_count, _)) => append_app_log(
+                &paths.logs_dir,
+                "INFO",
+                &format!("Auto phone sync: {message} ({games_count} games)."),
+            ),
+            Err(err) => append_app_log(
+                &paths.logs_dir,
+                "WARN",
+                &format!("Auto phone sync failed: {err}"),
+            ),
+        }
+    });
 }
 
 /// Uploads the desktop library snapshot to Google Drive after an exit-save backup.
@@ -3081,7 +3276,7 @@ pub fn sync_after_exit(paths: &AppPaths, prefs: &Value, config_name: &str) {
             }
         };
         match upload_snapshot_with_auth(paths, prefs, &mut auth, &client, None).await {
-            Ok((message, games_count)) => append_app_log(
+            Ok((message, games_count, _)) => append_app_log(
                 &paths.logs_dir,
                 "INFO",
                 &format!("Exit save phone sync: {message} ({games_count} games) after \"{trimmed}\"."),
@@ -3673,6 +3868,33 @@ mod tests {
         assert_eq!(snap1["games"].as_array().unwrap().len(), 2);
         // Canonical hash ignores exportedAt so identical libraries skip redundant uploads.
         assert_eq!(canonical_snapshot_hash(&snap1), canonical_snapshot_hash(&snap2));
+
+        // Preserved mobile games cache round-trip and remote md5 skip check.
+        save_preserved_mobile_games(&paths, &merge_out.preserved_mobile_games);
+        let reloaded = load_preserved_mobile_games(&paths);
+        assert_eq!(reloaded.len(), 1);
+        assert_eq!(reloaded[0]["id"], "game_manual_zelda");
+
+        let mut auth = DriveAuth {
+            last_sync_at_ms: 1_767_000_000_000,
+            last_remote_modified_ms: 1_767_000_000_000,
+            last_remote_md5: "abc123".to_string(),
+            ..Default::default()
+        };
+        let same = DriveRemoteFileInfo {
+            id: "f1".to_string(),
+            modified_ms: 1_767_000_005_000,
+            size: 1024,
+            md5_checksum: "abc123".to_string(),
+        };
+        assert!(!should_pull_remote_snapshot(&auth, &same));
+        let changed = DriveRemoteFileInfo {
+            md5_checksum: "def456".to_string(),
+            ..same.clone()
+        };
+        assert!(should_pull_remote_snapshot(&auth, &changed));
+        auth.last_remote_md5.clear();
+        assert!(should_pull_remote_snapshot(&auth, &same));
     }
 
     #[test]

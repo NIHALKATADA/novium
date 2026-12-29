@@ -177,6 +177,26 @@ pub fn resolve_sound_path(paths: &AppPaths, file_name: &str) -> String {
         return path_to_achmedia_url(&default_candidate);
     }
 
+    // Backward-compatible extension fallback: if a saved preference still points
+    // to a legacy `.wav` filename after bundled sounds were transcoded to `.mp3`/`.ogg`,
+    // resolve the matching stem transparently.
+    if let Some(stem) = Path::new(trimmed).file_stem().and_then(|s| s.to_str()) {
+        for ext in SOUND_EXTENSIONS {
+            let alt_name = format!("{stem}.{ext}");
+            if alt_name.eq_ignore_ascii_case(trimmed) {
+                continue;
+            }
+            let alt_user = paths.read_user_data_dir.join("sounds").join(&alt_name);
+            if is_sound_file(&alt_user) {
+                return path_to_achmedia_url(&alt_user);
+            }
+            let alt_default = paths.sounds_default_dir.join(&alt_name);
+            if is_sound_file(&alt_default) {
+                return path_to_achmedia_url(&alt_default);
+            }
+        }
+    }
+
     String::new()
 }
 
@@ -655,6 +675,13 @@ mod tests {
         assert_eq!(
             resolve_sound_path(&paths, "unlock.wav"),
             path_to_achmedia_url(&unlock_wav)
+        );
+        // Stem fallback resolves legacy `.wav` preferences to transcoded `.mp3` sounds.
+        let ps5_mp3 = default_sounds_dir.join("Playstation5.mp3");
+        fs::write(&ps5_mp3, b"ID3").unwrap();
+        assert_eq!(
+            resolve_sound_path(&paths, "Playstation5.wav"),
+            path_to_achmedia_url(&ps5_mp3)
         );
         assert_eq!(resolve_sound_path(&paths, "../secret.wav"), "");
     }

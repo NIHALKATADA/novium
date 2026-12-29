@@ -156,6 +156,11 @@ pub fn run() {
                 tokio::time::sleep(std::time::Duration::from_secs(4)).await;
                 commands::folders::sync_unofficial_games_background(unofficial_boot_handle).await;
             });
+            let mobile_boot_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                commands::mobile_sync::sync_on_startup_background(mobile_boot_handle).await;
+            });
             commands::controller::sync_controller_prefs(app.handle(), &initial_prefs);
             commands::controller::spawn_controller_watcher(app.handle().clone());
             if !overlay_shortcut.trim().is_empty() {

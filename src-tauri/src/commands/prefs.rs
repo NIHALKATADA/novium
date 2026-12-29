@@ -462,6 +462,11 @@ pub fn preferences_update(
         if obj.keys().any(|k| k == "disableAchievementRecords" || k.starts_with("record")) {
             crate::commands::media_capture::sync_recorder_state(&state.paths, &committed);
         }
+        if obj.keys().any(|k| {
+            k == "finishedGames" || k == "blacklistedAppIds" || k == "blacklistedConfigKeys"
+        }) {
+            crate::commands::mobile_sync::schedule_debounced_sync_detached(state.paths.clone());
+        }
     }
     Ok(sanitize_preferences_for_renderer(&committed))
 }
