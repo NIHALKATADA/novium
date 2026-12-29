@@ -474,14 +474,39 @@ pub fn collect_auto_discovery_roots(prefs: &Value) -> Vec<(PathBuf, bool)> {
         }
     }
 
-    let mut default_paths: Vec<PathBuf> = vec![
-        PathBuf::from(r"C:\Users\Public\Documents\Steam\RUNE"),
-        PathBuf::from(r"C:\Users\Public\Documents\Steam\CODEX"),
-        PathBuf::from(r"C:\Users\Public\Documents\EMPRESS"),
-        PathBuf::from(r"C:\Users\Public\Documents\OnlineFix"),
-        PathBuf::from(r"C:\Users\Public\Documents\Goldberg SteamEmu Saves"),
-        PathBuf::from(r"C:\Games"),
-    ];
+    let mut default_paths: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        default_paths.extend([
+            PathBuf::from(r"C:\Users\Public\Documents\Steam\RUNE"),
+            PathBuf::from(r"C:\Users\Public\Documents\Steam\CODEX"),
+            PathBuf::from(r"C:\Users\Public\Documents\EMPRESS"),
+            PathBuf::from(r"C:\Users\Public\Documents\OnlineFix"),
+            PathBuf::from(r"C:\Users\Public\Documents\Goldberg SteamEmu Saves"),
+            PathBuf::from(r"C:\Games"),
+        ]);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = dirs::home_dir() {
+            default_paths.push(home.join("Games"));
+            default_paths.push(home.join("Library").join("Application Support").join("GSE Saves"));
+            default_paths.push(
+                home.join("Library")
+                    .join("Application Support")
+                    .join("Goldberg SteamEmu Saves"),
+            );
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(home) = dirs::home_dir() {
+            default_paths.push(home.join("Games"));
+            default_paths.push(home.join(".local").join("share").join("GSE Saves"));
+            default_paths.push(home.join(".local").join("share").join("Goldberg SteamEmu Saves"));
+            default_paths.push(home.join(".local").join("share").join("Steam").join("steamapps").join("compatdata"));
+        }
+    }
     if let Some(appdata) = dirs::config_dir() {
         default_paths.push(appdata.join("GSE Saves"));
         default_paths.push(appdata.join("Goldberg SteamEmu Saves"));
@@ -489,11 +514,14 @@ pub fn collect_auto_discovery_roots(prefs: &Value) -> Vec<(PathBuf, bool)> {
     if let Some(local_appdata) = dirs::data_local_dir() {
         default_paths.push(local_appdata.join("SKIDROW"));
     }
-    for letter in b'D'..=b'Z' {
-        let drive = format!("{}:\\", letter as char);
-        let dp = PathBuf::from(&drive);
-        if dp.is_dir() {
-            default_paths.push(dp);
+    #[cfg(target_os = "windows")]
+    {
+        for letter in b'D'..=b'Z' {
+            let drive = format!("{}:\\", letter as char);
+            let dp = PathBuf::from(&drive);
+            if dp.is_dir() {
+                default_paths.push(dp);
+            }
         }
     }
 
@@ -1597,14 +1625,38 @@ pub fn collect_fast_discovery_roots(prefs: &Value) -> Vec<(PathBuf, bool)> {
         }
     }
 
-    let mut default_paths: Vec<PathBuf> = vec![
-        PathBuf::from(r"C:\Users\Public\Documents\Steam\RUNE"),
-        PathBuf::from(r"C:\Users\Public\Documents\Steam\CODEX"),
-        PathBuf::from(r"C:\Users\Public\Documents\EMPRESS"),
-        PathBuf::from(r"C:\Users\Public\Documents\OnlineFix"),
-        PathBuf::from(r"C:\Users\Public\Documents\Goldberg SteamEmu Saves"),
-        PathBuf::from(r"C:\Games"),
-    ];
+    let mut default_paths: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        default_paths.extend([
+            PathBuf::from(r"C:\Users\Public\Documents\Steam\RUNE"),
+            PathBuf::from(r"C:\Users\Public\Documents\Steam\CODEX"),
+            PathBuf::from(r"C:\Users\Public\Documents\EMPRESS"),
+            PathBuf::from(r"C:\Users\Public\Documents\OnlineFix"),
+            PathBuf::from(r"C:\Users\Public\Documents\Goldberg SteamEmu Saves"),
+            PathBuf::from(r"C:\Games"),
+        ]);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = dirs::home_dir() {
+            default_paths.push(home.join("Games"));
+            default_paths.push(home.join("Library").join("Application Support").join("GSE Saves"));
+            default_paths.push(
+                home.join("Library")
+                    .join("Application Support")
+                    .join("Goldberg SteamEmu Saves"),
+            );
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(home) = dirs::home_dir() {
+            default_paths.push(home.join("Games"));
+            default_paths.push(home.join(".local").join("share").join("GSE Saves"));
+            default_paths.push(home.join(".local").join("share").join("Goldberg SteamEmu Saves"));
+        }
+    }
     if let Some(appdata) = dirs::config_dir() {
         default_paths.push(appdata.join("GSE Saves"));
         default_paths.push(appdata.join("Goldberg SteamEmu Saves"));
@@ -1613,11 +1665,16 @@ pub fn collect_fast_discovery_roots(prefs: &Value) -> Vec<(PathBuf, bool)> {
         default_paths.push(local_appdata.join("SKIDROW"));
     }
 
-    // Parse Steam libraryfolders.vdf instead of recursively crawling every drive letter.
-    let vdf_candidates = [
-        PathBuf::from(r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf"),
-        PathBuf::from(r"C:\Program Files\Steam\steamapps\libraryfolders.vdf"),
-    ];
+    // Parse Steam libraryfolders.vdf across Windows, macOS, and Linux instead of crawling drives.
+    let mut vdf_candidates: Vec<PathBuf> = Vec::new();
+    if let Some(steam_root) = crate::commands::accounts::read_steam_root_dir() {
+        vdf_candidates.push(steam_root.join("steamapps").join("libraryfolders.vdf"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        vdf_candidates.push(PathBuf::from(r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf"));
+        vdf_candidates.push(PathBuf::from(r"C:\Program Files\Steam\steamapps\libraryfolders.vdf"));
+    }
     for vdf in vdf_candidates {
         if let Ok(text) = fs::read_to_string(&vdf) {
             for lib_path in parse_steam_library_vdf_paths(&text) {
@@ -1626,17 +1683,20 @@ pub fn collect_fast_discovery_roots(prefs: &Value) -> Vec<(PathBuf, bool)> {
         }
     }
 
-    // Check only well-known top-level game folders on D:\-Z:\ (never full bare drive roots).
-    let well_known_subfolders = ["Games", "SteamLibrary", "Epic Games", "GOG Games"];
-    for letter in b'D'..=b'Z' {
-        let drive = PathBuf::from(format!("{}:\\", letter as char));
-        if !drive.is_dir() {
-            continue;
-        }
-        for sub in well_known_subfolders {
-            let cand = drive.join(sub);
-            if cand.is_dir() {
-                default_paths.push(cand);
+    // Check only well-known top-level game folders on D:\-Z:\ on Windows.
+    #[cfg(target_os = "windows")]
+    {
+        let well_known_subfolders = ["Games", "SteamLibrary", "Epic Games", "GOG Games"];
+        for letter in b'D'..=b'Z' {
+            let drive = PathBuf::from(format!("{}:\\", letter as char));
+            if !drive.is_dir() {
+                continue;
+            }
+            for sub in well_known_subfolders {
+                let cand = drive.join(sub);
+                if cand.is_dir() {
+                    default_paths.push(cand);
+                }
             }
         }
     }

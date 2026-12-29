@@ -1012,11 +1012,13 @@ fn resolve_save_dirs_for_config(
         push_dir(epic_cloud_stage);
 
         if appid.chars().all(|c| c.is_ascii_digit()) {
-            let steam_userdata = PathBuf::from(r"C:\Program Files (x86)\Steam\userdata");
-            if let Ok(entries) = fs::read_dir(steam_userdata) {
-                for entry in entries.flatten() {
-                    let cand = entry.path().join(appid);
-                    push_dir(cand);
+            if let Some(steam_root) = crate::commands::accounts::read_steam_root_dir() {
+                let steam_userdata = steam_root.join("userdata");
+                if let Ok(entries) = fs::read_dir(steam_userdata) {
+                    for entry in entries.flatten() {
+                        let cand = entry.path().join(appid);
+                        push_dir(cand);
+                    }
                 }
             }
         }

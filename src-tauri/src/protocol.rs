@@ -491,13 +491,28 @@ mod tests {
     fn test_decode_media_path_accepts_http_localhost_and_custom_scheme_and_blocks_traversal() {
         let from_http =
             decode_media_path("http://achmedia.localhost/C%3A%2FGames%2FMy%20Game%2Fhero.jpg");
+        #[cfg(windows)]
         assert_eq!(
             from_http,
             Some(PathBuf::from(r"C:\Games\My Game\hero.jpg"))
         );
+        #[cfg(not(windows))]
+        assert_eq!(
+            from_http,
+            Some(PathBuf::from("C:/Games/My Game/hero.jpg"))
+        );
 
         let from_scheme = decode_media_path("achmedia://localhost/C%3A%2FGames%2Fhero.jpg");
+        #[cfg(windows)]
         assert_eq!(from_scheme, Some(PathBuf::from(r"C:\Games\hero.jpg")));
+        #[cfg(not(windows))]
+        assert_eq!(from_scheme, Some(PathBuf::from("C:/Games/hero.jpg")));
+
+        #[cfg(not(windows))]
+        assert_eq!(
+            decode_media_path("http://achmedia.localhost/%2FUsers%2Ftest%2Fhero.jpg"),
+            Some(PathBuf::from("/Users/test/hero.jpg"))
+        );
 
         assert_eq!(
             decode_media_path("achmedia://localhost/C%3A%2F..%2FWindows%2Fwin.ini"),

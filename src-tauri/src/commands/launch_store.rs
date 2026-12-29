@@ -316,41 +316,121 @@ fn collect_steam_install_dirs() -> HashMap<String, PathBuf> {
 
 fn collect_epic_install_entries() -> Vec<EpicManifestEntry> {
     let mut out = Vec::new();
-    let program_data = std::env::var_os("ProgramData")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
-    let manifests_dir = program_data
-        .join("Epic")
-        .join("EpicGamesLauncher")
-        .join("Data")
-        .join("Manifests");
-    let Ok(entries) = fs::read_dir(&manifests_dir) else {
-        return out;
-    };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("item")) {
-            if let Ok(raw) = fs::read_to_string(&p) {
-                if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-                    let install_loc = v["InstallLocation"].as_str().unwrap_or("").trim();
-                    if install_loc.is_empty() {
-                        continue;
+    let mut manifests_dirs: Vec<PathBuf> = Vec::new();
+
+    #[cfg(target_os = "windows")]
+    {
+        let program_data = std::env::var_os("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+        manifests_dirs.push(
+            program_data
+                .join("Epic")
+                .join("EpicGamesLauncher")
+                .join("Data")
+                .join("Manifests"),
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        manifests_dirs.push(PathBuf::from(
+            "/Users/Shared/Epic/EpicGamesLauncher/Data/Manifests",
+        ));
+        if let Some(home) = dirs::home_dir() {
+            manifests_dirs.push(
+                home.join("Library")
+                    .join("Application Support")
+                    .join("Epic")
+                    .join("EpicGamesLauncher")
+                    .join("Data")
+                    .join("Manifests"),
+            );
+        }
+    }
+
+    for manifests_dir in manifests_dirs {
+        let Ok(entries) = fs::read_dir(&manifests_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("item"))
+            {
+                if let Ok(raw) = fs::read_to_string(&p) {
+                    if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                        let install_loc = v["InstallLocation"].as_str().unwrap_or("").trim();
+                        if install_loc.is_empty() {
+                            continue;
+                        }
+                        let loc_path = PathBuf::from(install_loc);
+                        if !loc_path.is_dir() {
+                            continue;
+                        }
+                        out.push(EpicManifestEntry {
+                            app_name: v["AppName"].as_str().unwrap_or("").trim().to_string(),
+                            display_name: v["DisplayName"].as_str().unwrap_or("").trim().to_string(),
+                            catalog_item_id: v["CatalogItemId"].as_str().unwrap_or("").trim().to_string(),
+                            install_location: loc_path,
+                            launch_executable: v["LaunchExecutable"].as_str().unwrap_or("").trim().to_string(),
+                        });
                     }
-                    let loc_path = PathBuf::from(install_loc);
-                    if !loc_path.is_dir() {
-                        continue;
-                    }
-                    out.push(EpicManifestEntry {
-                        app_name: v["AppName"].as_str().unwrap_or("").trim().to_string(),
-                        display_name: v["DisplayName"].as_str().unwrap_or("").trim().to_string(),
-                        catalog_item_id: v["CatalogItemId"].as_str().unwrap_or("").trim().to_string(),
-                        install_location: loc_path,
-                        launch_executable: v["LaunchExecutable"].as_str().unwrap_or("").trim().to_string(),
-                    });
                 }
             }
         }
     }
+
+    // Also detect Epic installs managed by Heroic Games Launcher / Legendary on macOS & Linux.
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut legendary_files: Vec<PathBuf> = Vec::new();
+        if let Some(cfg) = dirs::config_dir() {
+            legendary_files.push(
+                cfg.join("heroic")
+                    .join("legendaryConfig")
+                    .join("legendary")
+                    .join("installed.json"),
+            );
+            legendary_files.push(cfg.join("legendary").join("installed.json"));
+        }
+        for installed_json in legendary_files {
+            let Ok(raw) = fs::read_to_string(&installed_json) else {
+                continue;
+            };
+            let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) else {
+                continue;
+            };
+            for (app_key, item) in map {
+                let install_loc = item["install_path"].as_str().unwrap_or("").trim();
+                if install_loc.is_empty() {
+                    continue;
+                }
+                let loc_path = PathBuf::from(install_loc);
+                if !loc_path.is_dir() {
+                    continue;
+                }
+                let app_name = item["app_name"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&app_key)
+                    .to_string();
+                if out.iter().any(|e| e.app_name.eq_ignore_ascii_case(&app_name)) {
+                    continue;
+                }
+                out.push(EpicManifestEntry {
+                    app_name,
+                    display_name: item["title"].as_str().unwrap_or("").trim().to_string(),
+                    catalog_item_id: String::new(),
+                    install_location: loc_path,
+                    launch_executable: item["executable"].as_str().unwrap_or("").trim().to_string(),
+                });
+            }
+        }
+    }
+
     out
 }
 

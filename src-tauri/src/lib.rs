@@ -11,6 +11,7 @@ pub mod tray;
 pub mod watchers;
 pub mod window_mgr;
 
+#[cfg(target_os = "windows")]
 fn configure_webview2_browser_args(live_appdata: bool) {
     let roaming_dir = dirs::config_dir()
         .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
@@ -40,6 +41,7 @@ fn configure_webview2_browser_args(live_appdata: bool) {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn build_webview2_browser_args(existing: &str, disable_hw_accel: bool) -> String {
     let mut parts: Vec<String> = existing
         .split_whitespace()
@@ -77,6 +79,7 @@ pub fn run() {
     let force_start_in_tray = std::env::args().any(|arg| arg == "--start-in-tray");
     let _main_app_mutex = watchers::acquire_main_app_mutex();
     window_mgr::latch_startup_foreground();
+    #[cfg(target_os = "windows")]
     configure_webview2_browser_args(live_appdata);
 
     let thumbs_roaming = dirs::config_dir()

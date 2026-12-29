@@ -244,18 +244,126 @@ mod win32_procs {
 
 #[cfg(not(target_os = "windows"))]
 mod win32_procs {
+    use std::collections::HashSet;
+    use std::path::Path;
+    use std::process::Command;
+
     pub struct ProcInfo {
         pub exe_name_lc: String,
         pub full_path_lc: String,
     }
-    pub fn list_running_processes(_target_names: &std::collections::HashSet<String>) -> Vec<ProcInfo> {
-        Vec::new()
+
+    pub fn list_running_processes(target_names: &HashSet<String>) -> Vec<ProcInfo> {
+        let mut out = Vec::new();
+
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(entries) = std::fs::read_dir("/proc") {
+                for entry in entries.flatten() {
+                    let fname = entry.file_name();
+                    let pid_str = fname.to_string_lossy();
+                    if !pid_str.chars().all(|c| c.is_ascii_digit()) {
+                        continue;
+                    }
+                    let proc_dir = entry.path();
+                    let comm_lc = std::fs::read_to_string(proc_dir.join("comm"))
+                        .map(|s| s.trim().to_ascii_lowercase())
+                        .unwrap_or_default();
+                    let exe_path = std::fs::read_link(proc_dir.join("exe"))
+                        .map(|p| p.to_string_lossy().to_ascii_lowercase())
+                        .unwrap_or_default();
+                    let exe_base = Path::new(&exe_path)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(&comm_lc)
+                        .to_ascii_lowercase();
+
+                    // Also inspect /proc/<pid>/cmdline so Proton/Wine `.exe` games match cleanly.
+                    let mut candidates: Vec<(String, String)> = Vec::new();
+                    if !exe_base.is_empty() {
+                        candidates.push((exe_base, exe_path.clone()));
+                    } else if !comm_lc.is_empty() {
+                        candidates.push((comm_lc.clone(), exe_path.clone()));
+                    }
+                    if let Ok(raw_cmd) = std::fs::read(proc_dir.join("cmdline")) {
+                        for part in raw_cmd.split(|&b| b == 0) {
+                            if part.is_empty() {
+                                continue;
+                            }
+                            let token = String::from_utf8_lossy(part).trim().to_string();
+                            let norm = token.replace('\\', "/");
+                            if let Some(base) = Path::new(&norm).file_name().and_then(|n| n.to_str()) {
+                                let base_lc = base.to_ascii_lowercase();
+                                if base_lc.ends_with(".exe") || target_names.contains(&base_lc) {
+                                    candidates.push((base_lc, norm.to_ascii_lowercase()));
+                                }
+                            }
+                        }
+                    }
+
+                    for (name_lc, full_lc) in candidates {
+                        if target_names.is_empty() || target_names.contains(&name_lc) {
+                            out.push(ProcInfo {
+                                exe_name_lc: name_lc,
+                                full_path_lc: full_lc,
+                            });
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(output) = Command::new("ps").args(["-axo", "comm="]).output() {
+                if output.status.success() {
+                    let text = String::from_utf8_lossy(&output.stdout);
+                    for line in text.lines() {
+                        let full = line.trim();
+                        if full.is_empty() {
+                            continue;
+                        }
+                        let base = Path::new(full)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(full)
+                            .to_ascii_lowercase();
+                        if target_names.is_empty() || target_names.contains(&base) {
+                            out.push(ProcInfo {
+                                exe_name_lc: base,
+                                full_path_lc: full.to_ascii_lowercase(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let _ = target_names;
+
+        out
     }
+
     pub fn trim_process_tree_working_set() {}
+
     pub struct NamedMutex;
-    pub fn acquire_named_mutex(_name: &str) -> Option<NamedMutex> { None }
-    pub fn is_named_mutex_held(_name: &str) -> bool { false }
-    pub fn terminate_pid(_pid: u32) {}
+
+    pub fn acquire_named_mutex(_name: &str) -> Option<NamedMutex> {
+        Some(NamedMutex)
+    }
+
+    pub fn is_named_mutex_held(_name: &str) -> bool {
+        false
+    }
+
+    pub fn terminate_pid(pid: u32) {
+        if pid == 0 {
+            return;
+        }
+        let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+    }
 }
 
 fn match_running_config<'a>(configs: &'a [Value], procs: &[win32_procs::ProcInfo]) -> Option<&'a Value> {

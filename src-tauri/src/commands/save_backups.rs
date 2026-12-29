@@ -3434,6 +3434,41 @@ pub fn is_safe_target_save_dir(dir: &Path) -> Result<(), String> {
             return Err(format!("Protected system folder cannot be used as save target: {}", dir.display()));
         }
     }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let unix_norm = trimmed.trim_end_matches('/');
+        let blocked_unix = [
+            "",
+            "/bin",
+            "/sbin",
+            "/usr",
+            "/etc",
+            "/var",
+            "/lib",
+            "/lib64",
+            "/boot",
+            "/dev",
+            "/proc",
+            "/sys",
+            "/root",
+            "/home",
+            "/Users",
+            "/System",
+            "/Library",
+            "/Applications",
+            "/private",
+        ];
+        if blocked_unix.iter().any(|b| unix_norm.eq_ignore_ascii_case(b))
+            || unix_norm.starts_with("/System/")
+            || unix_norm.starts_with("/usr/")
+            || unix_norm.starts_with("/etc/")
+        {
+            return Err(format!(
+                "Protected system folder cannot be used as save target: {}",
+                dir.display()
+            ));
+        }
+    }
     Ok(())
 }
 

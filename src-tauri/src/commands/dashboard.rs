@@ -978,7 +978,13 @@ mod tests {
             url,
             "http://achmedia.localhost/C%3A%2FGames%2FMy%20Game%2Fhero.jpg"
         );
+        #[cfg(windows)]
         assert_eq!(decode_media_path(&url), Some(PathBuf::from(input)));
+        #[cfg(not(windows))]
+        assert_eq!(
+            decode_media_path(&url),
+            Some(PathBuf::from("C:/Games/My Game/hero.jpg"))
+        );
         assert_eq!(path_to_achmedia_url(Path::new("")), "");
         assert_eq!(
             path_to_achmedia_url(Path::new(r"\\server\share\hero.jpg")),

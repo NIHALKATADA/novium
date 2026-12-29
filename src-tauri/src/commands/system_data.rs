@@ -14,9 +14,75 @@ use crate::commands::configs::load_configs_from;
 use crate::commands::media::read_playtime_last_played;
 use crate::commands::prefs::load_or_init_prefs;
 
+#[cfg(target_os = "windows")]
 const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(target_os = "windows")]
 const RUN_REG_VALUE: &str = "Achievements";
+#[cfg(target_os = "windows")]
 const GAME_WATCHER_REG_VALUE: &str = "NoviumGameWatcher";
+
+#[cfg(target_os = "macos")]
+fn macos_launch_agent_path(label: &str) -> Option<PathBuf> {
+    dirs::home_dir().map(|h| h.join("Library").join("LaunchAgents").join(format!("{label}.plist")))
+}
+
+#[cfg(target_os = "macos")]
+fn write_macos_launch_agent(label: &str, args: &[String]) -> Result<(), String> {
+    let path = macos_launch_agent_path(label)
+        .ok_or_else(|| "Could not resolve ~/Library/LaunchAgents".to_string())?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut args_xml = String::new();
+    for a in args {
+        let escaped = a
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        args_xml.push_str(&format!("        <string>{escaped}</string>\n"));
+    }
+    let plist = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n\
+<dict>\n\
+    <key>Label</key>\n\
+    <string>{label}</string>\n\
+    <key>ProgramArguments</key>\n\
+    <array>\n\
+{args_xml}\
+    </array>\n\
+    <key>RunAtLoad</key>\n\
+    <true/>\n\
+</dict>\n\
+</plist>\n"
+    );
+    fs::write(&path, plist).map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn linux_autostart_path(name: &str) -> Option<PathBuf> {
+    dirs::config_dir().map(|c| c.join("autostart").join(format!("{name}.desktop")))
+}
+
+#[cfg(target_os = "linux")]
+fn write_linux_autostart(name: &str, display_name: &str, exec_line: &str) -> Result<(), String> {
+    let path = linux_autostart_path(name)
+        .ok_or_else(|| "Could not resolve ~/.config/autostart".to_string())?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let desktop = format!(
+        "[Desktop Entry]\n\
+Type=Application\n\
+Version=1.0\n\
+Name={display_name}\n\
+Exec={exec_line}\n\
+Terminal=false\n\
+X-GNOME-Autostart-enabled=true\n"
+    );
+    fs::write(&path, desktop).map_err(|e| e.to_string())
+}
 
 fn starts_with_ascii_ci(s: &str, at: usize, needle: &str) -> bool {
     let bytes = s.as_bytes();
@@ -242,7 +308,16 @@ pub fn startup_get_start_with_windows() -> bool {
         )
         .is_some();
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        return macos_launch_agent_path("com.novium.desktop")
+            .is_some_and(|p| p.is_file());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        return linux_autostart_path("novium").is_some_and(|p| p.is_file());
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     false
 }
 
@@ -260,7 +335,28 @@ pub fn startup_set_start_with_windows(enabled: bool) -> Result<bool, String> {
         }
         Ok(true)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            write_macos_launch_agent("com.novium.desktop", &[exe.to_string_lossy().into_owned()])?;
+        } else if let Some(path) = macos_launch_agent_path("com.novium.desktop") {
+            let _ = fs::remove_file(path);
+        }
+        Ok(true)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let exec_line = format!("\"{}\"", exe.to_string_lossy());
+            write_linux_autostart("novium", "Novium", &exec_line)?;
+        } else if let Some(path) = linux_autostart_path("novium") {
+            let _ = fs::remove_file(path);
+        }
+        Ok(true)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         let _ = enabled;
         Ok(false)
@@ -278,11 +374,20 @@ pub fn startup_get_launch_on_game_start() -> bool {
         )
         .is_some();
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        return macos_launch_agent_path("com.novium.gamewatcher")
+            .is_some_and(|p| p.is_file());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        return linux_autostart_path("novium-game-watcher").is_some_and(|p| p.is_file());
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     false
 }
 
-/// Synchronizes the headless `--game-watcher` daemon and its HKCU Run startup entry.
+/// Synchronizes the headless `--game-watcher` daemon and its OS login autostart entry.
 pub fn sync_game_watcher_daemon(
     enabled: bool,
     paths: &crate::paths::AppPaths,
@@ -327,7 +432,47 @@ pub fn sync_game_watcher_daemon(
         }
         Ok(true)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let pid_path = paths.write_user_data_dir.join("game-watcher.pid");
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let live_appdata = paths.write_user_data_dir == paths.read_user_data_dir;
+            let mut args = vec![exe.to_string_lossy().into_owned(), "--game-watcher".to_string()];
+            if live_appdata {
+                args.push("--live-appdata".to_string());
+            }
+            #[cfg(target_os = "macos")]
+            write_macos_launch_agent("com.novium.gamewatcher", &args)?;
+            #[cfg(target_os = "linux")]
+            {
+                let exec_line = args
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| if i == 0 { format!("\"{a}\"") } else { a.clone() })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                write_linux_autostart("novium-game-watcher", "Novium Game Watcher", &exec_line)?;
+            }
+        } else {
+            #[cfg(target_os = "macos")]
+            if let Some(path) = macos_launch_agent_path("com.novium.gamewatcher") {
+                let _ = fs::remove_file(path);
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(path) = linux_autostart_path("novium-game-watcher") {
+                let _ = fs::remove_file(path);
+            }
+            if let Ok(raw) = fs::read_to_string(&pid_path) {
+                if let Ok(pid) = raw.trim().parse::<u32>() {
+                    crate::watchers::terminate_pid_if_alive(pid);
+                }
+            }
+            let _ = fs::remove_file(&pid_path);
+        }
+        Ok(true)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
         let _ = (enabled, paths);
         Ok(false)

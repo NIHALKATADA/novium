@@ -32,13 +32,52 @@ pub fn read_steam_root_dir() -> Option<PathBuf> {
                 }
             }
         }
-    }
-    for cand in [r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"] {
-        let p = PathBuf::from(cand);
-        if p.is_dir() {
-            return Some(p);
+        for cand in [r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"] {
+            let p = PathBuf::from(cand);
+            if p.is_dir() {
+                return Some(p);
+            }
         }
     }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = dirs::home_dir() {
+            let mac_steam = home.join("Library").join("Application Support").join("Steam");
+            if mac_steam.is_dir() {
+                return Some(mac_steam);
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(home) = dirs::home_dir() {
+            let candidates = [
+                home.join(".local").join("share").join("Steam"),
+                home.join(".steam").join("steam"),
+                home.join(".steam").join("root"),
+                home.join(".var")
+                    .join("app")
+                    .join("com.valvesoftware.Steam")
+                    .join(".local")
+                    .join("share")
+                    .join("Steam"),
+                home.join("snap")
+                    .join("steam")
+                    .join("common")
+                    .join(".local")
+                    .join("share")
+                    .join("Steam"),
+            ];
+            for cand in candidates {
+                if cand.is_dir() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+
     None
 }
 
