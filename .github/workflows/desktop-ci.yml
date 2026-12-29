@@ -40,9 +40,19 @@ jobs:
           workspaces: src-tauri
       - name: Run cargo test
         working-directory: src-tauri
+        shell: bash
         env:
           CARGO_BUILD_JOBS: '2'
-        run: cargo test --quiet
+        run: |
+          set +e
+          cargo test --quiet 2>&1 | tee /tmp/cargo-test.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            grep -E '^(error(\[E[0-9]+\])?:|.*--- FAILED|thread .* panicked)' /tmp/cargo-test.log | head -n 25 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+          fi
+          exit "$rc"
 
   build-bundles:
     name: Build Release Bundle (${{ matrix.os }})

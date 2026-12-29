@@ -3291,12 +3291,9 @@ fn is_steam_id64(s: &str) -> bool {
 }
 
 pub fn detect_steam_id_in_path(path: &Path) -> Option<String> {
-    for comp in path.components() {
-        if let Component::Normal(os) = comp {
-            let s = os.to_string_lossy();
-            if is_steam_id64(&s) {
-                return Some(s.to_string());
-            }
+    for seg in path.to_string_lossy().split(['/', '\\']) {
+        if is_steam_id64(seg) {
+            return Some(seg.to_string());
         }
     }
     None

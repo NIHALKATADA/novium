@@ -55,9 +55,10 @@ fn tokenize_title(raw: &str) -> Vec<String> {
 }
 
 fn score_executable(exe_path: &Path, title_tokens: &[String], compact_title: &str, proc_hint: &str) -> i32 {
-    let fname = exe_path
-        .file_name()
-        .and_then(|n| n.to_str())
+    let raw_str = exe_path.to_string_lossy();
+    let fname = raw_str
+        .rsplit(['/', '\\'])
+        .next()
         .unwrap_or("")
         .to_ascii_lowercase();
     if matches!(
