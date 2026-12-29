@@ -360,27 +360,198 @@ fn steam_portrait_cover_url(app_id: &str) -> Option<String> {
 }
 
 fn read_sidecar_map(paths: &AppPaths, file_name: &str) -> Map<String, Value> {
-    for dir in [&paths.write_user_data_dir, &paths.read_user_data_dir] {
-        if let Some(map) = read_json_safe(&dir.join(file_name)).and_then(|v| v.as_object().cloned()) {
-            return map;
+    let mut merged = Map::new();
+    if paths.read_user_data_dir != paths.write_user_data_dir {
+        if let Some(map) = read_json_safe(&paths.read_user_data_dir.join(file_name))
+            .and_then(|v| v.as_object().cloned())
+        {
+            merged.extend(map);
         }
     }
-    Map::new()
+    if let Some(map) = read_json_safe(&paths.write_user_data_dir.join(file_name))
+        .and_then(|v| v.as_object().cloned())
+    {
+        merged.extend(map);
+    }
+    merged
 }
 
 fn read_dashboard_summary(paths: &AppPaths) -> Map<String, Value> {
-    for dir in [&paths.write_user_data_dir, &paths.read_user_data_dir] {
-        if let Some(raw) = read_json_safe(&dir.join("dashboard-summary.json")) {
-            let Some(obj) = raw.as_object() else {
-                continue;
-            };
-            if let Some(entries) = obj.get("entries").and_then(Value::as_object) {
-                return entries.clone();
-            }
-            return obj.clone();
+    let extract = |dir: &Path| -> Option<Map<String, Value>> {
+        let raw = read_json_safe(&dir.join("dashboard-summary.json"))?;
+        let obj = raw.as_object()?;
+        if let Some(entries) = obj.get("entries").and_then(Value::as_object) {
+            Some(entries.clone())
+        } else {
+            Some(obj.clone())
+        }
+    };
+    let mut merged = Map::new();
+    if paths.read_user_data_dir != paths.write_user_data_dir {
+        if let Some(map) = extract(&paths.read_user_data_dir) {
+            merged.extend(map);
         }
     }
-    Map::new()
+    if let Some(map) = extract(&paths.write_user_data_dir) {
+        merged.extend(map);
+    }
+    merged
+}
+
+struct FinishedGamesIndex {
+    raw: Vec<String>,
+    exact_lower: HashSet<String>,
+    normalized: HashSet<String>,
+}
+
+impl FinishedGamesIndex {
+    fn from_prefs(prefs: &Value) -> Self {
+        let mut raw = Vec::new();
+        let mut exact_lower = HashSet::new();
+        let mut normalized = HashSet::new();
+        if let Some(items) = prefs.get("finishedGames").and_then(Value::as_array) {
+            for item in items {
+                let Some(s) = item.as_str() else {
+                    continue;
+                };
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let lower = trimmed.to_lowercase();
+                if exact_lower.insert(lower) {
+                    raw.push(trimmed.to_string());
+                }
+                let norm = normalize_title_key(trimmed);
+                if !norm.is_empty() {
+                    normalized.insert(norm);
+                }
+            }
+        }
+        Self {
+            raw,
+            exact_lower,
+            normalized,
+        }
+    }
+
+    fn contains_any(&self, candidates: &[&str]) -> bool {
+        if self.exact_lower.is_empty() && self.normalized.is_empty() {
+            return false;
+        }
+        for candidate in candidates {
+            let trimmed = candidate.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if self.exact_lower.contains(&trimmed.to_lowercase()) {
+                return true;
+            }
+            let norm = normalize_title_key(trimmed);
+            if !norm.is_empty() && self.normalized.contains(&norm) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn push_unique_tag(tags: &mut Vec<String>, seen_tags: &mut HashSet<String>, raw: &str) {
+    let t = raw.trim();
+    if t.is_empty() || t.len() > 48 || tags.len() >= 4 {
+        return;
+    }
+    if seen_tags.insert(t.to_ascii_lowercase()) {
+        tags.push(t.to_string());
+    }
+}
+
+fn read_game_details_metadata(cfg: &Value, schema_dir: Option<&Path>) -> (String, Vec<String>) {
+    let mut developer = cfg
+        .get("developer")
+        .or_else(|| cfg.get("publisher"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let mut tags: Vec<String> = Vec::new();
+    let mut seen_tags: HashSet<String> = HashSet::new();
+
+    if let Some(arr) = cfg.get("tags").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                push_unique_tag(&mut tags, &mut seen_tags, s);
+            }
+        }
+    }
+
+    let mut details_candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = schema_dir {
+        details_candidates.push(dir.join("game-details.json"));
+    }
+    if let Some(raw_cfg_path) = cfg.get("config_path").and_then(Value::as_str).map(str::trim) {
+        if !raw_cfg_path.is_empty() {
+            let p = PathBuf::from(raw_cfg_path);
+            let dir = if p.is_file() {
+                p.parent().map(Path::to_path_buf).unwrap_or(p)
+            } else {
+                p
+            };
+            let cand = dir.join("game-details.json");
+            if !details_candidates.contains(&cand) {
+                details_candidates.push(cand);
+            }
+        }
+    }
+
+    for cand in details_candidates {
+        let Some(details) = read_json_safe(&cand) else {
+            continue;
+        };
+        if developer.is_empty() {
+            for key in ["developers", "publishers"] {
+                if let Some(arr) = details.get(key).and_then(Value::as_array) {
+                    if let Some(first) = arr
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .find(|s| !s.is_empty())
+                    {
+                        developer = first.to_string();
+                        break;
+                    }
+                }
+            }
+            if developer.is_empty() {
+                for key in ["developer", "publisher"] {
+                    if let Some(s) = details.get(key).and_then(Value::as_str).map(str::trim) {
+                        if !s.is_empty() {
+                            developer = s.to_string();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if tags.is_empty() {
+            if let Some(genres) = details.get("genres").and_then(Value::as_array) {
+                for g in genres {
+                    if let Some(s) = g.as_str() {
+                        push_unique_tag(&mut tags, &mut seen_tags, s);
+                    } else if let Some(s) = g
+                        .get("description")
+                        .or_else(|| g.get("name"))
+                        .and_then(Value::as_str)
+                    {
+                        push_unique_tag(&mut tags, &mut seen_tags, s);
+                    }
+                }
+            }
+        }
+        break;
+    }
+
+    (developer, tags)
 }
 
 fn find_map_key(map: &Map<String, Value>, candidates: &[&str]) -> Option<String> {
@@ -580,7 +751,7 @@ fn collect_schema_item(
                 .get("rarity")
                 .or_else(|| map.get("percent"))
                 .and_then(value_as_f64)
-                .filter(|f| f.is_finite() && *f > 0.0);
+                .filter(|f| f.is_finite() && *f >= 0.0 && *f <= 100.0);
             let icon = map
                 .get("icon")
                 .and_then(Value::as_str)
@@ -641,14 +812,23 @@ fn saved_entry_fields(v: &Value) -> (bool, Option<u64>) {
 }
 
 const MAX_EMBEDDED_ACH_ICON_JPEG_BYTES: usize = 4 * 1024;
-const MAX_TOTAL_EMBEDDED_ACH_ICON_BYTES: usize = 2_500_000;
+const MAX_TOTAL_EMBEDDED_ACH_ICON_BYTES: usize = 3_500_000;
+
+fn open_local_image_sniffed(path: &Path) -> Option<image::DynamicImage> {
+    image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()
+}
 
 fn encode_local_ach_icon_data_uri(path: &Path) -> Option<String> {
     use base64::Engine;
     use image::codecs::jpeg::JpegEncoder;
     use std::io::Cursor;
 
-    let img = image::open(path).ok()?;
+    let img = open_local_image_sniffed(path)?;
     let thumb = img.thumbnail(48, 48).to_rgb8();
     let mut buf = Vec::with_capacity(2048);
     let mut quality = 68u8;
@@ -671,6 +851,7 @@ fn encode_local_ach_icon_data_uri(path: &Path) -> Option<String> {
 
 fn resolve_schema_icon_path(
     paths: &AppPaths,
+    schema_dir: Option<&Path>,
     platform_raw: &str,
     appid: &str,
     rel_icon: &str,
@@ -678,6 +859,12 @@ fn resolve_schema_icon_path(
     let trimmed = rel_icon.trim().trim_start_matches(['/', '\\']);
     if trimmed.is_empty() || trimmed.contains("..") {
         return None;
+    }
+    if let Some(dir) = schema_dir {
+        let candidate = dir.join(trimmed);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
     }
     let plat = platform_raw.trim().to_ascii_lowercase();
     let id = appid.trim();
@@ -687,6 +874,7 @@ fn resolve_schema_icon_path(
     let dirs = [
         paths.write_schema_dir.join(&plat).join(id),
         paths.read_user_data_dir.join("schema").join(&plat).join(id),
+        paths.read_user_data_dir.join("configs").join("schema").join(&plat).join(id),
     ];
     for dir in dirs {
         let candidate = dir.join(trimmed);
@@ -699,6 +887,7 @@ fn resolve_schema_icon_path(
 
 fn resolve_achievement_icon_url(
     paths: &AppPaths,
+    schema_dir: Option<&Path>,
     platform_raw: &str,
     appid: &str,
     steam_app_id: &str,
@@ -743,7 +932,9 @@ fn resolve_achievement_icon_url(
         }
     }
     if allow_local_embed && *embedded_icon_bytes < MAX_TOTAL_EMBEDDED_ACH_ICON_BYTES {
-        if let Some(local_path) = resolve_schema_icon_path(paths, platform_raw, appid, rel) {
+        if let Some(local_path) =
+            resolve_schema_icon_path(paths, schema_dir, platform_raw, appid, rel)
+        {
             if let Some(data_uri) = encode_local_ach_icon_data_uri(&local_path) {
                 if *embedded_icon_bytes + data_uri.len() <= MAX_TOTAL_EMBEDDED_ACH_ICON_BYTES {
                     *embedded_icon_bytes += data_uri.len();
@@ -757,6 +948,7 @@ fn resolve_achievement_icon_url(
 
 fn build_achievements_from_schema(
     paths: &AppPaths,
+    schema_dir: Option<&Path>,
     platform_raw: &str,
     appid: &str,
     steam_app_id: &str,
@@ -791,6 +983,7 @@ fn build_achievements_from_schema(
         }
         if let Some(icon_url) = resolve_achievement_icon_url(
             paths,
+            schema_dir,
             platform_raw,
             appid,
             steam_app_id,
@@ -872,7 +1065,7 @@ fn encode_local_cover_data_uri(path: &Path) -> Option<String> {
     use image::codecs::jpeg::JpegEncoder;
     use std::io::Cursor;
 
-    let img = image::open(path).ok()?;
+    let img = open_local_image_sniffed(path)?;
     let thumb = img.thumbnail(260, 390).to_rgb8();
     let mut buf = Vec::with_capacity(16 * 1024);
     let mut quality = 74u8;
@@ -931,8 +1124,14 @@ fn config_cover_url(
     }
 }
 
-fn game_status(total: usize, unlocked: usize, playtime_minutes: u64, last_played_ms: Option<u64>) -> &'static str {
-    if total > 0 && unlocked >= total {
+fn game_status(
+    total: usize,
+    unlocked: usize,
+    playtime_minutes: u64,
+    last_played_ms: Option<u64>,
+    is_finished: bool,
+) -> &'static str {
+    if is_finished || (total > 0 && unlocked >= total) {
         "completed"
     } else if unlocked > 0 || playtime_minutes > 0 || last_played_ms.is_some() {
         "playing"
@@ -946,12 +1145,15 @@ fn build_game_json(
     title_key: &str,
     platform_raw: &str,
     status: &str,
+    is_finished: bool,
     cover_url: Option<String>,
     playtime_minutes: u64,
     added_at_ms: u64,
     updated_at_ms: u64,
     last_played_ms: Option<u64>,
     source_game_id: &str,
+    developer: &str,
+    tags: &[String],
     achievements: Vec<Value>,
     summary_total: usize,
     summary_unlocked: usize,
@@ -964,6 +1166,7 @@ fn build_game_json(
     obj.insert("title".to_string(), json!(title));
     obj.insert("platform".to_string(), json!(platform_id(platform_raw)));
     obj.insert("status".to_string(), json!(status));
+    obj.insert("finished".to_string(), json!(is_finished));
     if let Some(url) = cover_url {
         obj.insert("coverUrl".to_string(), json!(url));
     }
@@ -975,6 +1178,12 @@ fn build_game_json(
     }
     if !source_game_id.is_empty() {
         obj.insert("sourceGameId".to_string(), json!(source_game_id));
+    }
+    if !developer.is_empty() {
+        obj.insert("developer".to_string(), json!(developer));
+    }
+    if !tags.is_empty() {
+        obj.insert("tags".to_string(), json!(tags));
     }
     obj.insert("achievements".to_string(), Value::Array(achievements));
     if summary_total > 0 {
@@ -989,10 +1198,39 @@ fn build_game_json(
 pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc>) -> Value {
     let exported_at_ms = exported_at.timestamp_millis().max(0) as u64;
     let exported_iso = ms_to_iso(exported_at_ms);
-    let configs = load_configs_from(paths, prefs).unwrap_or_default();
+    let mut configs = load_configs_from(paths, prefs).unwrap_or_default();
     let summary_map = read_dashboard_summary(paths);
     let playtime_map = read_sidecar_map(paths, "playtime-totals.json");
     let last_played_map = read_sidecar_map(paths, "playtime-last-played.json");
+    let finished_index = FinishedGamesIndex::from_prefs(prefs);
+
+    // Prioritize played, finished, and unlocked games first so they always
+    // claim embedded artwork / icon byte budgets ahead of untouched backlog games.
+    configs.sort_by_key(|cfg| {
+        let name = cfg.get("name").and_then(Value::as_str).unwrap_or("");
+        let title = cfg
+            .get("displayName")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(name);
+        let is_fin = finished_index.contains_any(&[name, title]);
+        let has_lp = lookup_map(&last_played_map, &[title, name]).is_some();
+        let has_pt = lookup_map(&playtime_map, &[title, name])
+            .map(playtime_minutes_from_value)
+            .unwrap_or(0)
+            > 0;
+        let has_unl = lookup_map(&summary_map, &[title, name])
+            .and_then(|v| v.get("unlocked"))
+            .and_then(value_as_u64)
+            .unwrap_or(0)
+            > 0;
+        let tier = if has_lp || has_pt || is_fin || has_unl {
+            0u8
+        } else {
+            1u8
+        };
+        (tier, title.to_lowercase())
+    });
 
     let mut games: Vec<Value> = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
@@ -1000,6 +1238,7 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
     let mut blacklisted_game_ids: Vec<String> = Vec::new();
     let mut blacklisted_id_set: HashSet<String> = HashSet::new();
     let mut blacklisted_summary_keys: HashSet<String> = HashSet::new();
+    let mut finished_game_ids: Vec<String> = Vec::new();
     let mut desktop_configs: Vec<Value> = Vec::new();
     let mut desktop_playtime: Map<String, Value> = Map::new();
     let mut embedded_cover_bytes: usize = 0;
@@ -1034,13 +1273,20 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             if blacklisted_id_set.insert(game_id.clone()) {
                 blacklisted_game_ids.push(game_id);
             }
+            let cfg_name_key = normalize_title_key(config_name);
+            if !cfg_name_key.is_empty() {
+                let alt_id = format!("desktop_{}", cfg_name_key.replace(' ', "_"));
+                if blacklisted_id_set.insert(alt_id.clone()) {
+                    blacklisted_game_ids.push(alt_id);
+                }
+            }
             if let Some(summary_key) = find_map_key(&summary_map, &[&title, config_name]) {
                 matched_summary_keys.insert(summary_key.clone());
                 blacklisted_summary_keys.insert(summary_key);
             }
             continue;
         }
-        if !seen_ids.insert(game_id) {
+        if !seen_ids.insert(game_id.clone()) {
             continue;
         }
 
@@ -1084,14 +1330,32 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             .map(playtime_minutes_from_value)
             .unwrap_or(0);
         let last_played_ms = lookup_map(&last_played_map, &[&title, config_name]).and_then(parse_epoch_ms);
+        let is_finished = finished_index.contains_any(&[config_name, &title]);
+        if is_finished {
+            finished_game_ids.push(game_id.clone());
+        }
 
         let schema_data = read_achievement_data(
             paths,
             prefs,
             config_name,
-            Some(&json!({ "includeRarity": false })),
+            Some(&json!({ "includeRarity": true })),
         )
         .ok();
+        let schema_dir_buf = schema_data
+            .as_ref()
+            .and_then(|d| d.get("config_path"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                cfg.get("config_path")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+            });
         let saved_data = read_saved_achievements(paths, prefs, config_name, None).ok();
         let schema_achievements = schema_data
             .as_ref()
@@ -1110,15 +1374,14 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             .and_then(Value::as_str)
             .map(str::trim)
             .unwrap_or("");
-        let allow_local_icon_embed =
-            playtime_minutes > 0 || last_played_ms.is_some() || summary_unlocked > 0;
         let (achievements, total, unlocked, latest_earned_ms) = if !schema_achievements.is_empty() {
             let (achs, unlocked_count, latest) = build_achievements_from_schema(
                 paths,
+                schema_dir_buf.as_deref(),
                 &platform_raw,
                 &appid,
                 steam_app_id,
-                allow_local_icon_embed,
+                true,
                 &mut embedded_ach_icon_bytes,
                 &schema_achievements,
                 &saved_map,
@@ -1143,7 +1406,7 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             .max(summary_updated_ms)
             .max(last_played_ms.unwrap_or(0))
             .max(latest_earned_ms);
-        let status = game_status(total, unlocked, playtime_minutes, last_played_ms);
+        let status = game_status(total, unlocked, playtime_minutes, last_played_ms, is_finished);
         let cover_url = config_cover_url(
             paths,
             cfg,
@@ -1151,18 +1414,22 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             &appid,
             &mut embedded_cover_bytes,
         );
+        let (developer, tags) = read_game_details_metadata(cfg, schema_dir_buf.as_deref());
 
         games.push(build_game_json(
             &title,
             &title_key,
             &platform_raw,
             status,
+            is_finished,
             cover_url,
             playtime_minutes,
             added_display_ms,
             if updated_at_ms == 0 { exported_at_ms } else { updated_at_ms },
             last_played_ms,
             &appid,
+            &developer,
+            &tags,
             achievements,
             total,
             unlocked,
@@ -1190,7 +1457,7 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             continue;
         }
         let game_id = format!("desktop_{}", title_key.replace(' ', "_"));
-        if blacklisted_id_set.contains(&game_id) || !seen_ids.insert(game_id) {
+        if blacklisted_id_set.contains(&game_id) || !seen_ids.insert(game_id.clone()) {
             continue;
         }
         let summary_obj = entry.as_object();
@@ -1220,7 +1487,11 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             .map(playtime_minutes_from_value)
             .unwrap_or(0);
         let last_played_ms = lookup_map(&last_played_map, &[title]).and_then(parse_epoch_ms);
-        let status = game_status(total, unlocked, playtime_minutes, last_played_ms);
+        let is_finished = finished_index.contains_any(&[title]);
+        if is_finished {
+            finished_game_ids.push(game_id);
+        }
+        let status = game_status(total, unlocked, playtime_minutes, last_played_ms, is_finished);
         let updated_at_ms = summary_updated_ms
             .max(last_played_ms.unwrap_or(0))
             .max(if summary_updated_ms == 0 { exported_at_ms } else { 0 });
@@ -1235,12 +1506,15 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             &title_key,
             &platform_raw,
             status,
+            is_finished,
             None,
             playtime_minutes,
             added_at_ms,
             if updated_at_ms == 0 { exported_at_ms } else { updated_at_ms },
             last_played_ms,
             "",
+            "",
+            &[],
             Vec::new(),
             total,
             unlocked,
@@ -1264,6 +1538,8 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
     });
 
     blacklisted_game_ids.sort();
+    finished_game_ids.sort();
+    finished_game_ids.dedup();
     let filtered_summary_map: Map<String, Value> = summary_map
         .into_iter()
         .filter(|(k, _)| !blacklisted_summary_keys.contains(k))
@@ -1277,11 +1553,13 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
         "games": games,
         "accounts": [],
         "blacklistedGameIds": blacklisted_game_ids,
+        "finishedGameIds": finished_game_ids,
         "desktop": {
             "configFormat": "novium-desktop-configs-v1",
             "configs": desktop_configs,
             "achievementCaches": {},
             "playtimeTotals": Value::Object(desktop_playtime),
+            "finishedGames": finished_index.raw,
             "dashboardSummary": { "entries": Value::Object(filtered_summary_map) },
         },
     })
@@ -2452,6 +2730,112 @@ mod tests {
     }
 
     #[test]
+    fn test_build_snapshot_syncs_finished_games_rarity_and_metadata() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+        let schema_dir = paths.write_schema_dir.join("steam").join("1817070");
+        std::fs::create_dir_all(&schema_dir).unwrap();
+        std::fs::write(
+            schema_dir.join("achievements.json"),
+            serde_json::to_string(&json!([
+                {
+                    "name": "ACH_STORY",
+                    "displayName": {"english": "Story Done"},
+                    "description": {"english": "Beat the main story"},
+                    "hidden": 0,
+                    "icon": "img/a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2.jpg"
+                },
+                {
+                    "name": "ACH_SECRET",
+                    "displayName": {"english": "Ultra Rare"},
+                    "description": {"english": "Secret challenge"},
+                    "hidden": 1
+                }
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            schema_dir.join("achievementpercentages.json"),
+            serde_json::to_string(&json!({
+                "achievementpercentages": {
+                    "achievements": [
+                        {"name": "ACH_STORY", "percent": 68.4},
+                        {"name": "ACH_SECRET", "percent": 2.1}
+                    ]
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            schema_dir.join("game-details.json"),
+            serde_json::to_string(&json!({
+                "developers": ["Insomniac Games"],
+                "genres": ["Action", "Adventure"]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        atomic_write_json(
+            &paths.write_configs_dir.join("Marvel's Spider-Man.json"),
+            &json!({
+                "name": "Marvel's Spider-Man",
+                "displayName": "Marvel's Spider-Man",
+                "platform": "steam",
+                "appid": "1817070",
+                "config_path": schema_dir.to_string_lossy(),
+                "save_path": ""
+            }),
+        )
+        .unwrap();
+        atomic_write_json(
+            &paths.write_configs_dir.join("Active RPG.json"),
+            &json!({
+                "name": "Active RPG",
+                "displayName": "Active RPG",
+                "platform": "steam",
+                "appid": "99999"
+            }),
+        )
+        .unwrap();
+
+        // Curly apostrophe in prefs still matches straight apostrophe config name.
+        let prefs = json!({
+            "finishedGames": ["Marvel\u{2019}s Spider-Man"]
+        });
+        let snapshot = build_snapshot(&paths, &prefs, Utc::now());
+        let games = snapshot["games"].as_array().unwrap();
+        assert_eq!(games.len(), 2);
+
+        let spidey = games.iter().find(|g| g["title"] == "Marvel's Spider-Man").unwrap();
+        assert_eq!(spidey["status"], "completed");
+        assert_eq!(spidey["finished"], true);
+        assert_eq!(spidey["developer"], "Insomniac Games");
+        assert_eq!(spidey["tags"], json!(["Action", "Adventure"]));
+        let achs = spidey["achievements"].as_array().unwrap();
+        assert_eq!(achs[0]["rarityPercent"], 68.4);
+        assert_eq!(achs[1]["rarityPercent"], 2.1);
+        assert_eq!(
+            achs[0]["iconUrl"],
+            "https://shared.fastly.steamstatic.com/community_assets/images/apps/1817070/a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2.jpg"
+        );
+
+        let rpg = games.iter().find(|g| g["title"] == "Active RPG").unwrap();
+        assert_eq!(rpg["status"], "backlog");
+        assert_eq!(rpg["finished"], false);
+
+        assert_eq!(
+            snapshot["finishedGameIds"],
+            json!(["desktop_marvel_s_spider_man"])
+        );
+        assert_eq!(
+            snapshot["desktop"]["finishedGames"],
+            json!(["Marvel\u{2019}s Spider-Man"])
+        );
+    }
+
+    #[test]
     fn test_status_json_without_auth() {
         let status = status_json_with_broker(None, false);
         assert_eq!(status["success"], true);
@@ -2468,7 +2852,9 @@ mod tests {
             .map(PathBuf::from)
             .expect("APPDATA is set on Windows");
         let paths = crate::paths::resolve_app_paths(PathBuf::from("."), roaming, false);
-        let snapshot = build_snapshot(&paths, &json!({}), Utc::now());
+        let prefs = read_json_safe(&paths.write_user_data_dir.join("preferences.json"))
+            .unwrap_or_else(|| json!({}));
+        let snapshot = build_snapshot(&paths, &prefs, Utc::now());
         let games = snapshot["games"].as_array().unwrap();
         let with_achievements = games
             .iter()
@@ -2478,28 +2864,59 @@ mod tests {
                     .is_some_and(|items| !items.is_empty())
             })
             .count();
-        let unlocked: usize = games
+        let finished_count = games
             .iter()
-            .map(|g| {
-                g["achievements"]
-                    .as_array()
-                    .map(|items| items.iter().filter(|a| a["unlocked"] == true).count())
-                    .unwrap_or(0)
-            })
-            .sum();
-        let total_earned_fallback: usize = games
+            .filter(|g| g["finished"] == true || g["status"] == "completed")
+            .count();
+        let with_cover = games
             .iter()
-            .filter(|g| g["achievements"].as_array().is_some_and(|a| a.is_empty()))
-            .map(|g| g["summaryUnlocked"].as_u64().unwrap_or(0) as usize)
-            .sum();
+            .filter(|g| g["coverUrl"].as_str().is_some_and(|s| !s.is_empty()))
+            .count();
+        let with_developer = games
+            .iter()
+            .filter(|g| g["developer"].as_str().is_some_and(|s| !s.is_empty()))
+            .count();
+        let mut total_achs = 0usize;
+        let mut unlocked = 0usize;
+        let mut with_icons = 0usize;
+        let mut with_rarity = 0usize;
+        let mut with_unlocked_at = 0usize;
+        for g in games {
+            if let Some(items) = g["achievements"].as_array() {
+                total_achs += items.len();
+                for a in items {
+                    if a["unlocked"] == true {
+                        unlocked += 1;
+                        if a["unlockedAt"].as_str().is_some_and(|s| !s.is_empty()) {
+                            with_unlocked_at += 1;
+                        }
+                    }
+                    if a["iconUrl"].as_str().is_some_and(|s| !s.is_empty()) {
+                        with_icons += 1;
+                    }
+                    if a["rarityPercent"].as_f64().is_some() {
+                        with_rarity += 1;
+                    }
+                }
+            }
+        }
+        let bytes = serde_json::to_string(&snapshot).unwrap().len();
         eprintln!(
-            "live snapshot: {} games, {} with achievements, {} unlocked ({} fallback summary unlocked), {} bytes",
+            "live snapshot: {} games, {} finished, {} covers, {} developers, {} with achs ({} total, {} unlocked, {} timed, {} icons, {} rarity), {} bytes ({:.2} MB)",
             games.len(),
+            finished_count,
+            with_cover,
+            with_developer,
             with_achievements,
+            total_achs,
             unlocked,
-            total_earned_fallback,
-            serde_json::to_string(&snapshot).unwrap().len()
+            with_unlocked_at,
+            with_icons,
+            with_rarity,
+            bytes,
+            bytes as f64 / (1024.0 * 1024.0),
         );
         assert!(!games.is_empty(), "expected live desktop games in the snapshot");
+        assert!(bytes < 16 * 1024 * 1024, "snapshot must stay under 16 MiB limit");
     }
 }
