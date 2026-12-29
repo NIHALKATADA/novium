@@ -7,9 +7,33 @@ const STATE_TTL_MS = 10 * 60 * 1000;
 const TICKET_TTL_MS = 60 * 1000;
 const MAX_LOCAL_USED_JTIS = 2000;
 const MAX_JSON_BODY_BYTES = 16 * 1024;
+const UPSTREAM_TIMEOUT_MS = 8000;
+const RATE_WINDOW_MS = 60 * 1000;
+const MAX_RATE_BUCKETS = 4000;
+const ROUTE_RATE_LIMITS = {
+  "/v1/google/start": 30,
+  "/v1/google/token": 30,
+  "/v1/google/refresh": 60,
+};
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+function logEvent(level, event, details = {}) {
+  try {
+    const line = JSON.stringify({
+      ts: new Date().toISOString(),
+      service: "novium-auth-broker",
+      level,
+      event,
+      ...details,
+    });
+    if (level === "error") console.error(line);
+    else console.warn(line);
+  } catch {
+    // Ignore logging failures in constrained runtimes.
+  }
+}
 
 function bytesToBase64Url(bytes) {
   let binary = "";
@@ -96,6 +120,23 @@ export async function openJson(token, secretB64) {
   }
 }
 
+async function openJsonWithKeyRing(token, env) {
+  const keys = [String(env?.BROKER_SIGNING_KEY || "").trim()];
+  const prevRaw = String(env?.BROKER_SIGNING_KEYS_PREVIOUS || "").trim();
+  if (prevRaw) {
+    for (const part of prevRaw.split(",")) {
+      const k = part.trim();
+      if (k && !keys.includes(k)) keys.push(k);
+    }
+  }
+  for (const key of keys) {
+    if (!key) continue;
+    const parsed = await openJson(token, key);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
 export function validateLoopbackRedirect(raw) {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
@@ -125,7 +166,7 @@ function isSafeToken(value, minLen, maxLen) {
   );
 }
 
-function extractEmailFromIdToken(idToken) {
+export function extractEmailFromIdToken(idToken, expectedClientId = "", nowMs = Date.now()) {
   if (typeof idToken !== "string") return "";
   const parts = idToken.split(".");
   if (parts.length < 2) return "";
@@ -133,7 +174,20 @@ function extractEmailFromIdToken(idToken) {
   if (!bytes) return "";
   try {
     const payload = JSON.parse(decoder.decode(bytes));
-    return typeof payload?.email === "string" ? payload.email.trim() : "";
+    if (!payload || typeof payload !== "object") return "";
+    const iss = typeof payload.iss === "string" ? payload.iss.trim() : "";
+    if (iss && iss !== "https://accounts.google.com" && iss !== "accounts.google.com") {
+      return "";
+    }
+    const expectedAud = String(expectedClientId || "").trim();
+    if (expectedAud && typeof payload.aud === "string" && payload.aud.trim() !== expectedAud) {
+      return "";
+    }
+    if (typeof payload.exp === "number" && Number.isFinite(payload.exp)) {
+      if (payload.exp * 1000 < nowMs - 60_000) return "";
+    }
+    if (payload.email_verified === false) return "";
+    return typeof payload.email === "string" ? payload.email.trim() : "";
   } catch {
     return "";
   }
@@ -147,6 +201,7 @@ function jsonResponse(body, status = 200, extraHeaders = {}) {
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
       ...extraHeaders,
     },
   });
@@ -169,21 +224,60 @@ async function readJsonBody(request, maxBytes = MAX_JSON_BODY_BYTES) {
   if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
     return { status: 413, body: null };
   }
-  let rawText = "";
-  try {
-    rawText = await request.text();
-  } catch {
-    return { status: 400, body: null };
+  let rawBytes;
+  if (request.body && typeof request.body.getReader === "function") {
+    const reader = request.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          try {
+            await reader.cancel();
+          } catch {}
+          return { status: 413, body: null };
+        }
+        chunks.push(value);
+      }
+    } catch {
+      return { status: 400, body: null };
+    }
+    rawBytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      rawBytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+  } else {
+    let rawText = "";
+    try {
+      rawText = await request.text();
+    } catch {
+      return { status: 400, body: null };
+    }
+    rawBytes = encoder.encode(rawText);
+    if (rawBytes.byteLength > maxBytes) {
+      return { status: 413, body: null };
+    }
   }
-  if (encoder.encode(rawText).byteLength > maxBytes) {
-    return { status: 413, body: null };
-  }
   try {
-    const parsed = JSON.parse(rawText);
+    const parsed = JSON.parse(decoder.decode(rawBytes));
     return { status: 200, body: parsed && typeof parsed === "object" ? parsed : null };
   } catch {
     return { status: 400, body: null };
   }
+}
+
+function fetchWithTimeout(fetchImpl, url, init = {}) {
+  const timeoutSignal =
+    typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
+      : undefined;
+  return fetchImpl(url, timeoutSignal ? { ...init, signal: timeoutSignal } : init);
 }
 
 function redirectResponse(location) {
@@ -205,8 +299,54 @@ function isEnvConfigured(env) {
   );
 }
 
-export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now() } = {}) {
+export function createBrokerHandler({
+  fetchImpl = fetch,
+  nowFn = () => Date.now(),
+  rateLimits = ROUTE_RATE_LIMITS,
+} = {}) {
   const usedJtis = new Map();
+  const rateBuckets = new Map();
+
+  function clientIpKey(request) {
+    const cfIp = request.headers.get("cf-connecting-ip");
+    if (cfIp && cfIp.trim()) return cfIp.trim();
+    const xff = request.headers.get("x-forwarded-for");
+    if (xff && xff.trim()) return xff.split(",")[0].trim();
+    return "unknown";
+  }
+
+  async function checkRateLimit(request, path, env, now) {
+    const limit = rateLimits?.[path];
+    if (!limit || limit <= 0) return { allowed: true, retryAfterSec: 0 };
+    const ip = clientIpKey(request);
+    if (env?.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function") {
+      try {
+        const res = await env.RATE_LIMITER.limit({ key: `${path}:${ip}` });
+        if (res && res.success === false) {
+          return { allowed: false, retryAfterSec: 60 };
+        }
+      } catch {
+        // Fall through to local sliding-window limiter.
+      }
+    }
+    if (rateBuckets.size > MAX_RATE_BUCKETS) {
+      for (const [k, entry] of rateBuckets) {
+        if (now - entry.windowStart >= RATE_WINDOW_MS) rateBuckets.delete(k);
+      }
+    }
+    const key = `${path}:${ip}`;
+    let entry = rateBuckets.get(key);
+    if (!entry || now - entry.windowStart >= RATE_WINDOW_MS) {
+      entry = { windowStart: now, count: 0 };
+    }
+    entry.count += 1;
+    rateBuckets.set(key, entry);
+    if (entry.count > limit) {
+      const retryAfterSec = Math.max(1, Math.ceil((entry.windowStart + RATE_WINDOW_MS - now) / 1000));
+      return { allowed: false, retryAfterSec };
+    }
+    return { allowed: true, retryAfterSec: 0 };
+  }
 
   function pruneLocalUsed(now) {
     for (const [jti, exp] of usedJtis) {
@@ -233,6 +373,7 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
   }
 
   return async function handleRequest(request, env = {}) {
+    const reqId = randomBase64Url(8);
     const url = new URL(request.url);
     const path = url.pathname;
     const method = request.method.toUpperCase();
@@ -249,6 +390,16 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
       return jsonResponse(
         { error: "broker_not_configured", error_description: "Auth broker secrets are not configured." },
         503
+      );
+    }
+
+    const rate = await checkRateLimit(request, path, env, nowFn());
+    if (!rate.allowed) {
+      logEvent("warn", "rate_limited", { reqId, path });
+      return jsonResponse(
+        { error: "rate_limited", error_description: "Too many sign-in requests. Please wait a moment and try again." },
+        429,
+        { "Retry-After": String(rate.retryAfterSec) }
       );
     }
 
@@ -305,8 +456,9 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
 
     if (method === "GET" && path === "/v1/google/callback") {
       const sealedState = (url.searchParams.get("state") || "").trim();
-      const statePayload = await openJson(sealedState, env.BROKER_SIGNING_KEY);
+      const statePayload = await openJsonWithKeyRing(sealedState, env);
       if (!statePayload) {
+        logEvent("warn", "invalid_state", { reqId, path });
         return jsonResponse({ error: "invalid_state", error_description: "Sign-in state could not be verified." }, 400);
       }
       const redirectUri = validateLoopbackRedirect(statePayload.redirect_uri);
@@ -352,12 +504,16 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
 
       let tokenRes;
       try {
-        tokenRes = await fetchImpl(GOOGLE_TOKEN_URL, {
+        tokenRes = await fetchWithTimeout(fetchImpl, GOOGLE_TOKEN_URL, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: form.toString(),
         });
-      } catch {
+      } catch (err) {
+        logEvent("error", "google_token_exchange_error", {
+          reqId,
+          reason: err?.name || "fetch_error",
+        });
         const dest = new URL(redirectUri);
         dest.searchParams.set("error", "upstream_unavailable");
         dest.searchParams.set(
@@ -369,6 +525,11 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
       }
       const tokenBody = await tokenRes.json().catch(() => ({}));
       if (!tokenRes.ok || !tokenBody?.access_token) {
+        logEvent("warn", "google_token_exchange_rejected", {
+          reqId,
+          status: tokenRes.status,
+          error: sanitizeErrorCode(tokenBody?.error, "token_exchange_failed"),
+        });
         const dest = new URL(redirectUri);
         dest.searchParams.set("error", sanitizeErrorCode(tokenBody?.error, "token_exchange_failed"));
         dest.searchParams.set(
@@ -382,10 +543,11 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
         return redirectResponse(dest.toString());
       }
 
-      let email = extractEmailFromIdToken(tokenBody.id_token);
+      const now = nowFn();
+      let email = extractEmailFromIdToken(tokenBody.id_token, env.GOOGLE_CLIENT_ID, now);
       if (!email) {
         try {
-          const uiRes = await fetchImpl(GOOGLE_USERINFO_URL, {
+          const uiRes = await fetchWithTimeout(fetchImpl, GOOGLE_USERINFO_URL, {
             headers: { Authorization: `Bearer ${tokenBody.access_token}` },
           });
           if (uiRes.ok) {
@@ -397,7 +559,6 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
         }
       }
 
-      const now = nowFn();
       const ticket = await sealJson(
         {
           jti: randomBase64Url(16),
@@ -435,8 +596,9 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
         );
       }
 
-      const payload = await openJson(ticket, env.BROKER_SIGNING_KEY);
+      const payload = await openJsonWithKeyRing(ticket, env);
       if (!payload) {
+        logEvent("warn", "invalid_ticket", { reqId });
         return jsonResponse({ error: "invalid_ticket", error_description: "Exchange ticket is invalid." }, 400);
       }
       const now = nowFn();
@@ -446,11 +608,13 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
 
       const computedChallenge = await sha256Base64Url(codeVerifier);
       if (!constantTimeEqual(computedChallenge, String(payload.code_challenge || ""))) {
+        logEvent("warn", "pkce_mismatch", { reqId });
         return jsonResponse({ error: "pkce_mismatch", error_description: "PKCE verification failed." }, 400);
       }
 
       const fresh = await markTicketUsed(String(payload.jti || ""), payload.exp, env, now);
       if (!fresh) {
+        logEvent("warn", "ticket_replayed", { reqId });
         return jsonResponse({ error: "ticket_replayed", error_description: "Exchange ticket was already used." }, 400);
       }
 
@@ -488,12 +652,16 @@ export function createBrokerHandler({ fetchImpl = fetch, nowFn = () => Date.now(
 
       let tokenRes;
       try {
-        tokenRes = await fetchImpl(GOOGLE_TOKEN_URL, {
+        tokenRes = await fetchWithTimeout(fetchImpl, GOOGLE_TOKEN_URL, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: form.toString(),
         });
-      } catch {
+      } catch (err) {
+        logEvent("error", "google_refresh_error", {
+          reqId,
+          reason: err?.name || "fetch_error",
+        });
         return jsonResponse(
           {
             error: "upstream_unavailable",

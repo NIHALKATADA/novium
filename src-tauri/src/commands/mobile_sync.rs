@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -17,17 +19,27 @@ use crate::commands::achievements::{read_achievement_data, read_saved_achievemen
 use crate::commands::configs::{find_config_by_name, load_configs_from};
 use crate::commands::dashboard::refresh_summary_entries_on_disk;
 use crate::commands::system_data::append_app_log;
-use crate::commands::read_json_safe;
+use crate::commands::{atomic_write_json, read_json_safe};
 use crate::paths::AppPaths;
 
 const SNAPSHOT_SCHEMA: &str = "novium.sync.v1";
 const DRIVE_FILE_NAME: &str = "novium-sync.json";
 const GOOGLE_USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v3/userinfo";
+const GOOGLE_REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 const DRIVE_FILES_URL: &str = "https://www.googleapis.com/drive/v3/files";
 const DRIVE_UPLOAD_URL: &str = "https://www.googleapis.com/upload/drive/v3/files";
 const AUTH_FILE_NAME: &str = "google-drive-auth.json";
+const THUMB_CACHE_FILE_NAME: &str = "mobile-sync-thumbs.json";
 const AUTH_MODE_BROKER: &str = "broker";
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(180);
+const MAX_REMOTE_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
+
+static SYNC_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static CONNECT_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+fn sync_mutex() -> &'static tokio::sync::Mutex<()> {
+    SYNC_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
 
 fn normalize_broker_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim().trim_end_matches('/');
@@ -76,6 +88,8 @@ struct DriveAuth {
     last_sync_ok: Option<bool>,
     last_sync_message: String,
     games_count: u64,
+    sync_file_id: String,
+    last_payload_hash: String,
 }
 
 impl DriveAuth {
@@ -107,6 +121,8 @@ impl DriveAuth {
             last_sync_ok: v.get("lastSyncOk").and_then(Value::as_bool),
             last_sync_message: s("lastSyncMessage"),
             games_count: n("lastGameCount"),
+            sync_file_id: s("syncFileId"),
+            last_payload_hash: s("lastPayloadHash"),
         }
     }
 
@@ -122,6 +138,8 @@ impl DriveAuth {
             "lastSyncOk": self.last_sync_ok,
             "lastSyncMessage": self.last_sync_message,
             "lastGameCount": self.games_count,
+            "syncFileId": self.sync_file_id,
+            "lastPayloadHash": self.last_payload_hash,
         })
     }
 }
@@ -133,10 +151,19 @@ fn auth_path(paths: &AppPaths) -> PathBuf {
 fn load_auth(paths: &AppPaths) -> Option<DriveAuth> {
     let bytes = std::fs::read(auth_path(paths)).ok()?;
     let secret = crate::commands::epic::token_secret();
-    let value = crate::commands::epic::decrypt_tokens(&bytes, &secret)
-        .ok()
-        .or_else(|| serde_json::from_slice::<Value>(&bytes).ok())?;
-    Some(DriveAuth::from_value(&value))
+    if let Ok(value) = crate::commands::epic::decrypt_tokens(&bytes, &secret) {
+        return Some(DriveAuth::from_value(&value));
+    }
+    // Legacy plaintext fallback: log a warning and immediately upgrade to DPAPI-encrypted storage.
+    let value = serde_json::from_slice::<Value>(&bytes).ok()?;
+    let auth = DriveAuth::from_value(&value);
+    append_app_log(
+        &paths.logs_dir,
+        "WARN",
+        "Migrating legacy plaintext google-drive-auth.json to encrypted storage.",
+    );
+    let _ = save_auth(paths, &auth);
+    Some(auth)
 }
 
 fn save_auth(paths: &AppPaths, auth: &DriveAuth) -> Result<(), String> {
@@ -554,6 +581,158 @@ fn read_game_details_metadata(cfg: &Value, schema_dir: Option<&Path>) -> (String
     (developer, tags)
 }
 
+struct NormalizedMapIndex<'a> {
+    map: &'a Map<String, Value>,
+    by_norm: HashMap<String, String>,
+}
+
+impl<'a> NormalizedMapIndex<'a> {
+    fn new(map: &'a Map<String, Value>) -> Self {
+        let mut by_norm = HashMap::with_capacity(map.len());
+        for key in map.keys() {
+            let norm = normalize_title_key(key);
+            if !norm.is_empty() {
+                by_norm.entry(norm).or_insert_with(|| key.clone());
+            }
+        }
+        Self { map, by_norm }
+    }
+
+    fn find_key(&self, candidates: &[&str]) -> Option<String> {
+        for candidate in candidates {
+            let key = candidate.trim();
+            if !key.is_empty() && self.map.contains_key(key) {
+                return Some(key.to_string());
+            }
+        }
+        for candidate in candidates {
+            let needle = normalize_title_key(candidate);
+            if !needle.is_empty() {
+                if let Some(found) = self.by_norm.get(&needle) {
+                    return Some(found.clone());
+                }
+            }
+        }
+        None
+    }
+
+    fn lookup(&self, candidates: &[&str]) -> Option<&'a Value> {
+        let key = self.find_key(candidates)?;
+        self.map.get(&key)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ThumbCacheEntry {
+    mtime_ms: u64,
+    size: u64,
+    data_uri: String,
+}
+
+struct ThumbCache {
+    path: PathBuf,
+    entries: HashMap<String, ThumbCacheEntry>,
+    dirty: bool,
+}
+
+impl ThumbCache {
+    fn load(paths: &AppPaths) -> Self {
+        let path = paths
+            .write_user_data_dir
+            .join("cache")
+            .join(THUMB_CACHE_FILE_NAME);
+        let mut entries = HashMap::new();
+        if let Some(Value::Object(root)) = read_json_safe(&path) {
+            for (k, v) in root {
+                let Some(obj) = v.as_object() else {
+                    continue;
+                };
+                let Some(mtime_ms) = obj.get("m").and_then(Value::as_u64) else {
+                    continue;
+                };
+                let Some(size) = obj.get("s").and_then(Value::as_u64) else {
+                    continue;
+                };
+                let Some(data_uri) = obj.get("d").and_then(Value::as_str) else {
+                    continue;
+                };
+                if !data_uri.is_empty() {
+                    entries.insert(
+                        k,
+                        ThumbCacheEntry {
+                            mtime_ms,
+                            size,
+                            data_uri: data_uri.to_string(),
+                        },
+                    );
+                }
+            }
+        }
+        Self {
+            path,
+            entries,
+            dirty: false,
+        }
+    }
+
+    fn file_sig(path: &Path) -> Option<(u64, u64)> {
+        let meta = std::fs::metadata(path).ok()?;
+        let size = meta.len();
+        let mtime_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        Some((mtime_ms, size))
+    }
+
+    fn get_or_encode<F>(&mut self, kind: &str, path: &Path, encode_fn: F) -> Option<String>
+    where
+        F: FnOnce(&Path) -> Option<String>,
+    {
+        let (mtime_ms, size) = Self::file_sig(path)?;
+        let key = format!("{kind}:{}", path.to_string_lossy());
+        if let Some(hit) = self.entries.get(&key) {
+            if hit.mtime_ms == mtime_ms && hit.size == size {
+                return Some(hit.data_uri.clone());
+            }
+        }
+        let encoded = encode_fn(path)?;
+        self.entries.insert(
+            key,
+            ThumbCacheEntry {
+                mtime_ms,
+                size,
+                data_uri: encoded.clone(),
+            },
+        );
+        self.dirty = true;
+        Some(encoded)
+    }
+
+    fn save_if_dirty(&self) {
+        if !self.dirty {
+            return;
+        }
+        if let Some(parent) = self.path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut obj = Map::with_capacity(self.entries.len());
+        for (k, v) in &self.entries {
+            obj.insert(
+                k.clone(),
+                json!({
+                    "m": v.mtime_ms,
+                    "s": v.size,
+                    "d": v.data_uri,
+                }),
+            );
+        }
+        let _ = atomic_write_json(&self.path, &Value::Object(obj));
+    }
+}
+
 fn find_map_key(map: &Map<String, Value>, candidates: &[&str]) -> Option<String> {
     for candidate in candidates {
         let key = candidate.trim();
@@ -574,11 +753,6 @@ fn find_map_key(map: &Map<String, Value>, candidates: &[&str]) -> Option<String>
         }
     }
     None
-}
-
-fn lookup_map<'a>(map: &'a Map<String, Value>, candidates: &[&str]) -> Option<&'a Value> {
-    let key = find_map_key(map, candidates)?;
-    map.get(&key)
 }
 
 fn playtime_minutes_from_value(v: &Value) -> u64 {
@@ -815,12 +989,16 @@ const MAX_EMBEDDED_ACH_ICON_JPEG_BYTES: usize = 4 * 1024;
 const MAX_TOTAL_EMBEDDED_ACH_ICON_BYTES: usize = 3_500_000;
 
 fn open_local_image_sniffed(path: &Path) -> Option<image::DynamicImage> {
-    image::ImageReader::open(path)
+    let mut reader = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()
-        .ok()?
-        .decode()
-        .ok()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().ok()
 }
 
 fn encode_local_ach_icon_data_uri(path: &Path) -> Option<String> {
@@ -887,6 +1065,7 @@ fn resolve_schema_icon_path(
 
 fn resolve_achievement_icon_url(
     paths: &AppPaths,
+    thumb_cache: &mut ThumbCache,
     schema_dir: Option<&Path>,
     platform_raw: &str,
     appid: &str,
@@ -935,7 +1114,9 @@ fn resolve_achievement_icon_url(
         if let Some(local_path) =
             resolve_schema_icon_path(paths, schema_dir, platform_raw, appid, rel)
         {
-            if let Some(data_uri) = encode_local_ach_icon_data_uri(&local_path) {
+            if let Some(data_uri) =
+                thumb_cache.get_or_encode("icon", &local_path, encode_local_ach_icon_data_uri)
+            {
                 if *embedded_icon_bytes + data_uri.len() <= MAX_TOTAL_EMBEDDED_ACH_ICON_BYTES {
                     *embedded_icon_bytes += data_uri.len();
                     return Some(data_uri);
@@ -948,6 +1129,7 @@ fn resolve_achievement_icon_url(
 
 fn build_achievements_from_schema(
     paths: &AppPaths,
+    thumb_cache: &mut ThumbCache,
     schema_dir: Option<&Path>,
     platform_raw: &str,
     appid: &str,
@@ -957,10 +1139,14 @@ fn build_achievements_from_schema(
     schema: &[SchemaAchievement],
     saved: &Map<String, Value>,
 ) -> (Vec<Value>, usize, u64) {
-    let saved_ci: HashMap<String, &Value> = saved
-        .iter()
-        .map(|(k, v)| (k.to_ascii_lowercase(), v))
-        .collect();
+    let saved_ci: HashMap<String, &Value> = if saved.is_empty() {
+        HashMap::new()
+    } else {
+        saved
+            .iter()
+            .map(|(k, v)| (k.to_ascii_lowercase(), v))
+            .collect()
+    };
     let mut out = Vec::with_capacity(schema.len());
     let mut unlocked_count = 0usize;
     let mut latest_earned = 0u64;
@@ -983,6 +1169,7 @@ fn build_achievements_from_schema(
         }
         if let Some(icon_url) = resolve_achievement_icon_url(
             paths,
+            thumb_cache,
             schema_dir,
             platform_raw,
             appid,
@@ -1088,6 +1275,7 @@ fn encode_local_cover_data_uri(path: &Path) -> Option<String> {
 
 fn config_cover_url(
     paths: &AppPaths,
+    thumb_cache: &mut ThumbCache,
     cfg: &Value,
     platform_raw: &str,
     appid: &str,
@@ -1101,7 +1289,9 @@ fn config_cover_url(
             None,
         );
         if let Some(local_path) = resolved.cover.or(resolved.header) {
-            if let Some(data_uri) = encode_local_cover_data_uri(&local_path) {
+            if let Some(data_uri) =
+                thumb_cache.get_or_encode("cover", &local_path, encode_local_cover_data_uri)
+            {
                 if *embedded_bytes + data_uri.len() <= MAX_TOTAL_EMBEDDED_COVER_BYTES {
                     *embedded_bytes += data_uri.len();
                     return Some(data_uri);
@@ -1196,13 +1386,26 @@ fn build_game_json(
 }
 
 pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc>) -> Value {
+    build_snapshot_with_preserved(paths, prefs, exported_at, &[])
+}
+
+fn build_snapshot_with_preserved(
+    paths: &AppPaths,
+    prefs: &Value,
+    exported_at: DateTime<Utc>,
+    preserved_mobile_games: &[Value],
+) -> Value {
     let exported_at_ms = exported_at.timestamp_millis().max(0) as u64;
     let exported_iso = ms_to_iso(exported_at_ms);
     let mut configs = load_configs_from(paths, prefs).unwrap_or_default();
     let summary_map = read_dashboard_summary(paths);
     let playtime_map = read_sidecar_map(paths, "playtime-totals.json");
     let last_played_map = read_sidecar_map(paths, "playtime-last-played.json");
+    let summary_idx = NormalizedMapIndex::new(&summary_map);
+    let playtime_idx = NormalizedMapIndex::new(&playtime_map);
+    let last_played_idx = NormalizedMapIndex::new(&last_played_map);
     let finished_index = FinishedGamesIndex::from_prefs(prefs);
+    let mut thumb_cache = ThumbCache::load(paths);
 
     // Prioritize played, finished, and unlocked games first so they always
     // claim embedded artwork / icon byte budgets ahead of untouched backlog games.
@@ -1214,12 +1417,14 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(name);
         let is_fin = finished_index.contains_any(&[name, title]);
-        let has_lp = lookup_map(&last_played_map, &[title, name]).is_some();
-        let has_pt = lookup_map(&playtime_map, &[title, name])
+        let has_lp = last_played_idx.lookup(&[title, name]).is_some();
+        let has_pt = playtime_idx
+            .lookup(&[title, name])
             .map(playtime_minutes_from_value)
             .unwrap_or(0)
             > 0;
-        let has_unl = lookup_map(&summary_map, &[title, name])
+        let has_unl = summary_idx
+            .lookup(&[title, name])
             .and_then(|v| v.get("unlocked"))
             .and_then(value_as_u64)
             .unwrap_or(0)
@@ -1280,7 +1485,7 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
                     blacklisted_game_ids.push(alt_id);
                 }
             }
-            if let Some(summary_key) = find_map_key(&summary_map, &[&title, config_name]) {
+            if let Some(summary_key) = summary_idx.find_key(&[&title, config_name]) {
                 matched_summary_keys.insert(summary_key.clone());
                 blacklisted_summary_keys.insert(summary_key);
             }
@@ -1305,13 +1510,13 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
         let added_at_ms = parse_iso_or_epoch(cfg.get("addedAt")).unwrap_or(0);
         let added_display_ms = if added_at_ms == 0 { exported_at_ms } else { added_at_ms };
 
-        if let Some(summary_key) = find_map_key(&summary_map, &[&title, config_name]) {
+        if let Some(summary_key) = summary_idx.find_key(&[&title, config_name]) {
             matched_summary_keys.insert(summary_key);
         }
         let summary_entry = summary_map
             .get(&title)
             .or_else(|| summary_map.get(config_name))
-            .or_else(|| lookup_map(&summary_map, &[&title, config_name]));
+            .or_else(|| summary_idx.lookup(&[&title, config_name]));
         let summary_obj = summary_entry.and_then(Value::as_object);
         let summary_total = summary_obj
             .and_then(|o| o.get("total"))
@@ -1326,10 +1531,13 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             .and_then(parse_epoch_ms)
             .unwrap_or(0);
 
-        let playtime_minutes = lookup_map(&playtime_map, &[&title, config_name])
+        let playtime_minutes = playtime_idx
+            .lookup(&[&title, config_name])
             .map(playtime_minutes_from_value)
             .unwrap_or(0);
-        let last_played_ms = lookup_map(&last_played_map, &[&title, config_name]).and_then(parse_epoch_ms);
+        let last_played_ms = last_played_idx
+            .lookup(&[&title, config_name])
+            .and_then(parse_epoch_ms);
         let is_finished = finished_index.contains_any(&[config_name, &title]);
         if is_finished {
             finished_game_ids.push(game_id.clone());
@@ -1377,6 +1585,7 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
         let (achievements, total, unlocked, latest_earned_ms) = if !schema_achievements.is_empty() {
             let (achs, unlocked_count, latest) = build_achievements_from_schema(
                 paths,
+                &mut thumb_cache,
                 schema_dir_buf.as_deref(),
                 &platform_raw,
                 &appid,
@@ -1409,6 +1618,7 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
         let status = game_status(total, unlocked, playtime_minutes, last_played_ms, is_finished);
         let cover_url = config_cover_url(
             paths,
+            &mut thumb_cache,
             cfg,
             &platform_raw,
             &appid,
@@ -1483,10 +1693,11 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
             .and_then(|o| o.get("updated"))
             .and_then(parse_epoch_ms)
             .unwrap_or(0);
-        let playtime_minutes = lookup_map(&playtime_map, &[title])
+        let playtime_minutes = playtime_idx
+            .lookup(&[title])
             .map(playtime_minutes_from_value)
             .unwrap_or(0);
-        let last_played_ms = lookup_map(&last_played_map, &[title]).and_then(parse_epoch_ms);
+        let last_played_ms = last_played_idx.lookup(&[title]).and_then(parse_epoch_ms);
         let is_finished = finished_index.contains_any(&[title]);
         if is_finished {
             finished_game_ids.push(game_id);
@@ -1524,17 +1735,41 @@ pub fn build_snapshot(paths: &AppPaths, prefs: &Value, exported_at: DateTime<Utc
         }
     }
 
-    games.sort_by(|a, b| {
-        let a_title = a.get("title").and_then(Value::as_str).unwrap_or("").to_lowercase();
-        let b_title = b.get("title").and_then(Value::as_str).unwrap_or("").to_lowercase();
-        a_title
-            .cmp(&b_title)
-            .then_with(|| {
-                a.get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .cmp(b.get("id").and_then(Value::as_str).unwrap_or(""))
-            })
+    // Preserve any non-desktop games added on Mobile (Nintendo/PSN/Xbox/Emulator/manual)
+    // so Desktop syncs never erase them from the shared Google Drive snapshot.
+    for mobile_game in preserved_mobile_games {
+        let Some(id) = mobile_game
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if blacklisted_id_set.contains(id) || !seen_ids.insert(id.to_string()) {
+            continue;
+        }
+        let is_finished = mobile_game.get("finished").and_then(Value::as_bool) == Some(true)
+            || mobile_game.get("status").and_then(Value::as_str) == Some("completed");
+        if is_finished {
+            finished_game_ids.push(id.to_string());
+        }
+        games.push(mobile_game.clone());
+    }
+
+    thumb_cache.save_if_dirty();
+
+    games.sort_by_cached_key(|g| {
+        (
+            g.get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_lowercase(),
+            g.get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        )
     });
 
     blacklisted_game_ids.sort();
@@ -1710,9 +1945,21 @@ fn accept_oauth_callback(listener: TcpListener, expected_state: &str, timeout: D
                 let _ = stream.set_nonblocking(false);
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-                let mut raw = [0u8; 8192];
-                let n = stream.read(&mut raw).unwrap_or(0);
-                let request = String::from_utf8_lossy(&raw[..n]);
+                let mut buf = Vec::with_capacity(1024);
+                let mut chunk = [0u8; 2048];
+                while buf.len() < 16384 {
+                    match stream.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf);
                 let first_line = request.lines().next().unwrap_or("");
                 let target = first_line.split_whitespace().nth(1).unwrap_or("/");
                 match parse_callback_target(target, expected_state) {
@@ -1882,19 +2129,99 @@ async fn ensure_access_token(
     Ok(access_token)
 }
 
-async fn drive_find_sync_file(client: &reqwest::Client, access_token: &str) -> Result<Option<String>, DriveFailure> {
-    let response = client
-        .get(DRIVE_FILES_URL)
-        .query(&[
-            ("spaces", "appDataFolder"),
-            ("q", "name = 'novium-sync.json' and trashed = false"),
-            ("fields", "files(id,name,modifiedTime,size)"),
-            ("pageSize", "10"),
-        ])
-        .bearer_auth(access_token)
-        .send()
-        .await
-        .map_err(|e| DriveFailure::Other(format!("Could not reach Google Drive: {e}")))?;
+#[derive(Debug, Clone)]
+struct DriveRemoteFileInfo {
+    id: String,
+    modified_ms: u64,
+    size: u64,
+}
+
+fn is_retryable_status(status: u16) -> bool {
+    matches!(status, 429 | 500 | 502 | 503 | 504)
+}
+
+async fn send_with_retry<F, Fut>(mut make_req: F) -> Result<reqwest::Response, String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<reqwest::Response, reqwest::Error>>,
+{
+    let delays_ms = [400u64, 1200u64];
+    for attempt in 0..=delays_ms.len() {
+        match make_req().await {
+            Ok(resp) => {
+                if is_retryable_status(resp.status().as_u16()) && attempt < delays_ms.len() {
+                    tokio::time::sleep(Duration::from_millis(delays_ms[attempt])).await;
+                    continue;
+                }
+                return Ok(resp);
+            }
+            Err(err) => {
+                if attempt < delays_ms.len() {
+                    tokio::time::sleep(Duration::from_millis(delays_ms[attempt])).await;
+                    continue;
+                }
+                return Err(err.to_string());
+            }
+        }
+    }
+    Err("request retries exhausted".to_string())
+}
+
+async fn drive_find_sync_file(
+    client: &reqwest::Client,
+    access_token: &str,
+    cached_file_id: &str,
+) -> Result<Option<DriveRemoteFileInfo>, DriveFailure> {
+    if !cached_file_id.trim().is_empty() {
+        let direct = send_with_retry(|| {
+            client
+                .get(format!("{DRIVE_FILES_URL}/{}", cached_file_id.trim()))
+                .query(&[("fields", "id,name,modifiedTime,size,trashed")])
+                .bearer_auth(access_token)
+                .send()
+        })
+        .await;
+        if let Ok(resp) = direct {
+            if resp.status().as_u16() == 401 {
+                return Err(DriveFailure::Unauthorized);
+            }
+            if resp.status().is_success() {
+                if let Ok(body) = resp.json::<Value>().await {
+                    let trashed = body.get("trashed").and_then(Value::as_bool).unwrap_or(false);
+                    if let Some(id) = body
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        if !trashed {
+                            return Ok(Some(DriveRemoteFileInfo {
+                                id: id.to_string(),
+                                modified_ms: parse_iso_or_epoch(body.get("modifiedTime")).unwrap_or(0),
+                                size: body.get("size").and_then(value_as_u64).unwrap_or(0),
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let response = send_with_retry(|| {
+        client
+            .get(DRIVE_FILES_URL)
+            .query(&[
+                ("spaces", "appDataFolder"),
+                ("q", "name = 'novium-sync.json' and trashed = false"),
+                ("fields", "files(id,name,modifiedTime,size)"),
+                ("orderBy", "modifiedTime desc"),
+                ("pageSize", "10"),
+            ])
+            .bearer_auth(access_token)
+            .send()
+    })
+    .await
+    .map_err(|e| DriveFailure::Other(format!("Could not reach Google Drive: {e}")))?;
     if response.status().as_u16() == 401 {
         return Err(DriveFailure::Unauthorized);
     }
@@ -1908,31 +2235,77 @@ async fn drive_find_sync_file(client: &reqwest::Client, access_token: &str) -> R
         .json()
         .await
         .map_err(|e| DriveFailure::Other(format!("Invalid Google Drive response: {e}")))?;
-    let file_id = body
+    let info = body
         .get("files")
         .and_then(Value::as_array)
         .and_then(|files| files.first())
-        .and_then(|file| file.get("id"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    Ok(file_id)
+        .and_then(|file| {
+            let id = file
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            Some(DriveRemoteFileInfo {
+                id: id.to_string(),
+                modified_ms: parse_iso_or_epoch(file.get("modifiedTime")).unwrap_or(0),
+                size: file.get("size").and_then(value_as_u64).unwrap_or(0),
+            })
+        });
+    Ok(info)
+}
+
+async fn drive_download_sync_file(
+    client: &reqwest::Client,
+    access_token: &str,
+    file_id: &str,
+) -> Result<Option<Value>, DriveFailure> {
+    let response = send_with_retry(|| {
+        client
+            .get(format!("{DRIVE_FILES_URL}/{file_id}"))
+            .query(&[("alt", "media")])
+            .bearer_auth(access_token)
+            .send()
+    })
+    .await
+    .map_err(|e| DriveFailure::Other(format!("Could not download Google Drive snapshot: {e}")))?;
+    if response.status().as_u16() == 401 {
+        return Err(DriveFailure::Unauthorized);
+    }
+    if response.status().as_u16() == 404 {
+        return Ok(None);
+    }
+    if !response.status().is_success() {
+        return Err(DriveFailure::Other(format!(
+            "Google Drive rejected snapshot download (HTTP {}).",
+            response.status().as_u16()
+        )));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| DriveFailure::Other(format!("Failed reading Google Drive snapshot: {e}")))?;
+    if bytes.is_empty() || bytes.len() > MAX_REMOTE_SNAPSHOT_BYTES {
+        return Ok(None);
+    }
+    let parsed = serde_json::from_slice::<Value>(&bytes).ok();
+    Ok(parsed)
 }
 
 async fn drive_create_sync_file(client: &reqwest::Client, access_token: &str) -> Result<String, DriveFailure> {
-    let response = client
-        .post(DRIVE_FILES_URL)
-        .query(&[("fields", "id,name,modifiedTime,size")])
-        .bearer_auth(access_token)
-        .json(&json!({
-            "name": DRIVE_FILE_NAME,
-            "parents": ["appDataFolder"],
-            "mimeType": "application/json",
-        }))
-        .send()
-        .await
-        .map_err(|e| DriveFailure::Other(format!("Could not reach Google Drive: {e}")))?;
+    let response = send_with_retry(|| {
+        client
+            .post(DRIVE_FILES_URL)
+            .query(&[("fields", "id,name,modifiedTime,size")])
+            .bearer_auth(access_token)
+            .json(&json!({
+                "name": DRIVE_FILE_NAME,
+                "parents": ["appDataFolder"],
+                "mimeType": "application/json",
+            }))
+            .send()
+    })
+    .await
+    .map_err(|e| DriveFailure::Other(format!("Could not reach Google Drive: {e}")))?;
     if response.status().as_u16() == 401 {
         return Err(DriveFailure::Unauthorized);
     }
@@ -1957,20 +2330,22 @@ async fn drive_upload_media(
     client: &reqwest::Client,
     access_token: &str,
     file_id: &str,
-    body: &str,
+    body_bytes: Vec<u8>,
 ) -> Result<(), DriveFailure> {
-    let response = client
-        .patch(format!("{DRIVE_UPLOAD_URL}/{file_id}"))
-        .query(&[
-            ("uploadType", "media"),
-            ("fields", "id,name,modifiedTime,size"),
-        ])
-        .bearer_auth(access_token)
-        .header(reqwest::header::CONTENT_TYPE, "application/json; charset=utf-8")
-        .body(body.to_string())
-        .send()
-        .await
-        .map_err(|e| DriveFailure::Other(format!("Could not upload to Google Drive: {e}")))?;
+    let response = send_with_retry(|| {
+        client
+            .patch(format!("{DRIVE_UPLOAD_URL}/{file_id}"))
+            .query(&[
+                ("uploadType", "media"),
+                ("fields", "id,name,modifiedTime,size"),
+            ])
+            .bearer_auth(access_token)
+            .header(reqwest::header::CONTENT_TYPE, "application/json; charset=utf-8")
+            .body(body_bytes.clone())
+            .send()
+    })
+    .await
+    .map_err(|e| DriveFailure::Other(format!("Could not upload to Google Drive: {e}")))?;
     if response.status().as_u16() == 401 {
         return Err(DriveFailure::Unauthorized);
     }
@@ -1983,16 +2358,217 @@ async fn drive_upload_media(
     Ok(())
 }
 
-async fn drive_upload_with_token(
-    client: &reqwest::Client,
-    access_token: &str,
-    body: &str,
-) -> Result<(), DriveFailure> {
-    let file_id = match drive_find_sync_file(client, access_token).await? {
-        Some(id) => id,
-        None => drive_create_sync_file(client, access_token).await?,
+fn canonical_snapshot_hash(snapshot: &Value) -> String {
+    let mut clone = snapshot.clone();
+    let exported_at = clone
+        .get("exportedAt")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if let Some(obj) = clone.as_object_mut() {
+        obj.remove("exportedAt");
+        if let Some(exp) = exported_at.as_deref() {
+            if let Some(games) = obj.get_mut("games").and_then(Value::as_array_mut) {
+                for g in games {
+                    if let Some(gobj) = g.as_object_mut() {
+                        if gobj.get("addedAt").and_then(Value::as_str) == Some(exp) {
+                            gobj.remove("addedAt");
+                        }
+                        if gobj.get("updatedAt").and_then(Value::as_str) == Some(exp) {
+                            gobj.remove("updatedAt");
+                        }
+                    }
+                }
+            }
+            if let Some(configs) = obj
+                .get_mut("desktop")
+                .and_then(Value::as_object_mut)
+                .and_then(|d| d.get_mut("configs"))
+                .and_then(Value::as_array_mut)
+            {
+                for c in configs {
+                    if let Some(cobj) = c.as_object_mut() {
+                        if cobj.get("addedAt").and_then(Value::as_str) == Some(exp) {
+                            cobj.remove("addedAt");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let bytes = serde_json::to_vec(&clone).unwrap_or_default();
+    let digest = Sha256::digest(&bytes);
+    URL_SAFE_NO_PAD.encode(digest)
+}
+
+#[derive(Debug, Default)]
+struct RemoteMergeOutcome {
+    updated_prefs: Option<Value>,
+    preserved_mobile_games: Vec<Value>,
+    finished_updates: usize,
+    playtime_updates: usize,
+}
+
+/// Merges newer Mobile edits from a remote Drive snapshot back into Desktop:
+/// 1. Mobile finished/unfinished toggles (when `statusUpdatedAt > last_sync_at_ms`)
+///    update `preferences.json`'s `finishedGames`.
+/// 2. Higher Mobile playtime totals update `playtime-totals.json`.
+/// 3. Non-desktop Mobile games (e.g. PlayStation/Xbox/Nintendo/manual) are
+///    returned so Desktop preserves them in the re-uploaded snapshot.
+fn merge_remote_snapshot_into_desktop(
+    paths: &AppPaths,
+    prefs: &Value,
+    remote: &Value,
+    last_sync_at_ms: u64,
+) -> RemoteMergeOutcome {
+    let mut outcome = RemoteMergeOutcome::default();
+    let Some(remote_games) = remote.get("games").and_then(Value::as_array) else {
+        return outcome;
     };
-    drive_upload_media(client, access_token, &file_id, body).await
+
+    let configs = load_configs_from(paths, prefs).unwrap_or_default();
+    let mut desktop_by_id: HashMap<String, (String, String, bool)> = HashMap::new();
+    let mut desktop_by_norm: HashMap<String, (String, String, bool)> = HashMap::new();
+    for cfg in &configs {
+        let config_name = cfg
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if config_name.is_empty() {
+            continue;
+        }
+        let title = cfg
+            .get("displayName")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(config_name);
+        let title_key = normalize_title_key(title);
+        if title_key.is_empty() {
+            continue;
+        }
+        let id = format!("desktop_{}", title_key.replace(' ', "_"));
+        let is_blacklisted = cfg
+            .get("blacklisted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        desktop_by_id.insert(id, (config_name.to_string(), title.to_string(), is_blacklisted));
+        desktop_by_norm.insert(
+            title_key,
+            (config_name.to_string(), title.to_string(), is_blacklisted),
+        );
+    }
+
+    let mut finished_raw: Vec<String> = prefs
+        .get("finishedGames")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut playtime_map = read_sidecar_map(paths, "playtime-totals.json");
+    let mut prefs_dirty = false;
+    let mut playtime_dirty = false;
+
+    for rg in remote_games {
+        let Some(rg_obj) = rg.as_object() else {
+            continue;
+        };
+        let rg_id = rg_obj
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let rg_title = rg_obj
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let rg_norm = normalize_title_key(rg_title);
+        let matched = desktop_by_id
+            .get(rg_id)
+            .or_else(|| desktop_by_norm.get(&rg_norm));
+
+        let Some((config_name, _display_title, is_blacklisted)) = matched else {
+            // Preserve Mobile-only games (not created by Desktop and not blacklisted).
+            if !rg_id.is_empty() && !rg_id.starts_with("desktop_") {
+                outcome.preserved_mobile_games.push(rg.clone());
+            }
+            continue;
+        };
+        if *is_blacklisted {
+            continue;
+        }
+
+        // 1. Merge explicit Mobile finished/unfinished toggle if newer than last Desktop sync.
+        let status_updated_ms = parse_iso_or_epoch(rg_obj.get("statusUpdatedAt")).unwrap_or(0);
+        if status_updated_ms > last_sync_at_ms && status_updated_ms > 0 {
+            let remote_finished = rg_obj.get("status").and_then(Value::as_str) == Some("completed")
+                || rg_obj.get("finished").and_then(Value::as_bool) == Some(true);
+            let target_norm = normalize_title_key(config_name);
+            let currently_finished = finished_raw
+                .iter()
+                .any(|f| f.eq_ignore_ascii_case(config_name) || normalize_title_key(f) == target_norm);
+            if remote_finished && !currently_finished {
+                finished_raw.push(config_name.clone());
+                prefs_dirty = true;
+                outcome.finished_updates += 1;
+            } else if !remote_finished && currently_finished {
+                finished_raw.retain(|f| {
+                    !f.eq_ignore_ascii_case(config_name) && normalize_title_key(f) != target_norm
+                });
+                prefs_dirty = true;
+                outcome.finished_updates += 1;
+            }
+        }
+
+        // 2. Merge Mobile playtime increases (never decrease Desktop playtime).
+        let remote_minutes = rg_obj
+            .get("playtimeMinutes")
+            .and_then(value_as_u64)
+            .unwrap_or(0);
+        if remote_minutes > 0 {
+            let remote_ms = remote_minutes.saturating_mul(60_000);
+            let existing_key = find_map_key(&playtime_map, &[config_name, rg_title]);
+            let existing_ms = existing_key
+                .as_deref()
+                .and_then(|k| playtime_map.get(k))
+                .map(|v| playtime_minutes_from_value(v).saturating_mul(60_000))
+                .unwrap_or(0);
+            if remote_ms > existing_ms.saturating_add(60_000) {
+                let target_key = existing_key.unwrap_or_else(|| config_name.clone());
+                playtime_map.insert(
+                    target_key,
+                    json!({
+                        "totalMs": remote_ms,
+                        "updatedAt": now_ms(),
+                        "source": "mobile-sync",
+                    }),
+                );
+                playtime_dirty = true;
+                outcome.playtime_updates += 1;
+            }
+        }
+    }
+
+    if prefs_dirty {
+        let mut next_prefs = prefs.clone();
+        if let Some(obj) = next_prefs.as_object_mut() {
+            obj.insert("finishedGames".to_string(), json!(finished_raw));
+            let prefs_path = paths.write_user_data_dir.join("preferences.json");
+            let _ = atomic_write_json(&prefs_path, &next_prefs);
+            outcome.updated_prefs = Some(next_prefs);
+        }
+    }
+    if playtime_dirty {
+        let pt_path = paths.write_user_data_dir.join("playtime-totals.json");
+        let _ = atomic_write_json(&pt_path, &Value::Object(playtime_map));
+    }
+    outcome
 }
 
 async fn upload_snapshot_with_auth(
@@ -2000,36 +2576,145 @@ async fn upload_snapshot_with_auth(
     prefs: &Value,
     auth: &mut DriveAuth,
     client: &reqwest::Client,
+    state_prefs_sync: Option<&std::sync::Mutex<Value>>,
 ) -> Result<(String, u64), String> {
-    let snapshot = build_snapshot(paths, prefs, Utc::now());
+    let _guard = sync_mutex().lock().await;
+
+    // 1. Ensure valid OAuth token BEFORE building the snapshot.
+    let mut token = ensure_access_token(auth, paths, client, false).await?;
+
+    // 2. Check existing remote file metadata (reusing cached sync_file_id when valid).
+    let remote_info = match drive_find_sync_file(client, &token, &auth.sync_file_id).await {
+        Ok(info) => info,
+        Err(DriveFailure::Unauthorized) => {
+            token = ensure_access_token(auth, paths, client, true).await?;
+            drive_find_sync_file(client, &token, &auth.sync_file_id)
+                .await
+                .map_err(DriveFailure::into_message)?
+        }
+        Err(other) => return Err(other.into_message()),
+    };
+
+    // 3. True two-way sync: when Drive was updated more recently than our last sync
+    //    (e.g. user marked a game Finished or added a game on Mobile), pull & merge first.
+    let mut effective_prefs = prefs.clone();
+    let mut preserved_mobile_games: Vec<Value> = Vec::new();
+    let mut merged_from_mobile = false;
+
+    if let Some(ref info) = remote_info {
+        auth.sync_file_id = info.id.clone();
+        let should_pull = info.size > 0
+            && (auth.last_sync_at_ms == 0
+                || info.modified_ms > auth.last_sync_at_ms.saturating_add(1500));
+        if should_pull {
+            let remote_json = match drive_download_sync_file(client, &token, &info.id).await {
+                Ok(v) => v,
+                Err(DriveFailure::Unauthorized) => {
+                    token = ensure_access_token(auth, paths, client, true).await?;
+                    drive_download_sync_file(client, &token, &info.id)
+                        .await
+                        .ok()
+                        .flatten()
+                }
+                Err(_) => None,
+            };
+            if let Some(remote_doc) = remote_json {
+                let paths_clone = paths.clone();
+                let prefs_clone = effective_prefs.clone();
+                let last_sync = auth.last_sync_at_ms;
+                let merge_out = tokio::task::spawn_blocking(move || {
+                    merge_remote_snapshot_into_desktop(&paths_clone, &prefs_clone, &remote_doc, last_sync)
+                })
+                .await
+                .unwrap_or_default();
+                if let Some(updated_prefs) = merge_out.updated_prefs {
+                    effective_prefs = updated_prefs.clone();
+                    if let Some(lock) = state_prefs_sync {
+                        if let Ok(mut g) = lock.lock() {
+                            *g = updated_prefs;
+                        }
+                    }
+                    merged_from_mobile = true;
+                }
+                if merge_out.playtime_updates > 0 {
+                    merged_from_mobile = true;
+                }
+                preserved_mobile_games = merge_out.preserved_mobile_games;
+            }
+        }
+    }
+
+    // 4. Build snapshot off the async worker thread (with persistent ThumbCache!).
+    let paths_for_build = paths.clone();
+    let prefs_for_build = effective_prefs.clone();
+    let preserved_for_build = preserved_mobile_games;
+    let snapshot = tokio::task::spawn_blocking(move || {
+        build_snapshot_with_preserved(&paths_for_build, &prefs_for_build, Utc::now(), &preserved_for_build)
+    })
+    .await
+    .map_err(|e| format!("Failed building sync snapshot: {e}"))?;
+
     let games_count = snapshot
         .get("games")
         .and_then(Value::as_array)
         .map(|games| games.len() as u64)
         .unwrap_or(0);
-    let body = serde_json::to_string(&snapshot).map_err(|e| format!("Failed to encode snapshot: {e}"))?;
+    let payload_hash = canonical_snapshot_hash(&snapshot);
 
-    let attempt = async {
-        let token = ensure_access_token(auth, paths, client, false).await?;
-        match drive_upload_with_token(client, &token, &body).await {
-            Ok(()) => Ok(()),
-            Err(DriveFailure::Unauthorized) => {
-                let refreshed = ensure_access_token(auth, paths, client, true).await?;
-                drive_upload_with_token(client, &refreshed, &body)
-                    .await
-                    .map_err(DriveFailure::into_message)
-            }
-            Err(other) => Err(other.into_message()),
-        }
+    // 5. Skip redundant multi-MB upload when content hash is identical and Drive file exists.
+    if !merged_from_mobile
+        && remote_info.is_some()
+        && !auth.last_payload_hash.is_empty()
+        && auth.last_payload_hash == payload_hash
+    {
+        auth.last_sync_at_ms = now_ms();
+        auth.last_sync_ok = Some(true);
+        auth.games_count = games_count;
+        auth.last_sync_message = format!("Library is up to date ({games_count} games)");
+        let _ = save_auth(paths, auth);
+        return Ok((auth.last_sync_message.clone(), games_count));
     }
-    .await;
 
-    match attempt {
+    let body_bytes =
+        serde_json::to_vec(&snapshot).map_err(|e| format!("Failed to encode snapshot: {e}"))?;
+
+    let file_id = match remote_info {
+        Some(info) => info.id,
+        None => match drive_create_sync_file(client, &token).await {
+            Ok(id) => id,
+            Err(DriveFailure::Unauthorized) => {
+                token = ensure_access_token(auth, paths, client, true).await?;
+                drive_create_sync_file(client, &token)
+                    .await
+                    .map_err(DriveFailure::into_message)?
+            }
+            Err(other) => return Err(other.into_message()),
+        },
+    };
+    auth.sync_file_id = file_id.clone();
+
+    let upload_res = match drive_upload_media(client, &token, &file_id, body_bytes.clone()).await {
+        Ok(()) => Ok(()),
+        Err(DriveFailure::Unauthorized) => {
+            token = ensure_access_token(auth, paths, client, true).await?;
+            drive_upload_media(client, &token, &file_id, body_bytes)
+                .await
+                .map_err(DriveFailure::into_message)
+        }
+        Err(other) => Err(other.into_message()),
+    };
+
+    match upload_res {
         Ok(()) => {
             auth.last_sync_at_ms = now_ms();
             auth.last_sync_ok = Some(true);
             auth.games_count = games_count;
-            auth.last_sync_message = format!("Synced {games_count} games to Google Drive");
+            auth.last_payload_hash = payload_hash;
+            auth.last_sync_message = if merged_from_mobile {
+                format!("Merged mobile edits and synced {games_count} games to Google Drive")
+            } else {
+                format!("Synced {games_count} games to Google Drive")
+            };
             let _ = save_auth(paths, auth);
             Ok((auth.last_sync_message.clone(), games_count))
         }
@@ -2047,14 +2732,29 @@ async fn upload_snapshot_with_auth(
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub fn mobile_sync_status(state: State<'_, AppState>) -> Value {
-    let auth = load_auth(&state.paths);
-    status_json(auth.as_ref())
+pub async fn mobile_sync_status(state: State<'_, AppState>) -> Result<Value, String> {
+    let paths = state.paths.clone();
+    let auth = tokio::task::spawn_blocking(move || load_auth(&paths))
+        .await
+        .ok()
+        .flatten();
+    Ok(status_json(auth.as_ref()))
 }
 
 #[tauri::command]
 pub async fn mobile_sync_connect(payload: Option<Value>, state: State<'_, AppState>) -> Result<Value, String> {
-    Ok(mobile_sync_connect_inner(payload, state).await)
+    if CONNECT_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(json!({
+            "success": false,
+            "error": "Google sign-in is already in progress. Complete it in your browser.",
+        }));
+    }
+    let result = mobile_sync_connect_inner(payload, state).await;
+    CONNECT_IN_FLIGHT.store(false, Ordering::SeqCst);
+    Ok(result)
 }
 
 async fn mobile_sync_connect_inner(_payload: Option<Value>, state: State<'_, AppState>) -> Value {
@@ -2206,12 +2906,14 @@ async fn mobile_sync_connect_inner(_payload: Option<Value>, state: State<'_, App
         last_sync_ok: existing.as_ref().and_then(|a| a.last_sync_ok),
         last_sync_message: existing.as_ref().map(|a| a.last_sync_message.clone()).unwrap_or_default(),
         games_count: existing.as_ref().map(|a| a.games_count).unwrap_or(0),
+        sync_file_id: existing.as_ref().map(|a| a.sync_file_id.clone()).unwrap_or_default(),
+        last_payload_hash: String::new(),
     };
     if let Err(err) = save_auth(&paths, &auth) {
         return json!({ "success": false, "error": err });
     }
 
-    match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client).await {
+    match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, Some(&state.prefs)).await {
         Ok((message, games_count)) => json!({
             "success": true,
             "connected": true,
@@ -2233,12 +2935,46 @@ async fn mobile_sync_connect_inner(_payload: Option<Value>, state: State<'_, App
 }
 
 #[tauri::command]
-pub fn mobile_sync_disconnect(state: State<'_, AppState>) -> Value {
-    let path = auth_path(&state.paths);
-    if path.is_file() {
-        let _ = std::fs::remove_file(path);
+pub async fn mobile_sync_disconnect(state: State<'_, AppState>) -> Result<Value, String> {
+    let paths = state.paths.clone();
+    let existing = tokio::task::spawn_blocking({
+        let p = paths.clone();
+        move || load_auth(&p)
+    })
+    .await
+    .ok()
+    .flatten();
+
+    // Best-effort OAuth token revocation so disconnecting truly revokes Google access.
+    if let Some(auth) = existing {
+        let token_to_revoke = if !auth.refresh_token.is_empty() {
+            auth.refresh_token
+        } else {
+            auth.access_token
+        };
+        if !token_to_revoke.is_empty() {
+            if let Ok(client) = http_client() {
+                let _ = client
+                    .post(GOOGLE_REVOKE_URL)
+                    .form(&[("token", token_to_revoke.as_str())])
+                    .timeout(Duration::from_secs(5))
+                    .send()
+                    .await;
+            }
+        }
     }
-    json!({ "success": true, "connected": false })
+
+    let path = auth_path(&paths);
+    if path.is_file() {
+        if let Err(err) = std::fs::remove_file(&path) {
+            return Ok(json!({
+                "success": false,
+                "connected": true,
+                "error": format!("Could not remove local Google Drive credentials: {err}"),
+            }));
+        }
+    }
+    Ok(json!({ "success": true, "connected": false }))
 }
 
 #[tauri::command]
@@ -2253,7 +2989,13 @@ async fn mobile_sync_sync_now_inner(state: State<'_, AppState>) -> Value {
         .lock()
         .map(|g| g.clone())
         .unwrap_or_else(|_| json!({}));
-    let Some(mut auth) = load_auth(&paths) else {
+    let Some(mut auth) = tokio::task::spawn_blocking({
+        let p = paths.clone();
+        move || load_auth(&p)
+    })
+    .await
+    .ok()
+    .flatten() else {
         return json!({
             "success": false,
             "connected": false,
@@ -2271,7 +3013,7 @@ async fn mobile_sync_sync_now_inner(state: State<'_, AppState>) -> Value {
         Ok(client) => client,
         Err(err) => return json!({ "success": false, "connected": true, "error": err }),
     };
-    match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client).await {
+    match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, Some(&state.prefs)).await {
         Ok((message, games_count)) => json!({
             "success": true,
             "connected": true,
@@ -2338,7 +3080,7 @@ pub fn sync_after_exit(paths: &AppPaths, prefs: &Value, config_name: &str) {
                 return;
             }
         };
-        match upload_snapshot_with_auth(paths, prefs, &mut auth, &client).await {
+        match upload_snapshot_with_auth(paths, prefs, &mut auth, &client, None).await {
             Ok((message, games_count)) => append_app_log(
                 &paths.logs_dir,
                 "INFO",
@@ -2833,6 +3575,104 @@ mod tests {
             snapshot["desktop"]["finishedGames"],
             json!(["Marvel\u{2019}s Spider-Man"])
         );
+    }
+
+    #[test]
+    fn test_thumb_cache_hits_and_two_way_mobile_merge() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+
+        // 1. ThumbCache persists and serves cache hit without invoking encoder a second time.
+        let dummy_img = temp.path().join("cover.jpg");
+        std::fs::write(&dummy_img, b"fake-jpeg-bytes").unwrap();
+        let mut cache = ThumbCache::load(&paths);
+        let mut encode_calls = 0usize;
+        let first = cache.get_or_encode("cover", &dummy_img, |_| {
+            encode_calls += 1;
+            Some("data:image/jpeg;base64,AAAA".to_string())
+        });
+        assert_eq!(first.as_deref(), Some("data:image/jpeg;base64,AAAA"));
+        assert_eq!(encode_calls, 1);
+        cache.save_if_dirty();
+
+        let mut reloaded = ThumbCache::load(&paths);
+        let second = reloaded.get_or_encode("cover", &dummy_img, |_| {
+            encode_calls += 1;
+            Some("data:image/jpeg;base64,BBBB".to_string())
+        });
+        assert_eq!(second.as_deref(), Some("data:image/jpeg;base64,AAAA"));
+        assert_eq!(encode_calls, 1);
+
+        // 2. Two-way merge pulls Mobile finished status, higher playtime, and preserves Mobile-only games.
+        atomic_write_json(
+            &paths.write_configs_dir.join("Phantom Blade Zero.json"),
+            &json!({
+                "name": "Phantom Blade Zero",
+                "displayName": "Phantom Blade Zero",
+                "platform": "steam",
+                "appid": "4115450"
+            }),
+        )
+        .unwrap();
+        atomic_write_json(
+            &paths.write_user_data_dir.join("playtime-totals.json"),
+            &json!({
+                "Phantom Blade Zero": {"totalMs": 60 * 60_000u64, "updatedAt": 1_767_000_000_000u64}
+            }),
+        )
+        .unwrap();
+        let prefs = json!({ "finishedGames": [] });
+        let remote = json!({
+            "games": [
+                {
+                    "id": "desktop_phantom_blade_zero",
+                    "title": "Phantom Blade Zero",
+                    "platform": "steam",
+                    "status": "completed",
+                    "finished": true,
+                    "statusUpdatedAt": "2026-12-29T12:00:00.000Z",
+                    "playtimeMinutes": 180
+                },
+                {
+                    "id": "game_manual_zelda",
+                    "title": "Tears of the Kingdom",
+                    "platform": "nintendo",
+                    "status": "playing",
+                    "playtimeMinutes": 600
+                }
+            ]
+        });
+        let merge_out = merge_remote_snapshot_into_desktop(
+            &paths,
+            &prefs,
+            &remote,
+            1_767_000_000_000,
+        );
+        assert_eq!(merge_out.finished_updates, 1);
+        assert_eq!(merge_out.playtime_updates, 1);
+        assert_eq!(merge_out.preserved_mobile_games.len(), 1);
+        assert_eq!(merge_out.preserved_mobile_games[0]["id"], "game_manual_zelda");
+        let updated_prefs = merge_out.updated_prefs.unwrap();
+        assert_eq!(updated_prefs["finishedGames"], json!(["Phantom Blade Zero"]));
+        let merged_pt = read_sidecar_map(&paths, "playtime-totals.json");
+        assert_eq!(playtime_minutes_from_value(&merged_pt["Phantom Blade Zero"]), 180);
+
+        // Built snapshot includes both Desktop game (now finished) and preserved Mobile-only game.
+        let snap1 = build_snapshot_with_preserved(
+            &paths,
+            &updated_prefs,
+            Utc.with_ymd_and_hms(2026, 12, 29, 12, 5, 0).unwrap(),
+            &merge_out.preserved_mobile_games,
+        );
+        let snap2 = build_snapshot_with_preserved(
+            &paths,
+            &updated_prefs,
+            Utc.with_ymd_and_hms(2026, 12, 29, 12, 10, 0).unwrap(),
+            &merge_out.preserved_mobile_games,
+        );
+        assert_eq!(snap1["games"].as_array().unwrap().len(), 2);
+        // Canonical hash ignores exportedAt so identical libraries skip redundant uploads.
+        assert_eq!(canonical_snapshot_hash(&snap1), canonical_snapshot_hash(&snap2));
     }
 
     #[test]

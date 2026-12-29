@@ -1,0 +1,35 @@
+name: Desktop CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  broker-tests:
+    name: Auth Broker Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run Cloudflare Auth Broker tests
+        working-directory: cloud/auth-broker
+        run: npm test
+
+  rust-tests:
+    name: Rust Check & Tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Run cargo test
+        working-directory: src-tauri
+        env:
+          CARGO_BUILD_JOBS: '2'
+        run: cargo test --quiet

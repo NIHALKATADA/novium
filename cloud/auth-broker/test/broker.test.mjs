@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createBrokerHandler, sha256Base64Url, validateLoopbackRedirect } from "../src/index.js";
+import {
+  createBrokerHandler,
+  extractEmailFromIdToken,
+  sealJson,
+  sha256Base64Url,
+  validateLoopbackRedirect,
+} from "../src/index.js";
 
 const TEST_SIGNING_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY";
 const TEST_ENV = {
@@ -56,7 +62,13 @@ test("full start -> callback -> token -> refresh flow with PKCE and single-use t
             access_token: "ya29.fresh-access",
             refresh_token: "1//refresh-token-1",
             expires_in: 3600,
-            id_token: makeFakeJwt({ email: "player@gmail.com" }),
+            id_token: makeFakeJwt({
+              iss: "https://accounts.google.com",
+              aud: TEST_ENV.GOOGLE_CLIENT_ID,
+              exp: Math.floor(now / 1000) + 3600,
+              email_verified: true,
+              email: "player@gmail.com",
+            }),
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
@@ -271,4 +283,119 @@ test("rejects oversized JSON payloads, wrong HTTP methods, and handles upstream 
   const dest = new URL(cbRes.headers.get("location"));
   assert.equal(dest.searchParams.get("error"), "upstream_unavailable");
   assert.equal(dest.searchParams.get("state"), "state-9999999999999999");
+});
+
+test("enforces per-IP rate limiting, id_token claim verification, and signing key rotation", async () => {
+  const now = 1_770_000_000_000;
+  // id_token claim validation
+  assert.equal(
+    extractEmailFromIdToken(
+      makeFakeJwt({
+        iss: "https://accounts.google.com",
+        aud: TEST_ENV.GOOGLE_CLIENT_ID,
+        exp: Math.floor(now / 1000) + 300,
+        email_verified: true,
+        email: "ok@gmail.com",
+      }),
+      TEST_ENV.GOOGLE_CLIENT_ID,
+      now
+    ),
+    "ok@gmail.com"
+  );
+  assert.equal(
+    extractEmailFromIdToken(
+      makeFakeJwt({
+        iss: "https://evil.example",
+        aud: TEST_ENV.GOOGLE_CLIENT_ID,
+        exp: Math.floor(now / 1000) + 300,
+        email: "spoof@gmail.com",
+      }),
+      TEST_ENV.GOOGLE_CLIENT_ID,
+      now
+    ),
+    ""
+  );
+  assert.equal(
+    extractEmailFromIdToken(
+      makeFakeJwt({
+        iss: "https://accounts.google.com",
+        aud: "wrong-client-id",
+        exp: Math.floor(now / 1000) + 300,
+        email: "spoof@gmail.com",
+      }),
+      TEST_ENV.GOOGLE_CLIENT_ID,
+      now
+    ),
+    ""
+  );
+  assert.equal(
+    extractEmailFromIdToken(
+      makeFakeJwt({
+        iss: "https://accounts.google.com",
+        aud: TEST_ENV.GOOGLE_CLIENT_ID,
+        exp: Math.floor(now / 1000) + 300,
+        email_verified: false,
+        email: "unverified@gmail.com",
+      }),
+      TEST_ENV.GOOGLE_CLIENT_ID,
+      now
+    ),
+    ""
+  );
+
+  // Key rotation: ticket sealed with previous key still redeems with new primary key
+  const oldKey = "OTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTBmZWRjYmE";
+  const verifier = "verifier-rotation-012345678901234567890123456789012345";
+  const challenge = await sha256Base64Url(verifier);
+  const ticket = await sealJson(
+    {
+      jti: "rot-jti-1",
+      access_token: "ya29.rot",
+      refresh_token: "1//rot",
+      expires_in: 3600,
+      email: "rot@gmail.com",
+      code_challenge: challenge,
+      exp: now + 60_000,
+    },
+    oldKey
+  );
+  const rotatedEnv = {
+    ...TEST_ENV,
+    BROKER_SIGNING_KEYS_PREVIOUS: oldKey,
+  };
+  const handler = createBrokerHandler({
+    nowFn: () => now,
+    rateLimits: { "/v1/google/token": 2, "/v1/google/refresh": 2 },
+  });
+  const okRot = await handler(
+    new Request("https://auth.novium.test/v1/google/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.7" },
+      body: JSON.stringify({ ticket, code_verifier: verifier }),
+    }),
+    rotatedEnv
+  );
+  assert.equal(okRot.status, 200);
+  assert.equal((await okRot.json()).email, "rot@gmail.com");
+
+  // Rate limit triggers 429 on 3rd request from same IP
+  await handler(
+    new Request("https://auth.novium.test/v1/google/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.7" },
+      body: JSON.stringify({ ticket: "bad", code_verifier: verifier }),
+    }),
+    rotatedEnv
+  );
+  const limited = await handler(
+    new Request("https://auth.novium.test/v1/google/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "198.51.100.7" },
+      body: JSON.stringify({ ticket: "bad", code_verifier: verifier }),
+    }),
+    rotatedEnv
+  );
+  assert.equal(limited.status, 429);
+  assert.equal((await limited.json()).error, "rate_limited");
+  assert.ok(Number(limited.headers.get("retry-after")) >= 1);
 });
