@@ -1178,6 +1178,9 @@
         } else if (activeSettingsTab === "backupRestore") {
           void refreshSaveBackupSettingsPanel();
           void refreshMobileSyncSettingsPanel();
+        } else if (activeSettingsTab === "customisation") {
+          void renderThemeCustomisationEditor?.();
+          void openNotificationCustomisationEditor?.();
         }
       }
 

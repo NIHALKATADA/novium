@@ -75,12 +75,13 @@
             .toLowerCase();
           return normalized === "true" || normalized === "1";
         };
-        const perfectBadge = document.createElement("img");
-        perfectBadge.decoding = "async";
-        perfectBadge.src = new URL(
+        const trophyIconUrl = new URL(
           "./assets/trophy-icon.png",
           window.location.href,
         ).toString();
+        const perfectBadge = document.createElement("img");
+        perfectBadge.loading = "lazy";
+        perfectBadge.decoding = "async";
         perfectBadge.alt = "Perfect Game";
         perfectBadge.style.position = "absolute";
         perfectBadge.style.left = "10px";
@@ -98,10 +99,15 @@
             ? Array.isArray(schema) && schema.length > 0 && schema.every((item) =>
                 snapshot?.achievements?.[item.name]?.earned === true)
             : isPlatinumFlagEnabled(configMeta?.platinum);
+          if (shouldShow && !perfectBadge.getAttribute("src")) {
+            perfectBadge.src = trophyIconUrl;
+          }
           perfectBadge.style.display = shouldShow ? "block" : "none";
         };
 
         // --- fallback logo ---
+        imgEl.loading = "lazy";
+        imgEl.decoding = "async";
         function showFallbackLogo() {
           imgEl.onload = null;
           imgEl.onerror = null;
@@ -110,7 +116,9 @@
           if (fallbackBox) fallbackBox.style.display = "none";
         }
         window.__showFallbackLogo = showFallbackLogo;
-        showFallbackLogo();
+        if (embedRoot.offsetParent !== null) {
+          showFallbackLogo();
+        }
 
         // --- UI helpers ---
         function setVisible(hasImage) {

@@ -255,6 +255,8 @@
           "./assets/novium-logo.png",
           window.location.href,
         ).toString();
+        const LAZY_IMG_PLACEHOLDER =
+          "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
         const scheduleIdle =
           typeof window.requestIdleCallback === "function"
@@ -1099,12 +1101,17 @@
                   dashboardLazyObserver.unobserve(img);
                   const card = img?.closest?.(".dash-card") || null;
                   const src = img.dataset.src;
-                  if (src)
-                    scheduleIdle(() => queueDashboardImageLoad(img, src));
+                  if (src) {
+                    if (!isDashboardBooting()) {
+                      queueDashboardImageLoad(img, src);
+                    } else {
+                      scheduleIdle(() => queueDashboardImageLoad(img, src));
+                    }
+                  }
                   scheduleIdle(() => queueDashboardCoverEnsureForCard(card));
                 }
               },
-              { rootMargin: "80px" },
+              { rootMargin: "240px" },
             );
           } else {
             dashboardLazyObserver = {
@@ -1188,7 +1195,7 @@
         const withDashThumbWidth = (src, variant = "portrait") => {
           const safeSrc = String(src || "").trim();
           if (!safeSrc || safeSrc === fallbackIcon) return safeSrc;
-          const maxW = variant === "landscape" ? 640 : 400;
+          const maxW = variant === "landscape" ? 480 : 280;
           return window.api?.withMediaWidth?.(safeSrc, maxW) || safeSrc;
         };
 
@@ -1266,10 +1273,15 @@
               });
             } catch {}
           }
-          ensureLazyObserver().observe(img);
-          if (!isDashboardBooting()) {
+          const alreadyLoadedRealSrc =
+            img.src &&
+            img.src !== LAZY_IMG_PLACEHOLDER &&
+            img.src !== fallbackIcon;
+          if (!isDashboardBooting() && (forceReload || alreadyLoadedRealSrc)) {
             if (!forceReload && img.src === activeSrc) return;
             img.src = activeSrc;
+          } else {
+            ensureLazyObserver().observe(img);
           }
         };
 
@@ -1282,8 +1294,15 @@
             : img.dataset.portraitSrc || fallbackIcon;
           img.dataset.activeVariant = useLandscape ? "landscape" : "portrait";
           img.dataset.src = src;
-          ensureLazyObserver().observe(img);
-          if (!isDashboardBooting() && img.src !== src) img.src = src;
+          const alreadyLoadedRealSrc =
+            img.src &&
+            img.src !== LAZY_IMG_PLACEHOLDER &&
+            img.src !== fallbackIcon;
+          if (!isDashboardBooting() && alreadyLoadedRealSrc && img.src !== src) {
+            img.src = src;
+          } else {
+            ensureLazyObserver().observe(img);
+          }
         };
 
         const ensureDashboardLandscapeHeaderForCard = async (card) => {
@@ -6501,13 +6520,10 @@
                 dashboardCardLayout === "landscape"
                   ? landscapeImgSrc || fallbackIcon
                   : portraitImgSrc;
-              img.src =
-                bootChunkMode && dashboardCardLayout !== "landscape"
-                  ? fallbackIcon
-                  : initialImgSrc;
+              img.src = LAZY_IMG_PLACEHOLDER;
+              img.dataset.src = initialImgSrc;
               if (portraitImgSrc) {
                 img.dataset.portraitSrc = portraitImgSrc;
-                img.dataset.src = initialImgSrc;
               }
               if (landscapeImgSrc) {
                 img.dataset.landscapeSrc = landscapeImgSrc;

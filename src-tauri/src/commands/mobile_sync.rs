@@ -2636,12 +2636,64 @@ fn merge_remote_snapshot_into_desktop(
     outcome
 }
 
+fn file_mtime_ms(path: &Path) -> u64 {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn dir_latest_json_mtime_ms(dir: &Path) -> u64 {
+    let mut latest = file_mtime_ms(dir);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return latest;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("json")).unwrap_or(false) {
+            latest = latest.max(file_mtime_ms(&p));
+        }
+    }
+    latest
+}
+
+/// Fast metadata-only scan of local files that contribute to the Mobile sync snapshot.
+/// Zero file reads and zero JSON parsing — allows startup sync to skip multi-MB snapshot
+/// construction when neither remote Drive nor local library files changed since last sync.
+fn latest_local_library_mtime_ms(paths: &AppPaths) -> u64 {
+    let mut latest = 0u64;
+    for path in [
+        paths.preferences_write_path.as_path(),
+        paths.preferences_read_path.as_path(),
+        &paths.write_user_data_dir.join("playtime-totals.json"),
+        &paths.read_user_data_dir.join("playtime-totals.json"),
+        &paths.write_user_data_dir.join("dashboard-summary-cache.json"),
+        &preserved_mobile_games_cache_path(paths),
+    ] {
+        latest = latest.max(file_mtime_ms(path));
+    }
+    let read_configs_dir = paths.read_user_data_dir.join("configs");
+    let read_ach_cache_dir = paths.read_user_data_dir.join("ach_cache");
+    for dir in [
+        paths.write_configs_dir.as_path(),
+        read_configs_dir.as_path(),
+        paths.write_ach_cache_dir.as_path(),
+        read_ach_cache_dir.as_path(),
+    ] {
+        latest = latest.max(dir_latest_json_mtime_ms(dir));
+    }
+    latest
+}
+
 async fn upload_snapshot_with_auth(
     paths: &AppPaths,
     prefs: &Value,
     auth: &mut DriveAuth,
     client: &reqwest::Client,
     state_prefs_sync: Option<&std::sync::Mutex<Value>>,
+    allow_mtime_fast_skip: bool,
 ) -> Result<(String, u64, bool), String> {
     let _guard = sync_mutex().lock().await;
 
@@ -2718,6 +2770,33 @@ async fn upload_snapshot_with_auth(
                 }
             }
         } else {
+            // Fast path for background startup sync: when remote Drive MD5 is unchanged
+            // AND no local library/pref/playtime/achievement file has been modified since
+            // our last sync, skip building the multi-MB snapshot & reading ThumbCache.
+            if allow_mtime_fast_skip
+                && !auth.last_payload_hash.is_empty()
+                && auth.last_sync_at_ms > 0
+            {
+                let paths_for_stat = paths.clone();
+                let latest_local_ms = tokio::task::spawn_blocking(move || {
+                    latest_local_library_mtime_ms(&paths_for_stat)
+                })
+                .await
+                .unwrap_or(u64::MAX);
+                if latest_local_ms > 0 && latest_local_ms <= auth.last_sync_at_ms {
+                    if info.modified_ms > 0 {
+                        auth.last_remote_modified_ms = info.modified_ms;
+                    }
+                    if !info.md5_checksum.is_empty() {
+                        auth.last_remote_md5 = info.md5_checksum.clone();
+                    }
+                    auth.last_sync_ok = Some(true);
+                    let games_count = auth.games_count;
+                    auth.last_sync_message = format!("Library is up to date ({games_count} games)");
+                    let _ = save_auth(paths, auth);
+                    return Ok((auth.last_sync_message.clone(), games_count, false));
+                }
+            }
             let paths_clone = paths.clone();
             preserved_mobile_games = tokio::task::spawn_blocking(move || {
                 load_preserved_mobile_games(&paths_clone)
@@ -3012,7 +3091,7 @@ async fn mobile_sync_connect_inner(_payload: Option<Value>, state: State<'_, App
         return json!({ "success": false, "error": err });
     }
 
-    match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, Some(&state.prefs)).await {
+    match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, Some(&state.prefs), false).await {
         Ok((message, games_count, _)) => json!({
             "success": true,
             "connected": true,
@@ -3112,7 +3191,7 @@ async fn mobile_sync_sync_now_inner(state: State<'_, AppState>) -> Value {
         Ok(client) => client,
         Err(err) => return json!({ "success": false, "connected": true, "error": err }),
     };
-    match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, Some(&state.prefs)).await {
+    match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, Some(&state.prefs), false).await {
         Ok((message, games_count, merged)) => json!({
             "success": true,
             "connected": true,
@@ -3159,7 +3238,7 @@ pub async fn sync_on_startup_background(app: tauri::AppHandle) {
     let Ok(client) = http_client() else {
         return;
     };
-    match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, Some(&state.prefs)).await {
+    match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, Some(&state.prefs), true).await {
         Ok((message, games_count, merged)) => {
             append_app_log(
                 &paths.logs_dir,
@@ -3210,7 +3289,7 @@ pub fn schedule_debounced_sync_detached(paths: AppPaths) {
         let Ok(client) = http_client() else {
             return;
         };
-        match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, None).await {
+        match upload_snapshot_with_auth(&paths, &prefs, &mut auth, &client, None, false).await {
             Ok((message, games_count, _)) => append_app_log(
                 &paths.logs_dir,
                 "INFO",
@@ -3275,7 +3354,7 @@ pub fn sync_after_exit(paths: &AppPaths, prefs: &Value, config_name: &str) {
                 return;
             }
         };
-        match upload_snapshot_with_auth(paths, prefs, &mut auth, &client, None).await {
+        match upload_snapshot_with_auth(paths, prefs, &mut auth, &client, None, false).await {
             Ok((message, games_count, _)) => append_app_log(
                 &paths.logs_dir,
                 "INFO",
@@ -3307,6 +3386,23 @@ mod tests {
         std::fs::create_dir_all(&paths.write_schema_dir).unwrap();
         std::fs::create_dir_all(&paths.write_user_data_dir).unwrap();
         paths
+    }
+
+    #[test]
+    fn test_latest_local_library_mtime_ms_tracks_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = test_paths(dir.path());
+        atomic_write_json(&paths.preferences_write_path, &json!({"finishedGames": []})).unwrap();
+        let t1 = latest_local_library_mtime_ms(&paths);
+        assert!(t1 > 0);
+        std::thread::sleep(Duration::from_millis(25));
+        atomic_write_json(
+            &paths.write_configs_dir.join("game.json"),
+            &json!({"name": "game", "platform": "steam"}),
+        )
+        .unwrap();
+        let t2 = latest_local_library_mtime_ms(&paths);
+        assert!(t2 >= t1);
     }
 
     #[test]

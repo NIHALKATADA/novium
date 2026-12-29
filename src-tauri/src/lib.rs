@@ -50,12 +50,18 @@ fn build_webview2_browser_args(existing: &str, disable_hw_accel: bool) -> String
         .collect();
     let mut desired = vec![
         "--renderer-process-limit=1",
-        "--js-flags=--max-old-space-size=256",
-        "--disk-cache-size=33554432",
-        "--media-cache-size=16777216",
+        "--enable-low-end-device-mode",
+        "--force-gpu-mem-available-mb=64",
+        "--disable-gpu-shader-disk-cache",
+        "--js-flags=--max-old-space-size=96",
+        "--disk-cache-size=16777216",
+        "--media-cache-size=8388608",
         "--disable-background-networking",
         "--disable-component-update",
-        "--disable-features=BackForwardCache",
+        "--disable-extensions",
+        "--disable-sync",
+        "--disable-spell-checking",
+        "--disable-features=BackForwardCache,SpareRendererForSitePerProcess,MediaRouter,OptimizationHints,Translate,PaintHolding",
     ];
     if disable_hw_accel {
         desired.insert(0, "--disable-gpu");
@@ -461,8 +467,11 @@ mod tests {
         assert!(args.contains("--remote-debugging-port=9229"));
         assert!(args.contains("--disable-gpu"));
         assert!(args.contains("--renderer-process-limit=1"));
+        assert!(args.contains("--enable-low-end-device-mode"));
+        assert!(args.contains("--force-gpu-mem-available-mb=64"));
         let args_gpu = build_webview2_browser_args("--remote-debugging-port=9229", false);
-        assert!(!args_gpu.contains("--disable-gpu"));
+        assert!(!args_gpu.split_whitespace().any(|f| f == "--disable-gpu"));
         assert!(args_gpu.contains("--remote-debugging-port=9229"));
+        assert!(args_gpu.contains("--enable-low-end-device-mode"));
     }
 }

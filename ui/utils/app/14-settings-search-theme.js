@@ -706,18 +706,8 @@
         actions.append(reset, save);
         root.replaceChildren(toolbar, controls, preview, actions, status);
 
-        const styleResolver = document.createElement("iframe");
-        styleResolver.className = "theme-preview-style-resolver";
-        styleResolver.title = "Theme preview style resolver";
-        styleResolver.tabIndex = -1;
-        styleResolver.setAttribute("aria-hidden", "true");
-        const styleResolverReady = new Promise((resolve) => {
-          styleResolver.addEventListener("load", resolve, { once: true });
-          setTimeout(resolve, 2000);
-        });
         const stylesheetUrl = new URL("style.css", document.baseURI).href;
-        styleResolver.srcdoc = `<!doctype html><html><head><link rel="stylesheet" href="${stylesheetUrl}"></head><body></body></html>`;
-        root.appendChild(styleResolver);
+        const baseStyleCache = new Map();
 
         const getTheme = () =>
           themes.find((theme) => theme.id === base.value) || themes[0] || {};
@@ -738,28 +728,51 @@
         const appliedPreviewProperties = new Set();
 
         const getBaseStyleValues = async (baseId) => {
-          await styleResolverReady;
-          let computed = null;
-          try {
-            const frameRoot = styleResolver.contentDocument?.documentElement;
-            if (frameRoot) {
-              frameRoot.dataset.theme = baseId;
-              frameRoot.dataset.hardwareAcceleration =
-                document.documentElement.dataset.hardwareAcceleration || "on";
-              computed =
-                styleResolver.contentWindow?.getComputedStyle(frameRoot);
-            }
-          } catch {}
+          const hwAccel =
+            document.documentElement.dataset.hardwareAcceleration || "on";
+          const cacheKey = `${baseId}|${hwAccel}`;
+          if (baseStyleCache.has(cacheKey)) {
+            return { ...baseStyleCache.get(cacheKey) };
+          }
+          const styleResolver = document.createElement("iframe");
+          styleResolver.className = "theme-preview-style-resolver";
+          styleResolver.title = "Theme preview style resolver";
+          styleResolver.tabIndex = -1;
+          styleResolver.setAttribute("aria-hidden", "true");
+          const ready = new Promise((resolve) => {
+            styleResolver.addEventListener("load", resolve, { once: true });
+            setTimeout(resolve, 2000);
+          });
+          styleResolver.srcdoc = `<!doctype html><html><head><link rel="stylesheet" href="${stylesheetUrl}"></head><body></body></html>`;
+          root.appendChild(styleResolver);
           const values = {};
-          for (const token of [
-            ...groups.flatMap((group) => group.tokens.map(([name]) => name)),
-            ...radiusTokens.map(([name]) => name),
-            "app-shadow-control",
-            "app-shadow-panel",
-            "app-shadow-modal",
-          ]) {
-            values[token] =
-              computed?.getPropertyValue(`--${token}`).trim() || "";
+          try {
+            await ready;
+            let computed = null;
+            try {
+              const frameRoot = styleResolver.contentDocument?.documentElement;
+              if (frameRoot) {
+                frameRoot.dataset.theme = baseId;
+                frameRoot.dataset.hardwareAcceleration = hwAccel;
+                computed =
+                  styleResolver.contentWindow?.getComputedStyle(frameRoot);
+              }
+            } catch {}
+            for (const token of [
+              ...groups.flatMap((group) => group.tokens.map(([name]) => name)),
+              ...radiusTokens.map(([name]) => name),
+              "app-shadow-control",
+              "app-shadow-panel",
+              "app-shadow-modal",
+            ]) {
+              values[token] =
+                computed?.getPropertyValue(`--${token}`).trim() || "";
+            }
+          } finally {
+            try {
+              styleResolver.srcdoc = "";
+            } catch {}
+            styleResolver.remove();
           }
           if (!values["app-radius-md"]) {
             const radius = ["metro", "metro-dark"].includes(baseId)
@@ -771,7 +784,8 @@
               values[name] = `${radius[index]}px`;
             });
           }
-          return values;
+          baseStyleCache.set(cacheKey, values);
+          return { ...values };
         };
 
         const applyPreview = () => {

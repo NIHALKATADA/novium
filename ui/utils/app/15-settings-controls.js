@@ -21,7 +21,7 @@
           });
       }
 
-      void renderThemeCustomisationEditor();
+      // Theme customisation editor is mounted lazily when the Customisation tab opens.
 
       // Tab switching
       document.querySelectorAll(".settings-tab").forEach((tab) => {
@@ -56,7 +56,10 @@
             tabContent.classList.add("active");
             tabContent.removeAttribute("hidden");
           }
-          if (tabId === "customisation" || tabId === "notification") {
+          if (tabId === "customisation") {
+            void renderThemeCustomisationEditor();
+            void openNotificationCustomisationEditor();
+          } else if (tabId === "notification") {
             void openNotificationCustomisationEditor();
           }
 

@@ -435,7 +435,11 @@ pub fn trim_process_tree_working_set() {
 fn should_trim_idle_window(app: &AppHandle) -> bool {
     match app.get_webview_window(crate::window_mgr::MAIN_WINDOW_LABEL) {
         None => true,
-        Some(win) => win.is_minimized().unwrap_or(false),
+        Some(win) => {
+            win.is_minimized().unwrap_or(false)
+                || !win.is_visible().unwrap_or(true)
+                || !win.is_focused().unwrap_or(true)
+        }
     }
 }
 
@@ -445,6 +449,8 @@ pub fn spawn_background_watchers(app: AppHandle) {
         std::thread::sleep(Duration::from_secs(3));
         win32_procs::trim_process_tree_working_set();
 
+        let boot_started = Instant::now();
+        let mut post_hydration_trimmed = false;
         let mut active_name: Option<String> = None;
         let mut session_tick = Instant::now();
         let mut epic_poll_tick = Instant::now();
@@ -458,6 +464,11 @@ pub fn spawn_background_watchers(app: AppHandle) {
 
         loop {
             std::thread::sleep(Duration::from_millis(3000));
+
+            if !post_hydration_trimmed && boot_started.elapsed() >= Duration::from_secs(9) {
+                post_hydration_trimmed = true;
+                win32_procs::trim_process_tree_working_set();
+            }
 
             for (reset_cfg, reset_keys) in take_reset_baseline_keys() {
                 if let Some(set) = known_earned_by_cfg.get_mut(&reset_cfg) {
