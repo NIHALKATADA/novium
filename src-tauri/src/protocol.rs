@@ -582,8 +582,10 @@ mod tests {
 
         let missing_dir = tempfile::tempdir().expect("tempdir");
         let missing_file = missing_dir.path().join("does_not_exist.png");
+        let missing_raw = missing_file.to_string_lossy().replace('\\', "/");
+        let missing_clean = missing_raw.strip_prefix('/').unwrap_or(&missing_raw);
         let encoded = percent_encoding::utf8_percent_encode(
-            &missing_file.to_string_lossy().replace('\\', "/"),
+            missing_clean,
             percent_encoding::NON_ALPHANUMERIC,
         )
         .to_string();
@@ -653,7 +655,8 @@ mod tests {
         assert_eq!(direct.body(), &png_bytes);
 
         let normalized = img_path.to_string_lossy().replace('\\', "/");
-        let encoded: String = normalized
+        let clean = normalized.strip_prefix('/').unwrap_or(&normalized);
+        let encoded: String = clean
             .split('/')
             .map(|seg| {
                 percent_encoding::utf8_percent_encode(seg, percent_encoding::NON_ALPHANUMERIC)
@@ -709,7 +712,8 @@ mod tests {
         let payload = vec![1u8, 2, 3, 4, 5, 6, 7, 8];
         std::fs::write(&img_path, &payload).expect("write temp file");
         let normalized = img_path.to_string_lossy().replace('\\', "/");
-        let encoded: String = normalized
+        let clean = normalized.strip_prefix('/').unwrap_or(&normalized);
+        let encoded: String = clean
             .split('/')
             .map(|seg| {
                 percent_encoding::utf8_percent_encode(seg, percent_encoding::NON_ALPHANUMERIC)
@@ -746,7 +750,8 @@ mod tests {
         img.save(&src_path).expect("save 1200x1600 png");
 
         let normalized = src_path.to_string_lossy().replace('\\', "/");
-        let encoded: String = normalized
+        let clean = normalized.strip_prefix('/').unwrap_or(&normalized);
+        let encoded: String = clean
             .split('/')
             .map(|seg| {
                 percent_encoding::utf8_percent_encode(seg, percent_encoding::NON_ALPHANUMERIC)
