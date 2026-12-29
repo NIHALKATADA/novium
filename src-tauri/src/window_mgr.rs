@@ -1,6 +1,4 @@
-#[cfg(target_os = "windows")]
-use std::sync::atomic::AtomicIsize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -21,7 +19,6 @@ const SMART_GAP: f64 = 12.0;
 const CASCADE_STEP: f64 = 40.0;
 static MAIN_REVEALED: AtomicBool = AtomicBool::new(false);
 static LAUNCHED_WITH_EXTERNAL_FG: AtomicBool = AtomicBool::new(false);
-#[cfg(target_os = "windows")]
 static STARTUP_EXTERNAL_FG_HWND: AtomicIsize = AtomicIsize::new(0);
 static SPLASH_STARTED_AT: OnceLock<Instant> = OnceLock::new();
 

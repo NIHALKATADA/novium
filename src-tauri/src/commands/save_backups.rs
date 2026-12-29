@@ -5187,7 +5187,15 @@ cloud:
         assert!(is_safe_target_save_dir(Path::new(r"C:\Games\Foo\..\Bar")).is_err());
         assert!(is_safe_target_save_dir(Path::new(r"\\server\share\saves")).is_err());
         assert!(is_safe_target_save_dir(Path::new(r"relative\path")).is_err());
+        #[cfg(windows)]
         assert!(is_safe_target_save_dir(Path::new(r"C:\Users\Alice\AppData\Roaming\MyGame")).is_ok());
+        #[cfg(not(windows))]
+        {
+            assert!(is_safe_target_save_dir(Path::new("/")).is_err());
+            assert!(is_safe_target_save_dir(Path::new("/etc")).is_err());
+            assert!(is_safe_target_save_dir(Path::new("/System/Library")).is_err());
+            assert!(is_safe_target_save_dir(Path::new("/home/alice/.local/share/MyGame")).is_ok());
+        }
     }
 
     #[test]

@@ -510,7 +510,7 @@ mod tests {
 
         #[cfg(not(windows))]
         assert_eq!(
-            decode_media_path("http://achmedia.localhost/%2FUsers%2Ftest%2Fhero.jpg"),
+            decode_media_path("http://achmedia.localhost/Users/test/hero.jpg"),
             Some(PathBuf::from("/Users/test/hero.jpg"))
         );
 
