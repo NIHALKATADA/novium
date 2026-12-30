@@ -1,7 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+static MAIN_WINDOW_FOCUSED: AtomicBool = AtomicBool::new(true);
+static BLUR_TRIM_GEN: AtomicU64 = AtomicU64::new(0);
 
 static PENDING_BASELINE_RESETS: Mutex<Vec<(String, Vec<String>)>> = Mutex::new(Vec::new());
 
@@ -48,11 +52,22 @@ mod win32_procs {
 
     const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const PROCESS_SET_INFORMATION: u32 = 0x0200;
     const PROCESS_SET_QUOTA: u32 = 0x0100;
     const PROCESS_TERMINATE: u32 = 0x0001;
     const SYNCHRONIZE: u32 = 0x0010_0000;
     const ERROR_ALREADY_EXISTS: u32 = 183;
     const INVALID_HANDLE_VALUE: isize = -1;
+    const PROCESS_POWER_THROTTLING_CLASS: i32 = 4;
+    const PROCESS_POWER_THROTTLING_CURRENT_VERSION: u32 = 1;
+    const PROCESS_POWER_THROTTLING_EXECUTION_SPEED: u32 = 0x1;
+
+    #[repr(C)]
+    struct PROCESS_POWER_THROTTLING_STATE {
+        version: u32,
+        control_mask: u32,
+        state_mask: u32,
+    }
 
     #[repr(C)]
     struct PROCESSENTRY32W {
@@ -80,6 +95,13 @@ mod win32_procs {
             lpdw_size: *mut u32,
         ) -> i32;
         fn K32EmptyWorkingSet(h_process: isize) -> i32;
+        fn GetCurrentProcess() -> isize;
+        fn SetProcessInformation(
+            h_process: isize,
+            process_information_class: i32,
+            process_information: *const std::ffi::c_void,
+            process_information_size: u32,
+        ) -> i32;
         fn CloseHandle(h_object: isize) -> i32;
         fn CreateMutexW(lp_mutex_attributes: *const std::ffi::c_void, b_initial_owner: i32, lp_name: *const u16) -> isize;
         fn OpenMutexW(dw_desired_access: u32, b_inherit_handle: i32, lp_name: *const u16) -> isize;
@@ -198,13 +220,12 @@ mod win32_procs {
         out
     }
 
-    /// Trims unused standby pages from the app process and its WebView2 child tree on idle.
-    pub fn trim_process_tree_working_set() {
-        let root_pid = std::process::id();
+    fn collect_process_tree_pids(root_pid: u32) -> Vec<u32> {
+        let mut tree = vec![root_pid];
         unsafe {
             let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if snap == 0 || snap == INVALID_HANDLE_VALUE {
-                return;
+                return tree;
             }
             let mut edges: Vec<(u32, u32)> = Vec::new();
             let mut pe: PROCESSENTRY32W = std::mem::zeroed();
@@ -219,7 +240,6 @@ mod win32_procs {
             }
             let _ = CloseHandle(snap);
 
-            let mut tree = vec![root_pid];
             let mut idx = 0usize;
             while idx < tree.len() {
                 let cur = tree[idx];
@@ -230,8 +250,49 @@ mod win32_procs {
                     }
                 }
             }
+        }
+        tree
+    }
 
-            for pid in tree {
+    fn apply_eco_qos_handle(proc_h: isize, enable: bool) {
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            control_mask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            state_mask: if enable { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
+        };
+        unsafe {
+            let _ = SetProcessInformation(
+                proc_h,
+                PROCESS_POWER_THROTTLING_CLASS,
+                (&state as *const PROCESS_POWER_THROTTLING_STATE).cast(),
+                std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+            );
+        }
+    }
+
+    pub fn set_current_process_eco_qos(enable: bool) {
+        unsafe {
+            apply_eco_qos_handle(GetCurrentProcess(), enable);
+        }
+    }
+
+    /// Toggles Windows 11 Efficiency Mode (EcoQoS) across Novium and its WebView2 child tree.
+    pub fn set_process_tree_eco_qos(enable: bool) {
+        for pid in collect_process_tree_pids(std::process::id()) {
+            unsafe {
+                let proc_h = OpenProcess(PROCESS_SET_INFORMATION, 0, pid);
+                if proc_h != 0 && proc_h != INVALID_HANDLE_VALUE {
+                    apply_eco_qos_handle(proc_h, enable);
+                    let _ = CloseHandle(proc_h);
+                }
+            }
+        }
+    }
+
+    /// Trims unused standby pages from the app process and its WebView2 child tree on idle.
+    pub fn trim_process_tree_working_set() {
+        for pid in collect_process_tree_pids(std::process::id()) {
+            unsafe {
                 let proc_h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA, 0, pid);
                 if proc_h != 0 && proc_h != INVALID_HANDLE_VALUE {
                     let _ = K32EmptyWorkingSet(proc_h);
@@ -346,6 +407,10 @@ mod win32_procs {
         out
     }
 
+    pub fn set_current_process_eco_qos(_enable: bool) {}
+
+    pub fn set_process_tree_eco_qos(_enable: bool) {}
+
     pub fn trim_process_tree_working_set() {}
 
     pub struct NamedMutex;
@@ -432,6 +497,46 @@ pub fn trim_process_tree_working_set() {
     win32_procs::trim_process_tree_working_set();
 }
 
+fn is_main_window_minimized_or_hidden(app: &AppHandle) -> bool {
+    match app.get_webview_window(crate::window_mgr::MAIN_WINDOW_LABEL) {
+        None => true,
+        Some(win) => win.is_minimized().unwrap_or(false) || !win.is_visible().unwrap_or(true),
+    }
+}
+
+pub fn sync_window_power_state(app: &AppHandle) {
+    let hidden_or_min = is_main_window_minimized_or_hidden(app);
+    let gen = BLUR_TRIM_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    MAIN_WINDOW_FOCUSED.store(!hidden_or_min, Ordering::SeqCst);
+    if !hidden_or_min {
+        std::thread::spawn(move || {
+            win32_procs::set_process_tree_eco_qos(false);
+        });
+    } else {
+        std::thread::spawn(move || {
+            win32_procs::set_process_tree_eco_qos(true);
+            std::thread::sleep(Duration::from_secs(3));
+            if !MAIN_WINDOW_FOCUSED.load(Ordering::SeqCst)
+                && BLUR_TRIM_GEN.load(Ordering::SeqCst) == gen
+            {
+                win32_procs::trim_process_tree_working_set();
+            }
+        });
+    }
+}
+
+pub fn on_main_window_focus_changed(app: &AppHandle, focused: bool) {
+    if focused {
+        MAIN_WINDOW_FOCUSED.store(true, Ordering::SeqCst);
+        BLUR_TRIM_GEN.fetch_add(1, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            win32_procs::set_process_tree_eco_qos(false);
+        });
+    } else {
+        sync_window_power_state(app);
+    }
+}
+
 fn should_trim_idle_window(app: &AppHandle) -> bool {
     match app.get_webview_window(crate::window_mgr::MAIN_WINDOW_LABEL) {
         None => true,
@@ -467,7 +572,10 @@ pub fn spawn_background_watchers(app: AppHandle) {
 
             if !post_hydration_trimmed && boot_started.elapsed() >= Duration::from_secs(9) {
                 post_hydration_trimmed = true;
-                win32_procs::trim_process_tree_working_set();
+                if is_main_window_minimized_or_hidden(&app) {
+                    win32_procs::set_process_tree_eco_qos(true);
+                    win32_procs::trim_process_tree_working_set();
+                }
             }
 
             for (reset_cfg, reset_keys) in take_reset_baseline_keys() {
@@ -866,6 +974,7 @@ pub fn run_headless_game_watcher(live_appdata: bool) {
     let Some(_watcher_guard) = win32_procs::acquire_named_mutex(GAME_WATCHER_MUTEX_NAME) else {
         return;
     };
+    win32_procs::set_current_process_eco_qos(true);
 
     let roaming_dir = dirs::config_dir()
         .or_else(|| std::env::var_os("APPDATA").map(std::path::PathBuf::from))

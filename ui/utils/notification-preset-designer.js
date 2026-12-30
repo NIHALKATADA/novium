@@ -870,7 +870,6 @@
   capturePlacementGeometry();
   document.addEventListener("DOMContentLoaded", capturePlacementGeometry, { once: true });
   if (window.api?.onNotification) window.api.onNotification(onNotification);
-  else window.electronAPI?.onNotification?.(onNotification);
   let attempts = 0;
   const catchFirstNotification = setInterval(() => {
     if (receivedNotification || attempts++ > 120) {

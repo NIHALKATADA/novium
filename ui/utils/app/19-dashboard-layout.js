@@ -187,7 +187,7 @@
           applyDashSize();
         });
       }
-      (window.electron?.ipcRenderer?.on || window.api?.on)?.(
+      window.api?.on?.(
         "configs:changed",
         async () => {
           try {
@@ -253,13 +253,13 @@
         } catch {}
       });
 
-      window.electron?.ipcRenderer?.on?.("window-state-change", (isMax) => {
+      window.api?.on?.("window-state-change", (isMax) => {
         __isMaximized = !!isMax;
         document.body.classList.toggle("window-maximized", __isMaximized);
         refreshDisplayWorkArea().finally(scheduleDashSize);
       });
 
-      window.electron?.ipcRenderer?.on?.(
+      window.api?.on?.(
         "window-fullscreen-change",
         (isFullscreen) => {
           __isMaximized = !!isFullscreen;

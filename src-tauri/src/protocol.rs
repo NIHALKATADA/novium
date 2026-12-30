@@ -199,10 +199,16 @@ fn snap_thumb_width(raw_w: u32) -> Option<u32> {
         None
     } else if raw_w <= 256 {
         Some(256)
+    } else if raw_w <= 320 {
+        Some(300)
     } else if raw_w <= 400 {
         Some(400)
+    } else if raw_w <= 480 {
+        Some(480)
     } else if raw_w <= 640 {
         Some(640)
+    } else if raw_w <= 960 {
+        Some(960)
     } else {
         Some(1280)
     }

@@ -2279,8 +2279,57 @@
           return true;
         }
 
+        function hasConnectedGamepad() {
+          if (typeof navigator.getGamepads !== "function") return false;
+          try {
+            const pads = navigator.getGamepads();
+            if (!pads) return false;
+            for (let i = 0; i < pads.length; i += 1) {
+              if (pads[i] && pads[i].connected !== false) return true;
+            }
+          } catch {}
+          return false;
+        }
+
+        function stopGpLoop() {
+          if (gamepadFrame) {
+            cancelAnimationFrame(gamepadFrame);
+            gamepadFrame = 0;
+          }
+        }
+
+        function syncGpLoopState() {
+          if (navigationDestroyed) {
+            stopGpLoop();
+            return;
+          }
+          const windowActive =
+            typeof document.hasFocus === "function"
+              ? document.hasFocus()
+              : document.visibilityState !== "hidden";
+          const isVisible = document.visibilityState !== "hidden";
+          if (!windowActive || !isVisible || !hasConnectedGamepad()) {
+            suspendMainController();
+            stopGpLoop();
+            return;
+          }
+          if (!gamepadFrame) {
+            gamepadFrame = requestAnimationFrame(gpLoop);
+          }
+        }
+
         function gpLoop() {
+          gamepadFrame = 0;
           if (navigationDestroyed) return;
+          const windowActive =
+            typeof document.hasFocus === "function"
+              ? document.hasFocus()
+              : document.visibilityState !== "hidden";
+          const isVisible = document.visibilityState !== "hidden";
+          if (!windowActive || !isVisible || !hasConnectedGamepad()) {
+            suspendMainController();
+            return;
+          }
           if (window.OnScreenKeyboard?.isOpen() || window.AchievementMediaViewer?.isOpen() || window.AchievementEnablerPanel?.isOpen()) {
             suspendMainController();
             gamepadFrame = requestAnimationFrame(gpLoop);
@@ -2292,13 +2341,8 @@
           const recording = ["overlay-shortcut-btn", "overlay-interact-shortcut-btn",
             "overlay-controller-shortcut-btn", "overlay-controller-control-mode-shortcut-btn"]
             .some((id) => byId(id)?.classList?.contains("listening"));
-          const windowActive =
-            typeof document.hasFocus === "function"
-              ? document.hasFocus()
-              : document.visibilityState !== "hidden";
-          const isVisible = document.visibilityState !== "hidden";
 
-          if (!windowActive || !isVisible || recording) {
+          if (recording) {
             suspendMainController();
             gamepadFrame = requestAnimationFrame(gpLoop);
             return;
@@ -2568,18 +2612,26 @@
           for (const type of ["wheel", "pointerdown", "touchstart", "keydown"]) {
             document.addEventListener(type, noteMainManualInput, { capture: true, passive: true });
           }
-          window.addEventListener("blur", suspendMainController);
-          gamepadFrame = requestAnimationFrame(gpLoop);
+          window.addEventListener("blur", syncGpLoopState);
+          window.addEventListener("focus", syncGpLoopState);
+          document.addEventListener("visibilitychange", syncGpLoopState);
+          window.addEventListener("gamepadconnected", syncGpLoopState);
+          window.addEventListener("gamepaddisconnected", syncGpLoopState);
+          syncGpLoopState();
         }
 
         function destroy() {
           navigationDestroyed = true;
-          cancelAnimationFrame(gamepadFrame);
+          stopGpLoop();
           suspendMainController();
           for (const type of ["wheel", "pointerdown", "touchstart", "keydown"]) {
             document.removeEventListener(type, noteMainManualInput, true);
           }
-          window.removeEventListener("blur", suspendMainController);
+          window.removeEventListener("blur", syncGpLoopState);
+          window.removeEventListener("focus", syncGpLoopState);
+          document.removeEventListener("visibilitychange", syncGpLoopState);
+          window.removeEventListener("gamepadconnected", syncGpLoopState);
+          window.removeEventListener("gamepaddisconnected", syncGpLoopState);
           if (window.__getMainNavigationGamepad === getMainNavigationGamepad) {
             window.__getMainNavigationGamepad = null;
           }

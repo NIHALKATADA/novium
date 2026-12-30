@@ -482,12 +482,17 @@ pub fn write_ach_cache_snapshot(
         format!("{safe_stem}_achievements_cache.json")
     };
     let target = paths.write_ach_cache_dir.join(file_name);
+    let existing = read_json_safe(&target);
     let mut merged = Map::new();
-    if let Some(existing) = read_json_safe(&target) {
-        merge_saved_value(&mut merged, &existing, false);
+    if let Some(ref existing_val) = existing {
+        merge_saved_value(&mut merged, existing_val, false);
     }
     merge_saved_value(&mut merged, &Value::Object(snapshot.clone()), true);
-    atomic_write_json(&target, &Value::Object(merged)).map_err(|e| e.to_string())
+    let next_val = Value::Object(merged);
+    if existing.as_ref() == Some(&next_val) {
+        return Ok(());
+    }
+    atomic_write_json(&target, &next_val).map_err(|e| e.to_string())
 }
 
 pub fn read_saved_achievements(

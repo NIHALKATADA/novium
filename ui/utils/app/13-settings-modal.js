@@ -249,9 +249,6 @@
         const doFocus = () => {
           if (!isSettingsOpen()) return;
           if (window.OnScreenKeyboard?.isOpen()) return;
-          try {
-            window.ui?.refocus?.();
-          } catch {}
           const content = document.querySelector(".settings-content");
           if (!content) return;
           const activeTab = content.querySelector(".settings-tab.active");

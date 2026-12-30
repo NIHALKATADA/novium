@@ -340,6 +340,7 @@ pub fn spawn_controller_watcher(app: AppHandle) {
                 }
             }
 
+            let mut any_connected = false;
             for idx in 0..4u32 {
                 let Some(gp) = loader.poll(idx) else {
                     prev_toggle[idx as usize] = false;
@@ -347,6 +348,7 @@ pub fn spawn_controller_watcher(app: AppHandle) {
                     prev_snap[idx as usize] = false;
                     continue;
                 };
+                any_connected = true;
 
                 let t_down = binding_matches(&toggle_b, gp.w_buttons, gp.b_left_trigger, gp.b_right_trigger);
                 if t_down && !prev_toggle[idx as usize] && last_toggle.elapsed() >= Duration::from_millis(450) {
@@ -413,7 +415,14 @@ pub fn spawn_controller_watcher(app: AppHandle) {
                 }
             }
 
-            std::thread::sleep(Duration::from_millis(25));
+            let poll_delay = if !any_connected {
+                Duration::from_millis(500)
+            } else if !overlay_vis {
+                Duration::from_millis(100)
+            } else {
+                Duration::from_millis(25)
+            };
+            std::thread::sleep(poll_delay);
         }
     });
     #[cfg(not(target_os = "windows"))]

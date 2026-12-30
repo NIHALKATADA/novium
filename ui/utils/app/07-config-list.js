@@ -1375,16 +1375,8 @@
 
       async function safeRefocus() {
         try {
-          if (window.ui?.refocus) {
-            logUiEvent("info", "ui:refocus:start");
-            await window.ui.refocus();
-          }
-        } catch (err) {
-          console.warn(tUi("log.refocusFailed", "Refocus failed:"), err);
-          logUiEvent("warn", "ui:refocus-failed", {
-            message: err?.message || String(err),
-          });
-        }
+          window.focus?.();
+        } catch {}
       }
 
       function logUiError(label, err) {

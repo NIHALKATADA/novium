@@ -606,7 +606,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
   }
   async function updateBackground(hero, fallbackHeader = null) {
     const ticket = ++backgroundSequence;
-    let src = withMediaWidth(hero?.url || fallbackHeader?.url || "", 1280);
+    let src = withMediaWidth(hero?.url || fallbackHeader?.url || "", 960);
     if (!preferences.dashboardContextBackground) return;
     if (!src) {
       if (backdropIndex >= 0 || backdropStage.classList.contains("is-visible")) {
@@ -626,6 +626,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
           dashBgCleanupTimer = 0;
           dashBgTransitionAc?.abort();
           dashBgTransitionAc = null;
+          backdropStage.style.visibility = "hidden";
           backdrops.forEach(el => {
             el.style.transition = "none";
             el.style.opacity = "0";
@@ -652,7 +653,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     try { await preload.decode(); } catch { return; }
     let resolvedImage = preload;
     if (fallbackHeader?.url && isLowQualityHero(preload)) {
-      const headerSrc = withMediaWidth(fallbackHeader.url, 1280);
+      const headerSrc = withMediaWidth(fallbackHeader.url, 960);
       if (headerSrc !== src) {
         const hImg = new Image(); hImg.decoding = "async"; hImg.src = headerSrc;
         try {
@@ -677,6 +678,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     dashBgTransitionAc = null;
     const settleToken = ++dashBgTransitionToken;
     activeDashPreload = resolvedImage;
+    backdropStage.style.removeProperty("visibility");
     backdropStage.dataset.lowRes = lowResFallback ? "true" : "false";
     backgroundSource = src;
     const cssUrl = `url(${JSON.stringify(src)})`;
@@ -1223,7 +1225,7 @@ const backdrops = [0, 1].map(() => { const el = element("div", "dashboard-contex
     handleControllerAction: action => action === "PREVIEW" ? (previewFromShortcut(), true) : viewAction(action) || details.action(action),
     noteGamepad(pad) { window.DashboardNavigation?.noteInput("navigation"); const id = pad?.id || ""; if (id !== gamepadId) { gamepadId = id; refreshHints(); } },
   };
-  window.addEventListener("tauri-shim:boot-init", event => {
+  window.addEventListener("novium:boot-init", event => {
     const bootPrefs = event?.detail?.preferences;
     if (bootPrefs && typeof bootPrefs === "object") hydrate(bootPrefs);
     delete shelfHost.dataset.signature;

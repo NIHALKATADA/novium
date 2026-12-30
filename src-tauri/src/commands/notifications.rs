@@ -347,7 +347,7 @@ fn monitor_matches_pref(idx: usize, mon: &Monitor, pref_id: &str) -> bool {
         return false;
     }
     let id = monitor_id_for(idx, mon);
-    if id == target || format!("display_{idx}") == target || format!("electron:{idx}") == target {
+    if id == target || format!("display_{idx}") == target {
         return true;
     }
     if let Some(name) = mon.name() {

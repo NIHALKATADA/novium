@@ -190,10 +190,7 @@
 
     <script src="utils/preset-preview-bridge.js"></script>
     <script>
-      const ipcRenderer =
-        (window.electron && window.electron.ipcRenderer) ||
-        window.ipcRenderer ||
-        null;
+      const api = window.api || null;
 
       window.addEventListener("DOMContentLoaded", () => {
         const box = document.getElementById("playtime-box");
@@ -458,14 +455,14 @@
         function closeOnce() {
           if (closed) return;
           closed = true;
-          ipcRenderer && ipcRenderer.send("close-playtime-window");
+          api?.closeNotificationWindow?.();
         }
 
         box.addEventListener("animationend", (ev) => {
           if (ev.animationName === "play-out") closeOnce();
         });
 
-        ipcRenderer?.on("show-playtime", async (data) => {
+        api?.on?.("show-playtime", async (data) => {
           const d = data || {};
           title.textContent = d.displayName || "Unknown Game";
           desc.textContent = d.description || "Session started";
@@ -551,7 +548,7 @@
           }, msDisplayTime());
         });
 
-        ipcRenderer.on("start-close-animation", (data) => {
+        api?.on?.("start-close-animation", (data) => {
           if (data?.scale) {
             document.documentElement.style.setProperty("--scale", data.scale);
           }
@@ -563,7 +560,7 @@
           const transitionMs = (parseFloat(rawTransition) || 0.38) * (rawTransition.endsWith("ms") ? 1 : 1000);
           if (closeTimer) clearTimeout(closeTimer);
           closeTimer = setTimeout(
-            () => ipcRenderer.send("close-playtime-window"),
+            () => api?.closeNotificationWindow?.(),
             transitionMs,
           );
         });

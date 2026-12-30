@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Position, State, WebviewUrl, WebviewWindowBuilder};
@@ -8,6 +8,7 @@ use crate::commands::configs::sanitize_config_name;
 
 pub const OVERLAY_WINDOW_LABEL: &str = "overlay";
 static HOTKEY_RUNNING: AtomicBool = AtomicBool::new(false);
+static HOTKEY_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 
 pub fn open_or_toggle_overlay(app: &AppHandle, selected_config: Option<String>, force_show: bool) {
     if let Some(cfg) = selected_config.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -216,17 +217,19 @@ mod win32_hotkey {
     }
 
     pub const WM_HOTKEY: u32 = 0x0312;
+    pub const WM_QUIT: u32 = 0x0012;
 
     unsafe extern "system" {
         pub fn RegisterHotKey(hwnd: *mut c_void, id: i32, fs_modifiers: u32, vk: u32) -> i32;
         pub fn UnregisterHotKey(hwnd: *mut c_void, id: i32) -> i32;
-        pub fn PeekMessageW(
+        pub fn GetMessageW(
             lp_msg: *mut MSG,
             hwnd: *mut c_void,
             w_msg_filter_min: u32,
             w_msg_filter_max: u32,
-            w_remove_msg: u32,
         ) -> i32;
+        pub fn GetCurrentThreadId() -> u32;
+        pub fn PostThreadMessageW(id_thread: u32, msg: u32, w_param: usize, l_param: isize) -> i32;
     }
 }
 
@@ -240,21 +243,28 @@ pub fn spawn_overlay_hotkey_listener(app: AppHandle, shortcut: &str) {
             return;
         }
         std::thread::spawn(move || unsafe {
+            let tid = win32_hotkey::GetCurrentThreadId();
+            HOTKEY_THREAD_ID.store(tid, Ordering::SeqCst);
             if win32_hotkey::RegisterHotKey(std::ptr::null_mut(), 1, mods, vk) == 0 {
+                HOTKEY_THREAD_ID.store(0, Ordering::SeqCst);
                 HOTKEY_RUNNING.store(false, Ordering::SeqCst);
                 return;
             }
+            // Blocking GetMessageW: zero CPU wakeups while idle until WM_HOTKEY or WM_QUIT arrives.
             let mut msg: win32_hotkey::MSG = std::mem::zeroed();
             while HOTKEY_RUNNING.load(Ordering::Relaxed) {
-                while win32_hotkey::PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, 1) != 0 {
-                    if msg.message == win32_hotkey::WM_HOTKEY {
-                        open_or_toggle_overlay(&app, None, false);
-                        let _ = app.emit("toggle-overlay-shortcut", json!({ "source": "hotkey" }));
-                    }
+                let res = win32_hotkey::GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
+                if res <= 0 {
+                    break;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(60));
+                if msg.message == win32_hotkey::WM_HOTKEY {
+                    open_or_toggle_overlay(&app, None, false);
+                    let _ = app.emit("toggle-overlay-shortcut", json!({ "source": "hotkey" }));
+                }
             }
             let _ = win32_hotkey::UnregisterHotKey(std::ptr::null_mut(), 1);
+            HOTKEY_THREAD_ID.store(0, Ordering::SeqCst);
+            HOTKEY_RUNNING.store(false, Ordering::SeqCst);
         });
     }
     #[cfg(not(target_os = "windows"))]
@@ -266,6 +276,15 @@ pub fn spawn_overlay_hotkey_listener(app: AppHandle, shortcut: &str) {
 #[tauri::command]
 pub fn update_overlay_shortcut(shortcut: Option<String>, app: AppHandle) {
     HOTKEY_RUNNING.store(false, Ordering::SeqCst);
+    #[cfg(target_os = "windows")]
+    {
+        let tid = HOTKEY_THREAD_ID.swap(0, Ordering::SeqCst);
+        if tid != 0 {
+            unsafe {
+                let _ = win32_hotkey::PostThreadMessageW(tid, win32_hotkey::WM_QUIT, 0, 0);
+            }
+        }
+    }
     if let Some(sc) = shortcut.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         std::thread::sleep(std::time::Duration::from_millis(80));
         spawn_overlay_hotkey_listener(app, sc);

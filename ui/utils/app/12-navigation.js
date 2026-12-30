@@ -705,7 +705,7 @@
         isMaximized
           ? '<i class="far fa-clone" aria-hidden="true"></i><span class="titlebar-fallback" aria-hidden="true">▣</span>'
           : '<i class="far fa-square" aria-hidden="true"></i><span class="titlebar-fallback" aria-hidden="true">□</span>';
-      window.electron?.ipcRenderer?.on?.(
+      window.api?.on?.(
         "window-state-change",
         (isMaximized) => {
           const maximizeBtn = document.getElementById("maximizeBtn");

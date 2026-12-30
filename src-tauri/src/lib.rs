@@ -51,9 +51,13 @@ fn build_webview2_browser_args(existing: &str, disable_hw_accel: bool) -> String
     let mut desired = vec![
         "--renderer-process-limit=1",
         "--enable-low-end-device-mode",
-        "--force-gpu-mem-available-mb=64",
+        "--disable-gpu-compositing",
+        "--disable-gpu-rasterization",
+        "--disable-accelerated-2d-canvas",
+        "--disable-webgl",
         "--disable-gpu-shader-disk-cache",
-        "--js-flags=--max-old-space-size=96",
+        "--num-raster-threads=1",
+        "--js-flags=--max-old-space-size=64",
         "--disk-cache-size=16777216",
         "--media-cache-size=8388608",
         "--disable-background-networking",
@@ -61,7 +65,7 @@ fn build_webview2_browser_args(existing: &str, disable_hw_accel: bool) -> String
         "--disable-extensions",
         "--disable-sync",
         "--disable-spell-checking",
-        "--disable-features=BackForwardCache,SpareRendererForSitePerProcess,MediaRouter,OptimizationHints,Translate,PaintHolding",
+        "--disable-features=BackForwardCache,SpareRendererForSitePerProcess,MediaRouter,OptimizationHints,Translate,PaintHolding,SkiaGraphite,CanvasOopRasterization",
     ];
     if disable_hw_accel {
         desired.insert(0, "--disable-gpu");
@@ -198,7 +202,11 @@ pub fn run() {
         .on_window_event(|window, event| {
             let label = window.label();
             if label == window_mgr::MAIN_WINDOW_LABEL {
-                if let WindowEvent::CloseRequested { api, .. } = event {
+                if let WindowEvent::Focused(focused) = event {
+                    watchers::on_main_window_focus_changed(window.app_handle(), *focused);
+                } else if matches!(event, WindowEvent::Resized(_) | WindowEvent::Destroyed) {
+                    watchers::sync_window_power_state(window.app_handle());
+                } else if let WindowEvent::CloseRequested { api, .. } = event {
                     let app_handle = window.app_handle().clone();
                     if let Some(win) = app_handle.get_webview_window(window_mgr::MAIN_WINDOW_LABEL) {
                         window_mgr::save_main_window_bounds(&app_handle, &win);
@@ -465,13 +473,15 @@ mod tests {
     fn preserves_existing_cdp_port_and_applies_memory_flags() {
         let args = build_webview2_browser_args("--remote-debugging-port=9229", true);
         assert!(args.contains("--remote-debugging-port=9229"));
-        assert!(args.contains("--disable-gpu"));
+        assert!(args.split_whitespace().any(|f| f == "--disable-gpu"));
         assert!(args.contains("--renderer-process-limit=1"));
         assert!(args.contains("--enable-low-end-device-mode"));
-        assert!(args.contains("--force-gpu-mem-available-mb=64"));
+        assert!(args.contains("--disable-gpu-compositing"));
+        assert!(args.contains("--num-raster-threads=1"));
         let args_gpu = build_webview2_browser_args("--remote-debugging-port=9229", false);
         assert!(!args_gpu.split_whitespace().any(|f| f == "--disable-gpu"));
         assert!(args_gpu.contains("--remote-debugging-port=9229"));
+        assert!(args_gpu.contains("--disable-gpu-compositing"));
         assert!(args_gpu.contains("--enable-low-end-device-mode"));
     }
 }

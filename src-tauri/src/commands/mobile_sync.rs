@@ -92,6 +92,7 @@ struct DriveAuth {
     last_payload_hash: String,
     last_remote_modified_ms: u64,
     last_remote_md5: String,
+    last_local_fingerprint: String,
 }
 
 impl DriveAuth {
@@ -127,6 +128,7 @@ impl DriveAuth {
             last_payload_hash: s("lastPayloadHash"),
             last_remote_modified_ms: n("lastRemoteModifiedMs"),
             last_remote_md5: s("lastRemoteMd5"),
+            last_local_fingerprint: s("lastLocalFingerprint"),
         }
     }
 
@@ -146,6 +148,7 @@ impl DriveAuth {
             "lastPayloadHash": self.last_payload_hash,
             "lastRemoteModifiedMs": self.last_remote_modified_ms,
             "lastRemoteMd5": self.last_remote_md5,
+            "lastLocalFingerprint": self.last_local_fingerprint,
         })
     }
 }
@@ -2660,16 +2663,14 @@ fn dir_latest_json_mtime_ms(dir: &Path) -> u64 {
 }
 
 /// Fast metadata-only scan of local files that contribute to the Mobile sync snapshot.
-/// Zero file reads and zero JSON parsing — allows startup sync to skip multi-MB snapshot
-/// construction when neither remote Drive nor local library files changed since last sync.
+/// Excludes `preferences.json` (which rewrites on window-bounds saves) and
+/// `dashboard-summary-cache.json` (which rewrites on boot); mobile-relevant pref keys
+/// are hashed separately in `compute_local_library_fingerprint`.
 fn latest_local_library_mtime_ms(paths: &AppPaths) -> u64 {
     let mut latest = 0u64;
     for path in [
-        paths.preferences_write_path.as_path(),
-        paths.preferences_read_path.as_path(),
         &paths.write_user_data_dir.join("playtime-totals.json"),
         &paths.read_user_data_dir.join("playtime-totals.json"),
-        &paths.write_user_data_dir.join("dashboard-summary-cache.json"),
         &preserved_mobile_games_cache_path(paths),
     ] {
         latest = latest.max(file_mtime_ms(path));
@@ -2685,6 +2686,25 @@ fn latest_local_library_mtime_ms(paths: &AppPaths) -> u64 {
         latest = latest.max(dir_latest_json_mtime_ms(dir));
     }
     latest
+}
+
+/// Computes a lightweight fingerprint combining library file mtimes and ONLY the
+/// preference keys that affect the mobile sync snapshot (`finishedGames`, blacklists).
+/// Runs in <2 ms with zero image/ThumbCache IO so unchanged startups never burn CPU/RAM.
+fn compute_local_library_fingerprint(paths: &AppPaths, prefs: &Value) -> String {
+    let mtime_ms = latest_local_library_mtime_ms(paths);
+    let mobile_prefs = json!({
+        "finishedGames": prefs.get("finishedGames").unwrap_or(&Value::Null),
+        "blacklistedAppIds": prefs.get("blacklistedAppIds").unwrap_or(&Value::Null),
+        "blacklistedConfigKeys": prefs.get("blacklistedConfigKeys").unwrap_or(&Value::Null),
+        "hiddenGames": prefs.get("hiddenGames").unwrap_or(&Value::Null),
+    });
+    let mut hasher = Sha256::new();
+    hasher.update(mtime_ms.to_le_bytes());
+    if let Ok(bytes) = serde_json::to_vec(&mobile_prefs) {
+        hasher.update(&bytes);
+    }
+    URL_SAFE_NO_PAD.encode(hasher.finalize())
 }
 
 async fn upload_snapshot_with_auth(
@@ -2771,19 +2791,20 @@ async fn upload_snapshot_with_auth(
             }
         } else {
             // Fast path for background startup sync: when remote Drive MD5 is unchanged
-            // AND no local library/pref/playtime/achievement file has been modified since
-            // our last sync, skip building the multi-MB snapshot & reading ThumbCache.
+            // AND neither library files nor mobile-relevant prefs changed since our last
+            // sync, skip building the multi-MB snapshot & reading ThumbCache completely.
             if allow_mtime_fast_skip
                 && !auth.last_payload_hash.is_empty()
                 && auth.last_sync_at_ms > 0
             {
                 let paths_for_stat = paths.clone();
-                let latest_local_ms = tokio::task::spawn_blocking(move || {
-                    latest_local_library_mtime_ms(&paths_for_stat)
+                let prefs_for_stat = effective_prefs.clone();
+                let current_fp = tokio::task::spawn_blocking(move || {
+                    compute_local_library_fingerprint(&paths_for_stat, &prefs_for_stat)
                 })
                 .await
-                .unwrap_or(u64::MAX);
-                if latest_local_ms > 0 && latest_local_ms <= auth.last_sync_at_ms {
+                .unwrap_or_default();
+                if !current_fp.is_empty() && !auth.last_local_fingerprint.is_empty() && current_fp == auth.last_local_fingerprint {
                     if info.modified_ms > 0 {
                         auth.last_remote_modified_ms = info.modified_ms;
                     }
@@ -2840,6 +2861,7 @@ async fn upload_snapshot_with_auth(
         auth.last_sync_at_ms = now_ms();
         auth.last_sync_ok = Some(true);
         auth.games_count = games_count;
+        auth.last_local_fingerprint = compute_local_library_fingerprint(paths, &effective_prefs);
         auth.last_sync_message = format!("Library is up to date ({games_count} games)");
         let _ = save_auth(paths, auth);
         return Ok((auth.last_sync_message.clone(), games_count, false));
@@ -2880,6 +2902,7 @@ async fn upload_snapshot_with_auth(
             auth.last_sync_ok = Some(true);
             auth.games_count = games_count;
             auth.last_payload_hash = payload_hash;
+            auth.last_local_fingerprint = compute_local_library_fingerprint(paths, &effective_prefs);
             if remote_mod_ms > 0 {
                 auth.last_remote_modified_ms = remote_mod_ms;
             }
@@ -3086,6 +3109,7 @@ async fn mobile_sync_connect_inner(_payload: Option<Value>, state: State<'_, App
         last_payload_hash: String::new(),
         last_remote_modified_ms: 0,
         last_remote_md5: String::new(),
+        last_local_fingerprint: String::new(),
     };
     if let Err(err) = save_auth(&paths, &auth) {
         return json!({ "success": false, "error": err });
@@ -3392,9 +3416,15 @@ mod tests {
     fn test_latest_local_library_mtime_ms_tracks_edits() {
         let dir = tempfile::tempdir().unwrap();
         let paths = test_paths(dir.path());
-        atomic_write_json(&paths.preferences_write_path, &json!({"finishedGames": []})).unwrap();
-        let t1 = latest_local_library_mtime_ms(&paths);
-        assert!(t1 > 0);
+        let p1 = json!({"finishedGames": [], "windowBounds": {"x": 10}});
+        let p2 = json!({"finishedGames": [], "windowBounds": {"x": 200}});
+        let p3 = json!({"finishedGames": ["Hades"], "windowBounds": {"x": 200}});
+        let fp1 = compute_local_library_fingerprint(&paths, &p1);
+        let fp2 = compute_local_library_fingerprint(&paths, &p2);
+        assert_eq!(fp1, fp2, "unrelated windowBounds pref edit must not bust fingerprint");
+        let fp3 = compute_local_library_fingerprint(&paths, &p3);
+        assert_ne!(fp1, fp3, "finishedGames edit must bust fingerprint");
+
         std::thread::sleep(Duration::from_millis(25));
         atomic_write_json(
             &paths.write_configs_dir.join("game.json"),
@@ -3402,7 +3432,9 @@ mod tests {
         )
         .unwrap();
         let t2 = latest_local_library_mtime_ms(&paths);
-        assert!(t2 >= t1);
+        assert!(t2 > 0);
+        let fp4 = compute_local_library_fingerprint(&paths, &p3);
+        assert_ne!(fp3, fp4, "config file edit must bust fingerprint");
     }
 
     #[test]

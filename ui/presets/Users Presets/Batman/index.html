@@ -94,7 +94,7 @@
 
         function closeWindow() {
           window.api?.closeNotificationWindow?.();
-          window.electronAPI?.closeNotificationWindow?.();
+          window.api?.closeNotificationWindow?.();
         }
 
         function toFileSrc(value) {
@@ -256,10 +256,10 @@
         if (window.api && typeof window.api.onNotification === "function") {
           window.api.onNotification(handleNotification);
         } else if (
-          window.electronAPI &&
-          typeof window.electronAPI.onNotification === "function"
+          window.api &&
+          typeof window.api.onNotification === "function"
         ) {
-          window.electronAPI.onNotification(handleNotification);
+          window.api.onNotification(handleNotification);
         }
 
         applyScale(1);

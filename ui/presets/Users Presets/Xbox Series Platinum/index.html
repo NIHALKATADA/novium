@@ -105,7 +105,7 @@
 
         const closeWindow = () => {
           window.api?.closeNotificationWindow?.();
-          window.electronAPI?.closeNotificationWindow?.();
+          window.api?.closeNotificationWindow?.();
         };
 
         const scheduleClose = () => {
@@ -381,10 +381,10 @@
             return true;
           }
           if (
-            window.electronAPI &&
-            typeof window.electronAPI.onNotification === "function"
+            window.api &&
+            typeof window.api.onNotification === "function"
           ) {
-            window.electronAPI.onNotification(handler);
+            window.api.onNotification(handler);
             return true;
           }
           return false;

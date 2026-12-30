@@ -3283,13 +3283,13 @@ pub async fn sync_epic_official_configs_background(app: AppHandle, reason: &str)
         }
     }
 
-    if !synced_stems.is_empty() {
+    if !changed_stems.is_empty() {
         let _ = crate::commands::dashboard::refresh_summary_entries_on_disk(
             &paths,
             &prefs,
-            &synced_stems,
+            &changed_stems,
         );
-        emit_dashboard_summary_subset(&app, &paths, &synced_stems);
+        emit_dashboard_summary_subset(&app, &paths, &changed_stems);
     }
 
     for stem in &changed_stems {

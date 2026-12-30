@@ -1,8 +1,8 @@
-(function initTauriShim(root) {
+(function initNoviumBridge(root) {
   "use strict";
 
-  const UI_STATE_STORAGE_KEY = "__ach_tauri_ui_state";
-  const DISABLE_PLAYTIME_STORAGE_KEY = "__ach_tauri_disable_playtime";
+  const UI_STATE_STORAGE_KEY = "__novium_ui_state";
+  const DISABLE_PLAYTIME_STORAGE_KEY = "__novium_disable_playtime";
   const loggedUnported = new Set();
 
   function logUnportedOnce(name) {
@@ -10,7 +10,7 @@
     if (loggedUnported.has(key)) return;
     loggedUnported.add(key);
     try {
-      console.debug("tauri-shim:unported", key);
+      console.debug("novium-bridge:unported", key);
     } catch {}
   }
 
@@ -71,7 +71,7 @@
       return await tauriInvoke(cmd, args);
     } catch (err) {
       try {
-        console.debug("tauri-shim:invoke-failed", cmd, err?.message || err);
+        console.debug("novium-bridge:invoke-failed", cmd, err?.message || err);
       } catch {}
       return cloneFallback(fallback);
     }
@@ -254,7 +254,7 @@
           }
           try {
             root.dispatchEvent(
-              new CustomEvent("tauri-shim:boot-init", {
+              new CustomEvent("novium:boot-init", {
                 detail: {
                   preferences: cachedPreferences,
                   dashboardUiState: cachedUiState,
@@ -268,7 +268,7 @@
       })
       .catch((err) => {
         try {
-          console.debug("tauri-shim:boot_init-failed", err?.message || err);
+          console.debug("novium-bridge:boot_init-failed", err?.message || err);
         } catch {}
         return null;
       });
@@ -835,7 +835,7 @@
     getWindowPosition: () => safeInvoke("get_window_position", {}, { x: 0, y: 0 }),
 
     // Generic channel invoke bridge
-    invoke: (channel, ...args) => ipcRendererInvoke(channel, ...args),
+    invoke: (channel, ...args) => invokeChannel(channel, ...args),
     on: (channel, callback) => subscribeEvent(channel, callback),
     once: (channel, callback) => {
       if (typeof callback !== "function") return () => {};
@@ -1525,7 +1525,7 @@
     },
   });
 
-  function ipcRendererInvoke(channel, ...args) {
+  function invokeChannel(channel, ...args) {
     switch (channel) {
       case "folders:list":
       case "folders_list":
@@ -1865,71 +1865,6 @@
     }
   }
 
-  const electron = {
-    ipcRenderer: {
-      on: (channel, func) => {
-        if (typeof func !== "function") return () => {};
-        const prevOff = ipcListeners.get(channel)?.get(func);
-        if (typeof prevOff === "function") prevOff();
-        let map = ipcListeners.get(channel);
-        if (!map) {
-          map = new Map();
-          ipcListeners.set(channel, map);
-        }
-        let rawOff = () => {};
-        const wrappedOff = () => {
-          rawOff();
-          const currentMap = ipcListeners.get(channel);
-          if (currentMap?.get(func) === wrappedOff) {
-            currentMap.delete(func);
-            if (currentMap.size === 0) ipcListeners.delete(channel);
-          }
-        };
-        rawOff = subscribeEvent(channel, func);
-        map.set(func, wrappedOff);
-        return wrappedOff;
-      },
-      once: (channel, func) => {
-        if (typeof func !== "function") return () => {};
-        let off = () => {};
-        off = subscribeEvent(channel, (...args) => {
-          off();
-          func(...args);
-        });
-        return off;
-      },
-      removeListener: (channel, func) => {
-        const map = ipcListeners.get(channel);
-        const off = map?.get(func);
-        if (typeof off === "function") {
-          off();
-        }
-      },
-      send: (channel, data) => {
-        switch (channel) {
-          case "minimize-window":
-            customApi.minimizeWindow();
-            return;
-          case "maximize-window":
-            customApi.maximizeWindow();
-            return;
-          case "close-window":
-            customApi.closeWindow();
-            return;
-          case "tray:action":
-            api.trayAction(data);
-            return;
-          case "set-zoom":
-            api.setZoom(data);
-            return;
-          default:
-            logUnportedOnce(`ipc:send:${channel}`);
-        }
-      },
-      invoke: ipcRendererInvoke,
-    },
-  };
-
   const folders = {
     list: async () => {
       const res = await safeInvoke("folders_list", {}, { ok: true, folders: [] });
@@ -1962,39 +1897,9 @@
       safeInvoke("generate_auto_configs", { folderPath: String(folderPath || "") }, { success: false, message: "Scan failed." }),
   };
 
-  const electronAPI = {
-    onNotification: (cb) => {
-      if (typeof cb !== "function") return () => {};
-      return subscribeEvent("show-notification", (data) => {
-        const raw = data?.iconPath || data?.icon || "";
-        const normalized = raw ? toMediaUrl(raw) : "";
-        cb({
-          ...data,
-          icon: normalized,
-          iconPath: normalized,
-        });
-      });
-    },
-  };
-
-  const ui = {
-    confirm: unportedAsync("ui:confirm", false),
-    refocus: unportedAsync("ui:refocus", false),
-  };
-
-  const achgen = {
-    onLog: unportedEvent("achgen:log"),
-    onStdout: unportedEvent("achgen:stdout"),
-    onStderr: unportedEvent("achgen:stderr"),
-  };
-
   root.customApi = customApi;
   root.api = api;
-  root.electron = electron;
   root.autoConfigApi = autoConfigApi;
-  root.electronAPI = electronAPI;
-  root.ui = ui;
-  root.achgen = achgen;
   root.folders = folders;
   void ensureBootInit();
 })(typeof window !== "undefined" ? window : globalThis);

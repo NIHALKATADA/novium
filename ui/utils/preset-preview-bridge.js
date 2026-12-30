@@ -229,6 +229,7 @@
           height: root.screen?.availHeight || root.innerHeight || 1080,
         },
       ),
+    on: (channel, cb) => onChannel(channel, cb),
     onNotification: (cb) => onChannel("show-notification", cb),
     onProgressUpdate: (cb) => onChannel("show-progress", cb),
     getLastNotification: () => lastPayload,
@@ -249,15 +250,6 @@
   };
 
   root.api = { ...(root.api || {}), ...bridgeApi };
-  root.electronAPI = { ...(root.electronAPI || {}), ...bridgeApi };
-  root.ipcRenderer = {
-    on: (channel, cb) => onChannel(channel, cb),
-    send: (channel) => {
-      if (channel === "close-playtime-window" || channel === "close-notification-window") {
-        closePopupOrNotify();
-      }
-    },
-  };
 
   root.__achievementsDeliverPayload = (channel, payload) => {
     emit(channel || "show-notification", payload);

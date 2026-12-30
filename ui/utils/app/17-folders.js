@@ -24,8 +24,6 @@
             return window.folders[folderMethod](...args);
           }
           if (window.api?.invoke) return window.api.invoke(channel, ...args);
-          if (window.electron?.ipcRenderer?.invoke)
-            return window.electron.ipcRenderer.invoke(channel, ...args);
           console.warn(
             tUi(
               "log.ipcInvokeBridgeMissing",

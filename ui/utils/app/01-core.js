@@ -459,12 +459,6 @@
           if (window.api?.requestPlatinumManual) {
             invoked = true;
             await window.api.requestPlatinumManual(payload);
-          } else if (window.electron?.ipcRenderer?.invoke) {
-            invoked = true;
-            await window.electron.ipcRenderer.invoke(
-              "platinum:manual",
-              payload,
-            );
           }
           return { triggered: invoked };
         } catch (err) {

@@ -420,7 +420,7 @@
         const saveDashboardSetting = (field, _storageKey, value, options = {}) =>
           saveDashboardSettings({ [field]: value }, options);
         window.__dashboardUiTouchedFields = new Set();
-        window.addEventListener("tauri-shim:boot-init", (event) => {
+        window.addEventListener("novium:boot-init", (event) => {
           const detail = event?.detail || {};
           const incomingUi =
             detail.dashboardUiState && typeof detail.dashboardUiState === "object"
@@ -1047,6 +1047,42 @@
           document.body.classList.contains("booting") ||
           window.__bootDone !== true;
 
+        const loadedDashImgs = new Set();
+        let dashboardEvictObserver = null;
+        const DASH_IMG_EVICT_THRESHOLD = 24;
+
+        const ensureEvictObserver = () => {
+          if (dashboardEvictObserver) return dashboardEvictObserver;
+          if ("IntersectionObserver" in window) {
+            dashboardEvictObserver = new IntersectionObserver(
+              (entries) => {
+                if (loadedDashImgs.size <= DASH_IMG_EVICT_THRESHOLD) return;
+                for (const entry of entries) {
+                  if (entry.isIntersecting) continue;
+                  const img = entry.target;
+                  if (!img || !img.isConnected) {
+                    loadedDashImgs.delete(img);
+                    dashboardEvictObserver.unobserve(img);
+                    continue;
+                  }
+                  if (loadedDashImgs.size <= DASH_IMG_EVICT_THRESHOLD) break;
+                  const curSrc = img.getAttribute("src") || "";
+                  if (curSrc && curSrc !== LAZY_IMG_PLACEHOLDER && img.dataset.src) {
+                    img.src = LAZY_IMG_PLACEHOLDER;
+                    loadedDashImgs.delete(img);
+                    dashboardEvictObserver.unobserve(img);
+                    ensureLazyObserver().observe(img);
+                  }
+                }
+              },
+              { rootMargin: "900px 0px" },
+            );
+          } else {
+            dashboardEvictObserver = { observe() {}, unobserve() {} };
+          }
+          return dashboardEvictObserver;
+        };
+
         const queueDashboardImageLoad = (img, src) => {
           if (!img || !src) return;
           if (img.dataset.src !== src) return;
@@ -1054,6 +1090,10 @@
           if (!isDashboardBooting()) {
             if (img.src === nextSrc) return;
             img.src = nextSrc;
+            if (nextSrc !== LAZY_IMG_PLACEHOLDER && nextSrc !== fallbackIcon) {
+              loadedDashImgs.add(img);
+              ensureEvictObserver().observe(img);
+            }
             return;
           }
           if (dashImgQueued.has(img)) return;
@@ -1072,7 +1112,13 @@
             const img = dashImgQueue.shift();
             dashImgQueued.delete(img);
             const src = img?.dataset?.src;
-            if (src) img.src = src;
+            if (src) {
+              img.src = src;
+              if (src !== LAZY_IMG_PLACEHOLDER && src !== fallbackIcon) {
+                loadedDashImgs.add(img);
+                ensureEvictObserver().observe(img);
+              }
+            }
             count += 1;
           }
           if (dashImgQueue.length && (force || isDashboardBooting())) {
@@ -1195,7 +1241,7 @@
         const withDashThumbWidth = (src, variant = "portrait") => {
           const safeSrc = String(src || "").trim();
           if (!safeSrc || safeSrc === fallbackIcon) return safeSrc;
-          const maxW = variant === "landscape" ? 480 : 280;
+          const maxW = variant === "landscape" ? 440 : 256;
           return window.api?.withMediaWidth?.(safeSrc, maxW) || safeSrc;
         };
 
